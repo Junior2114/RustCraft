@@ -1,10 +1,4 @@
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum ArmorSlot {
-    Helmet = 0,
-    Chestplate = 1,
-    Leggings = 2,
-    Boots = 3,
-}
+use crate::assets::TextureId;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum ToolKind {
@@ -15,25 +9,14 @@ pub enum ToolKind {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ToolTier {
-    Wood,
-    Stone,
-    Iron,
-    Gold,
-    Diamond,
+    Wood = 1,
+    Stone = 2,
+    Iron = 3,
+    Gold = 4,
+    Diamond = 5,
 }
 
 impl ToolTier {
-    #[inline]
-    pub const fn max_durability(self) -> u16 {
-        match self {
-            Self::Wood => 59,
-            Self::Stone => 131,
-            Self::Iron => 250,
-            Self::Gold => 32,
-            Self::Diamond => 1561,
-        }
-    }
-
     #[inline]
     pub const fn speed_multiplier(self) -> f32 {
         match self {
@@ -44,10 +27,52 @@ impl ToolTier {
             Self::Diamond => 8.0,
         }
     }
+
+    #[inline]
+    pub const fn max_durability(self) -> u16 {
+        match self {
+            Self::Wood => 59,
+            Self::Stone => 131,
+            Self::Iron => 250,
+            Self::Gold => 32,
+            Self::Diamond => 1561,
+        }
+    }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum BlockVisual {
+    Empty,
+    GrassAtlas,
+    CubeAll(TextureId),
+    CubeTopBottom {
+        top: TextureId,
+        bottom: TextureId,
+        side: TextureId,
+    },
+    CubeDirectional {
+        top: TextureId,
+        bottom: TextureId,
+        front: TextureId,
+        side: TextureId,
+    },
+    FlatItem(TextureId),
+}
+
+pub struct BlockDef {
+    pub name: &'static str,
+    pub hardness: f32,
+    pub preferred_tool: Option<ToolKind>,
+    pub min_tier: Option<ToolTier>,
+    pub tool_info: Option<(ToolKind, ToolTier)>,
+    pub visual: BlockVisual,
+    pub is_opaque: bool,
+    pub in_creative: bool,
+    pub drop: Option<BlockType>,
+}
+
 #[repr(u8)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BlockType {
     Air = 0,
     Grass = 1,
@@ -73,33 +98,30 @@ pub enum BlockType {
 }
 
 impl BlockType {
-    #[inline]
-    pub const fn icon_texture(self) -> crate::assets::TextureId {
-        use crate::assets::TextureId;
-        match self {
-            Self::Air | Self::Grass => TextureId::Grass,
-            Self::Dirt => TextureId::Dirt,
-            Self::Stone => TextureId::Stone,
-            Self::OakLog => TextureId::OakLogSide,
-            Self::Leaves => TextureId::Leaves,
-            Self::CompactedDirt => TextureId::CompactedDirt,
-            Self::OakPlanks => TextureId::OakPlanks,
-            Self::CraftingTable => TextureId::CraftingTableTop,
-            Self::Stick => TextureId::Stick,
-            Self::WoodenShovel => TextureId::WoodenShovel,
-            Self::WoodenPickaxe => TextureId::WoodenPickaxe,
-            Self::WoodenAxe => TextureId::WoodenAxe,
-            Self::Cobblestone => TextureId::Cobblestone,
-            Self::CoalOre => TextureId::CoalOre,
-            Self::IronOre => TextureId::IronOre,
-            Self::Coal => TextureId::Coal,
-            Self::RawIron => TextureId::RawIron,
-            Self::StoneShovel => TextureId::StoneShovel,
-            Self::StonePickaxe => TextureId::StonePickaxe,
-            Self::StoneAxe => TextureId::StoneAxe,
-        }
-    }
-    pub fn from_u8(id: u8) -> Option<Self> {
+    pub const ALL: [BlockType; 20] = [
+        Self::Grass,
+        Self::Dirt,
+        Self::Stone,
+        Self::Cobblestone,
+        Self::OakLog,
+        Self::Leaves,
+        Self::CompactedDirt,
+        Self::OakPlanks,
+        Self::CraftingTable,
+        Self::Stick,
+        Self::WoodenShovel,
+        Self::WoodenPickaxe,
+        Self::WoodenAxe,
+        Self::CoalOre,
+        Self::IronOre,
+        Self::Coal,
+        Self::RawIron,
+        Self::StoneShovel,
+        Self::StonePickaxe,
+        Self::StoneAxe,
+    ];
+
+    pub const fn from_u8(id: u8) -> Option<Self> {
         match id {
             0 => Some(Self::Air),
             1 => Some(Self::Grass),
@@ -126,83 +148,297 @@ impl BlockType {
         }
     }
 
-    #[inline]
-    pub const fn tool_info(self) -> Option<(ToolKind, ToolTier)> {
+    pub const fn def(self) -> &'static BlockDef {
         match self {
-            Self::WoodenShovel => Some((ToolKind::Shovel, ToolTier::Wood)),
-            Self::WoodenPickaxe => Some((ToolKind::Pickaxe, ToolTier::Wood)),
-            Self::WoodenAxe => Some((ToolKind::Axe, ToolTier::Wood)),
-            Self::StoneShovel => Some((ToolKind::Shovel, ToolTier::Stone)),
-            Self::StonePickaxe => Some((ToolKind::Pickaxe, ToolTier::Stone)),
-            Self::StoneAxe => Some((ToolKind::Axe, ToolTier::Stone)),
-            _ => None,
+            Self::Air => &BlockDef {
+                name: "Воздух",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::Empty,
+                is_opaque: false,
+                in_creative: false,
+                drop: None,
+            },
+            Self::Grass => &BlockDef {
+                name: "Блок травы",
+                hardness: 0.6,
+                preferred_tool: Some(ToolKind::Shovel),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::GrassAtlas,
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Dirt),
+            },
+            Self::Dirt => &BlockDef {
+                name: "Земля",
+                hardness: 0.5,
+                preferred_tool: Some(ToolKind::Shovel),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::Dirt),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Dirt),
+            },
+            Self::Stone => &BlockDef {
+                name: "Камень",
+                hardness: 1.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::Stone),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Cobblestone),
+            },
+            Self::OakLog => &BlockDef {
+                name: "Дубовое бревно",
+                hardness: 2.0,
+                preferred_tool: Some(ToolKind::Axe),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeTopBottom {
+                    top: TextureId::OakLogTop,
+                    bottom: TextureId::OakLogTop,
+                    side: TextureId::OakLogSide,
+                },
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::OakLog),
+            },
+            Self::Leaves => &BlockDef {
+                name: "Дубовые листья",
+                hardness: 0.2,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::Leaves),
+                is_opaque: false,
+                in_creative: true,
+                drop: None,
+            },
+            Self::CompactedDirt => &BlockDef {
+                name: "Утрамбованная земля",
+                hardness: 0.8,
+                preferred_tool: Some(ToolKind::Shovel),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::CompactedDirt),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::CompactedDirt),
+            },
+            Self::OakPlanks => &BlockDef {
+                name: "Дубовые доски",
+                hardness: 2.0,
+                preferred_tool: Some(ToolKind::Axe),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::OakPlanks),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::OakPlanks),
+            },
+            Self::CraftingTable => &BlockDef {
+                name: "Верстак",
+                hardness: 2.5,
+                preferred_tool: Some(ToolKind::Axe),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::CraftingTableTop,
+                    bottom: TextureId::OakPlanks,
+                    front: TextureId::CraftingTableFront,
+                    side: TextureId::CraftingTableSide,
+                },
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::CraftingTable),
+            },
+            Self::Stick => &BlockDef {
+                name: "Палка",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::FlatItem(TextureId::Stick),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::Stick),
+            },
+            Self::WoodenShovel => &BlockDef {
+                name: "Деревянная лопата",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: Some((ToolKind::Shovel, ToolTier::Wood)),
+                visual: BlockVisual::FlatItem(TextureId::WoodenShovel),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::WoodenShovel),
+            },
+            Self::WoodenPickaxe => &BlockDef {
+                name: "Деревянная кирка",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: Some((ToolKind::Pickaxe, ToolTier::Wood)),
+                visual: BlockVisual::FlatItem(TextureId::WoodenPickaxe),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::WoodenPickaxe),
+            },
+            Self::WoodenAxe => &BlockDef {
+                name: "Деревянный топор",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: Some((ToolKind::Axe, ToolTier::Wood)),
+                visual: BlockVisual::FlatItem(TextureId::WoodenAxe),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::WoodenAxe),
+            },
+            Self::Cobblestone => &BlockDef {
+                name: "Булыжник",
+                hardness: 2.0,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::Cobblestone),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Cobblestone),
+            },
+            Self::CoalOre => &BlockDef {
+                name: "Угольная руда",
+                hardness: 3.0,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::CoalOre),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Coal),
+            },
+            Self::IronOre => &BlockDef {
+                name: "Железная руда",
+                hardness: 3.0,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Stone),
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::IronOre),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::RawIron),
+            },
+            Self::Coal => &BlockDef {
+                name: "Уголь",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::FlatItem(TextureId::Coal),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::Coal),
+            },
+            Self::RawIron => &BlockDef {
+                name: "Необработанное железо",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::FlatItem(TextureId::RawIron),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::RawIron),
+            },
+            Self::StoneShovel => &BlockDef {
+                name: "Каменная лопата",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: Some((ToolKind::Shovel, ToolTier::Stone)),
+                visual: BlockVisual::FlatItem(TextureId::StoneShovel),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::StoneShovel),
+            },
+            Self::StonePickaxe => &BlockDef {
+                name: "Каменная кирка",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: Some((ToolKind::Pickaxe, ToolTier::Stone)),
+                visual: BlockVisual::FlatItem(TextureId::StonePickaxe),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::StonePickaxe),
+            },
+            Self::StoneAxe => &BlockDef {
+                name: "Каменный топор",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: Some((ToolKind::Axe, ToolTier::Stone)),
+                visual: BlockVisual::FlatItem(TextureId::StoneAxe),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::StoneAxe),
+            },
         }
     }
 
     #[inline]
-    pub const fn preferred_tool(self) -> Option<ToolKind> {
-        match self {
-            Self::Stone | Self::Cobblestone | Self::CoalOre | Self::IronOre => {
-                Some(ToolKind::Pickaxe)
-            }
-            Self::OakLog | Self::OakPlanks | Self::CraftingTable => Some(ToolKind::Axe),
-            Self::Grass | Self::Dirt | Self::CompactedDirt => Some(ToolKind::Shovel),
-            _ => None,
-        }
+    pub const fn name_only(self) -> &'static str {
+        self.def().name
     }
 
     #[inline]
-    pub const fn min_harvest_tier(self) -> Option<(ToolKind, ToolTier)> {
-        match self {
-            Self::Stone | Self::Cobblestone | Self::CoalOre => {
-                Some((ToolKind::Pickaxe, ToolTier::Wood))
-            }
-            Self::IronOre => Some((ToolKind::Pickaxe, ToolTier::Stone)),
-            _ => None,
-        }
+    pub const fn hardness(self) -> f32 {
+        self.def().hardness
     }
 
     #[inline]
     pub const fn is_opaque(self) -> bool {
-        !matches!(self, Self::Air | Self::Leaves)
+        self.def().is_opaque
+    }
+
+    #[inline]
+    pub const fn in_creative(self) -> bool {
+        self.def().in_creative
+    }
+
+    #[inline]
+    pub const fn tool_info(self) -> Option<(ToolKind, ToolTier)> {
+        self.def().tool_info
+    }
+
+    #[inline]
+    pub const fn is_tool(self) -> bool {
+        self.def().tool_info.is_some()
+    }
+
+    #[inline]
+    pub const fn is_flat_item(self) -> bool {
+        matches!(self.def().visual, BlockVisual::FlatItem(_))
     }
 
     #[inline]
     pub const fn is_placeable_block(self) -> bool {
         !matches!(
-            self,
-            Self::Air
-                | Self::Stick
-                | Self::WoodenShovel
-                | Self::WoodenPickaxe
-                | Self::WoodenAxe
-                | Self::Coal
-                | Self::RawIron
-                | Self::StoneShovel
-                | Self::StonePickaxe
-                | Self::StoneAxe
-        )
-    }
-
-    #[inline]
-    pub const fn is_flat_item(self) -> bool {
-        matches!(
-            self,
-            Self::Stick
-                | Self::WoodenShovel
-                | Self::WoodenPickaxe
-                | Self::WoodenAxe
-                | Self::Coal
-                | Self::RawIron
-                | Self::StoneShovel
-                | Self::StonePickaxe
-                | Self::StoneAxe
+            self.def().visual,
+            BlockVisual::Empty | BlockVisual::FlatItem(_)
         )
     }
 
     #[inline]
     pub const fn max_stack_size(self) -> u8 {
-        if self.tool_info().is_some() {
+        if self.is_tool() {
             1
         } else {
             64
@@ -211,165 +447,108 @@ impl BlockType {
 
     #[inline]
     pub const fn max_durability(self) -> Option<u16> {
-        match self.tool_info() {
+        match self.def().tool_info {
             Some((_, tier)) => Some(tier.max_durability()),
             None => None,
         }
     }
 
-    pub const fn name_only(self) -> &'static str {
-        match self {
-            Self::Air => "Пусто",
-            Self::Grass => "Трава",
-            Self::Dirt => "Земля",
-            Self::Stone => "Камень",
-            Self::OakLog => "Дубовое бревно",
-            Self::Leaves => "Листва",
-            Self::CompactedDirt => "Уплотнённая земля",
-            Self::OakPlanks => "Дубовые доски",
-            Self::CraftingTable => "Верстак",
-            Self::Stick => "Палка",
-            Self::WoodenShovel => "Деревянная лопата",
-            Self::WoodenPickaxe => "Деревянная кирка",
-            Self::WoodenAxe => "Деревянный топор",
-            Self::Cobblestone => "Булыжник",
-            Self::CoalOre => "Угольная руда",
-            Self::IronOre => "Железная руда",
-            Self::Coal => "Уголь",
-            Self::RawIron => "Необработанное железо",
-            Self::StoneShovel => "Каменная лопата",
-            Self::StonePickaxe => "Каменная кирка",
-            Self::StoneAxe => "Каменный топор",
-        }
-    }
-
     #[inline]
-    pub const fn hardness(self) -> f32 {
-        match self {
-            Self::Air
-            | Self::Stick
-            | Self::WoodenShovel
-            | Self::WoodenPickaxe
-            | Self::WoodenAxe
-            | Self::Coal
-            | Self::RawIron
-            | Self::StoneShovel
-            | Self::StonePickaxe
-            | Self::StoneAxe => 0.0,
-            Self::Leaves => 0.2,
-            Self::Dirt => 0.5,
-            Self::Grass => 0.6,
-            Self::CompactedDirt => 1.0,
-            Self::OakPlanks => 2.0,
-            Self::OakLog => 2.0,
-            Self::CraftingTable => 2.5,
-            Self::Stone => 1.5,
-            Self::Cobblestone => 2.0,
-            Self::CoalOre | Self::IronOre => 3.0,
+    pub const fn icon_texture(self) -> TextureId {
+        match self.def().visual {
+            BlockVisual::Empty | BlockVisual::GrassAtlas => TextureId::Grass,
+            BlockVisual::CubeAll(tex) => tex,
+            BlockVisual::CubeTopBottom { side, .. } => side,
+            BlockVisual::CubeDirectional { top, .. } => top,
+            BlockVisual::FlatItem(tex) => tex,
         }
     }
 
-    pub fn break_time_with_tool(self, tool: Option<BlockType>) -> f32 {
-        let hardness = self.hardness();
-        if hardness <= 0.0 {
-            return 0.0;
+    pub fn break_duration_with_tool(self, held: Option<BlockType>) -> f32 {
+        let base_hardness = self.hardness();
+        if base_hardness <= 0.0 {
+            return 0.05;
         }
 
-        let tool_data = tool.and_then(|t| t.tool_info());
-        let is_effective = match (self.preferred_tool(), tool_data) {
+        let def = self.def();
+        let tool = held.and_then(|b| b.tool_info());
+
+        let is_effective = match (def.preferred_tool, tool) {
             (Some(req_kind), Some((held_kind, _))) => req_kind == held_kind,
             _ => false,
         };
 
-        let speed_mult = if is_effective {
-            tool_data.unwrap().1.speed_multiplier()
+        let speed = if is_effective {
+            tool.unwrap().1.speed_multiplier()
         } else {
             1.0
         };
 
-        let penalty = match self.min_harvest_tier() {
-            Some((req_kind, req_tier)) => match tool_data {
-                Some((held_kind, held_tier)) if held_kind == req_kind && held_tier >= req_tier => {
-                    1.5
+        let can_harvest = match def.min_tier {
+            None => true,
+            Some(min_t) => match (def.preferred_tool, tool) {
+                (Some(req_kind), Some((held_kind, held_tier))) => {
+                    req_kind == held_kind && (held_tier as u8) >= (min_t as u8)
                 }
-                _ => 5.0,
+                _ => false,
             },
-            None => 1.5,
         };
 
-        (hardness * penalty) / speed_mult
+        let penalty = if can_harvest { 1.5 } else { 5.0 };
+        (base_hardness * penalty) / speed
     }
 
-    pub fn drop_item_with_tool(self, tool: Option<BlockType>) -> Option<Self> {
-        if let Some((req_kind, req_tier)) = self.min_harvest_tier() {
-            let can_harvest = match tool.and_then(|t| t.tool_info()) {
-                Some((held_kind, held_tier)) => held_kind == req_kind && held_tier >= req_tier,
-                None => false,
-            };
-            if !can_harvest {
-                return None;
-            }
+    pub fn drop_item_with_tool(self, held: Option<BlockType>) -> Option<BlockType> {
+        let def = self.def();
+        let can_harvest = match def.min_tier {
+            None => true,
+            Some(min_t) => match (def.preferred_tool, held.and_then(|b| b.tool_info())) {
+                (Some(req_kind), Some((held_kind, held_tier))) => {
+                    req_kind == held_kind && (held_tier as u8) >= (min_t as u8)
+                }
+                _ => false,
+            },
+        };
+
+        if !can_harvest {
+            return None;
         }
 
-        match self {
-            Self::Air | Self::Leaves => None,
-            Self::Grass => Some(Self::Dirt),
-            Self::Stone => Some(Self::Cobblestone),
-            Self::CoalOre => Some(Self::Coal),
-            Self::IronOre => Some(Self::RawIron),
-            other => Some(other),
-        }
-
+        def.drop
     }
 
     #[inline]
-    pub fn face_texture(self, face_idx: usize) -> (u32, [f32; 4]) {
+    pub const fn face_texture(self, face_idx: usize) -> (u32, [f32; 4]) {
         const EPS: f32 = 0.002;
-        match self {
-            Self::Dirt => (1, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::Stone => (2, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::OakLog => {
-                if face_idx <= 1 {
-                    (4, [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
-                } else {
-                    (3, [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
+        match self.def().visual {
+            BlockVisual::Empty => (0, [0.0, 0.0, 1.0, 1.0]),
+            BlockVisual::GrassAtlas => {
+                let u0 = 0.25 + EPS;
+                let u1 = 0.50 - EPS;
+                match face_idx {
+                    0 => (TextureId::Grass.layer(), [u0, 0.0 + EPS, u1, 1.0 / 3.0 - EPS]),
+                    1 => (TextureId::Grass.layer(), [u0, 2.0 / 3.0 + EPS, u1, 1.0 - EPS]),
+                    _ => (TextureId::Grass.layer(), [u0, 1.0 / 3.0 + EPS, u1, 2.0 / 3.0 - EPS]),
                 }
             }
-            Self::Leaves => (5, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::CompactedDirt => (7, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::OakPlanks => (8, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::CraftingTable => {
-                let layer = match face_idx {
-                    0 => 9,
-                    1 => 8,
-                    2 | 3 => 10,
-                    _ => 11,
-                };
-                (layer, [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
-            }
-            Self::Stick => (12, [0.001, 0.001, 0.999, 0.999]),
-            Self::WoodenShovel => (13, [0.001, 0.001, 0.999, 0.999]),
-            Self::WoodenPickaxe => (14, [0.001, 0.001, 0.999, 0.999]),
-            Self::WoodenAxe => (15, [0.001, 0.001, 0.999, 0.999]),
-            Self::Cobblestone => (16, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::CoalOre => (17, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::IronOre => (18, [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            Self::Coal => (19, [0.001, 0.001, 0.999, 0.999]),
-            Self::RawIron => (20, [0.001, 0.001, 0.999, 0.999]),
-            Self::StoneShovel => (21, [0.001, 0.001, 0.999, 0.999]),
-            Self::StonePickaxe => (22, [0.001, 0.001, 0.999, 0.999]),
-            Self::StoneAxe => (23, [0.001, 0.001, 0.999, 0.999]),
-            _ => {
-                let rect = match face_idx {
-                    0 => [0.25 + EPS, EPS, 0.50 - EPS, 1.0 / 3.0 - EPS],
-                    1 => [0.25 + EPS, 2.0 / 3.0 + EPS, 0.50 - EPS, 1.0 - EPS],
-                    2 => [0.25 + EPS, 1.0 / 3.0 + EPS, 0.50 - EPS, 2.0 / 3.0 - EPS],
-                    3 => [0.75 + EPS, 1.0 / 3.0 + EPS, 1.00 - EPS, 2.0 / 3.0 - EPS],
-                    4 => [0.50 + EPS, 1.0 / 3.0 + EPS, 0.75 - EPS, 2.0 / 3.0 - EPS],
-                    _ => [0.00 + EPS, 1.0 / 3.0 + EPS, 0.25 - EPS, 2.0 / 3.0 - EPS],
-                };
-                (0, rect)
-            }
+            BlockVisual::CubeAll(tex) => (tex.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+            BlockVisual::CubeTopBottom { top, bottom, side } => match face_idx {
+                0 => (top.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+                1 => (bottom.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+                _ => (side.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+            },
+            BlockVisual::CubeDirectional {
+                top,
+                bottom,
+                front,
+                side,
+            } => match face_idx {
+                0 => (top.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+                1 => (bottom.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+                2 => (front.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+                _ => (side.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+            },
+        BlockVisual::FlatItem(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
         }
     }
 }

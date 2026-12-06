@@ -12,29 +12,6 @@ pub(super) struct InputSnapshot {
     pub shift_held: bool,
 }
 
-const CREATIVE_ITEMS: &[BlockType] = &[
-    BlockType::Grass,
-    BlockType::Dirt,
-    BlockType::Stone,
-    BlockType::Cobblestone,
-    BlockType::OakLog,
-    BlockType::Leaves,
-    BlockType::CompactedDirt,
-    BlockType::OakPlanks,
-    BlockType::CraftingTable,
-    BlockType::Stick,
-    BlockType::WoodenShovel,
-    BlockType::WoodenPickaxe,
-    BlockType::WoodenAxe,
-    BlockType::IronOre,
-    BlockType::CoalOre,
-    BlockType::Coal,
-    BlockType::RawIron,
-    BlockType::StoneShovel,
-    BlockType::StonePickaxe,
-    BlockType::StoneAxe,
-];
-
 /// Творческое меню: в центре сетка 9x5 со всеми блоками, снизу 9 слотов хотбара, справа скин
 pub(super) fn draw_creative_menu<F>(
     ui: &mut egui::Ui,
@@ -66,6 +43,12 @@ where
     let cols = 9;
     let rows = 5;
 
+    let creative_items: Vec<BlockType> = BlockType::ALL
+        .iter()
+        .copied()
+        .filter(|b| b.in_creative())
+        .collect();
+
     for r in 0..rows {
         for c in 0..cols {
             let idx = r * cols + c;
@@ -74,7 +57,7 @@ where
                 grid_top + r as f32 * slot_size,
             );
             let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
-            let stack = CREATIVE_ITEMS.get(idx).map(|&b| ItemStack::new(b, 1));
+            let stack = creative_items.get(idx).map(|&b| ItemStack::new(b, 1));
             let hov = draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
 
             if hov {

@@ -76,7 +76,7 @@ impl UiContext {
         ];
 
         let mut textures = HashMap::new();
-        for block in all_items {
+        for block in BlockType::ALL {
             let rgba = assets.icon(block.icon_texture());
             let color_image = egui::ColorImage::from_rgba_unmultiplied([32, 32], rgba.as_raw());
             let handle = ctx.load_texture(
