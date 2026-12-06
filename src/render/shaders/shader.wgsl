@@ -1,0 +1,162 @@
+struct Uniforms {
+    view_proj: mat4x4<f32>,
+    light_view_proj: mat4x4<f32>,
+    camera_pos: vec4<f32>, // xyz: camera_pos, w: brightness
+    fog_params: vec4<f32>, // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
+    sun_dir: vec4<f32>,    // xyz: sun_dir, w: daylight (0.0 .. 1.0)
+    break_state: vec4<f32>,
+};
+
+@group(0) @binding(0)
+var<uniform> uniforms: Uniforms;
+
+@group(1) @binding(0)
+var t_diffuse: texture_2d_array<f32>;
+@group(1) @binding(1)
+var s_diffuse: sampler;
+
+@group(2) @binding(0)
+var t_shadow: texture_depth_2d;
+@group(2) @binding(1)
+var s_shadow: sampler_comparison;
+
+struct VertexInput {
+    @location(0) position: vec3<f32>,
+    @location(1) tex_coords: vec2<f32>,
+    @location(2) face_id: u32,
+    @location(3) tex_layer: u32,
+    @location(4) uv_rect: vec4<f32>,
+};
+
+struct VertexOutput {
+    @builtin(position) clip_position: vec4<f32>,
+    @location(0) tex_coords: vec2<f32>,
+    @location(1) world_pos: vec3<f32>,
+    @location(2) shadow_pos: vec3<f32>,
+    @location(3) @interpolate(flat) face_id: u32,
+    @location(4) @interpolate(flat) tex_layer: u32,
+    @location(5) @interpolate(flat) uv_rect: vec4<f32>,
+};
+
+@vertex
+fn vs_main(model: VertexInput) -> VertexOutput {
+    var out: VertexOutput;
+    out.tex_coords = model.tex_coords;
+    out.world_pos = model.position;
+    out.face_id = model.face_id;
+    out.tex_layer = model.tex_layer;
+    out.uv_rect = model.uv_rect;
+    out.clip_position = uniforms.view_proj * vec4<f32>(model.position, 1.0);
+
+    let light_space = uniforms.light_view_proj * vec4<f32>(model.position, 1.0);
+    let proj_coords = light_space.xyz / light_space.w;
+    out.shadow_pos = vec3<f32>(
+        proj_coords.x * 0.5 + 0.5,
+        -proj_coords.y * 0.5 + 0.5,
+        proj_coords.z
+    );
+
+    return out;
+}
+
+fn calc_shadow(shadow_pos: vec3<f32>) -> f32 {
+    if (shadow_pos.x < 0.0 || shadow_pos.x > 1.0 || shadow_pos.y < 0.0 || shadow_pos.y > 1.0 || shadow_pos.z > 1.0) {
+        return 1.0;
+    }
+
+    let texel = 0.5 / f32(textureDimensions(t_shadow).x);
+    var shadow = 0.0;
+    shadow += textureSampleCompare(t_shadow, s_shadow, shadow_pos.xy + vec2<f32>(-texel, -texel), shadow_pos.z);
+    shadow += textureSampleCompare(t_shadow, s_shadow, shadow_pos.xy + vec2<f32>( texel, -texel), shadow_pos.z);
+    shadow += textureSampleCompare(t_shadow, s_shadow, shadow_pos.xy + vec2<f32>(-texel,  texel), shadow_pos.z);
+    shadow += textureSampleCompare(t_shadow, s_shadow, shadow_pos.xy + vec2<f32>( texel,  texel), shadow_pos.z);
+    return shadow * 0.25;
+}
+
+@fragment
+fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    let tiled_uv = mix(in.uv_rect.xy, in.uv_rect.zw, fract(in.tex_coords));
+    let tex_color = textureSample(t_diffuse, s_diffuse, tiled_uv, i32(in.tex_layer));
+    if (tex_color.a < 0.5) {
+        discard;
+    }
+
+    var face_light = 1.0;
+    if (in.face_id == 1u) {
+        face_light = 0.45; // Низ (-Y)
+    } else if (in.face_id == 2u || in.face_id == 3u) {
+        face_light = 0.86; // Перед/Зад (±Z)
+    } else if (in.face_id == 4u || in.face_id == 5u) {
+        face_light = 0.74; // Право/Лево (±X)
+    }
+
+    let daylight = uniforms.sun_dir.w;
+    let brightness = uniforms.camera_pos.w;
+    let min_gamma = 0.08 + brightness * 0.28;
+
+    let ambient_light = max(
+        mix(vec3<f32>(0.14, 0.18, 0.28), vec3<f32>(0.96, 0.98, 1.0), daylight),
+        vec3<f32>(min_gamma)
+    );
+
+    var light_color = ambient_light * face_light;
+    if (uniforms.fog_params.w > 0.5) {
+        let light_dir = select(-uniforms.sun_dir.xyz, uniforms.sun_dir.xyz, uniforms.sun_dir.y > -0.1);
+        var n_dot_l = light_dir.y;
+        if (in.face_id == 1u) { n_dot_l = -light_dir.y; }
+        else if (in.face_id == 2u) { n_dot_l = light_dir.z; }
+        else if (in.face_id == 3u) { n_dot_l = -light_dir.z; }
+        else if (in.face_id == 4u) { n_dot_l = light_dir.x; }
+        else if (in.face_id == 5u) { n_dot_l = -light_dir.x; }
+
+        let sun_visibility = select(calc_shadow(in.shadow_pos), 0.0, n_dot_l <= 0.0);
+
+        let shadow_tint = max(
+            mix(vec3<f32>(0.12, 0.16, 0.25), vec3<f32>(0.38, 0.43, 0.55), daylight),
+            vec3<f32>(min_gamma * 0.9)
+        );
+        let sun_tint = max(
+            mix(vec3<f32>(0.16, 0.20, 0.30), vec3<f32>(1.08, 1.02, 0.94), daylight),
+            vec3<f32>(min_gamma)
+        );
+        light_color = mix(shadow_tint, sun_tint, sun_visibility) * face_light;
+    }
+
+    var lit_rgb = tex_color.rgb * light_color;
+
+    if (uniforms.break_state.w > 0.001) {
+        var face_normal = vec3<f32>(0.0, 1.0, 0.0);
+        if (in.face_id == 1u) { face_normal = vec3<f32>(0.0, -1.0, 0.0); }
+        else if (in.face_id == 2u) { face_normal = vec3<f32>(0.0, 0.0, 1.0); }
+        else if (in.face_id == 3u) { face_normal = vec3<f32>(0.0, 0.0, -1.0); }
+        else if (in.face_id == 4u) { face_normal = vec3<f32>(1.0, 0.0, 0.0); }
+        else if (in.face_id == 5u) { face_normal = vec3<f32>(-1.0, 0.0, 0.0); }
+
+        let block_coord = floor(in.world_pos - face_normal * 0.01);
+        if (in.tex_layer != 6u && all(block_coord == uniforms.break_state.xyz)) {
+            let stage = floor(uniforms.break_state.w * 10.0);
+            let px = floor(fract(in.tex_coords) * 16.0);
+            let dist_center = length(px - vec2<f32>(7.5, 7.5));
+            let cell_hash = fract(sin(dot(px, vec2<f32>(12.9898, 78.233))) * 43758.5453);
+            let crack_radius = (stage + 1.0) * 1.15;
+
+            if (dist_center < crack_radius && cell_hash > (0.78 - stage * 0.055)) {
+                lit_rgb *= 0.22;
+            }
+            lit_rgb *= (1.0 - uniforms.break_state.w * 0.25);
+        }
+    }
+
+    if (uniforms.fog_params.z > 0.5) {
+        let dist = distance(in.world_pos.xz, uniforms.camera_pos.xz);
+        let fog_factor = clamp(
+            (dist - uniforms.fog_params.x) / (uniforms.fog_params.y - uniforms.fog_params.x),
+            0.0,
+            1.0
+        );
+        let fog_color = mix(vec3<f32>(0.04, 0.07, 0.14), vec3<f32>(0.62, 0.78, 1.0), daylight);
+        lit_rgb = mix(lit_rgb, fog_color, fog_factor);
+    }
+
+    return vec4<f32>(lit_rgb, tex_color.a);
+}

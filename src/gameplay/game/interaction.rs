@@ -1,0 +1,164 @@
+use super::GameState;
+use crate::{block::BlockType, player::GameMode};
+use glam::Vec3;
+
+const REACH_DISTANCE: f32 = 5.5;
+
+impl GameState {
+    pub fn set_mining(&mut self, device: &wgpu::Device, mining: bool) {
+        if self.game_mode == GameMode::Spectator {
+            self.is_mining = false;
+            return;
+        }
+        self.is_mining = mining;
+        if !mining {
+            self.mining_block = None;
+            self.mining_progress = 0.0;
+            self.dig_particle_timer = 0.0;
+        } else {
+            self.player.trigger_punch();
+            if self.game_mode == GameMode::Creative {
+                self.update_mining(device, 0.0);
+            }
+        }
+    }
+
+    pub(super) fn update_mining(&mut self, device: &wgpu::Device, dt: f32) {
+        if !self.is_mining {
+            return;
+        }
+
+        let eye = self.player.eye_position();
+        let dir = self.player.camera.forward();
+
+        let Some(hit) = self.world.raycast(eye, dir, REACH_DISTANCE) else {
+            self.mining_block = None;
+            self.mining_progress = 0.0;
+            return;
+        };
+
+        if self.player.punch_timer <= 0.05 {
+            self.player.trigger_punch();
+        }
+
+        if self.game_mode == GameMode::Creative {
+            let block = self.world.get_block(hit.block[0], hit.block[1], hit.block[2]);
+            let seed = (self.elapsed_time * 1000.0) as u32;
+            self.particles.spawn_break(block, hit.block, seed);
+            self.world
+                .set_block(device, hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
+            self.is_mining = false;
+            self.mining_block = None;
+            self.mining_progress = 0.0;
+            return;
+        }
+
+        if self.mining_block != Some(hit.block) {
+            self.mining_block = Some(hit.block);
+            self.mining_progress = 0.0;
+            self.dig_particle_timer = 0.0;
+        }
+
+        let block = self.world.get_block(hit.block[0], hit.block[1], hit.block[2]);
+        let held_tool = self.hotbar.active_block(self.game_mode);
+        let break_time = block.break_time_with_tool(held_tool);
+        if break_time <= 0.0 {
+            return;
+        }
+
+        self.dig_particle_timer += dt;
+        if self.dig_particle_timer >= 0.14 {
+            self.dig_particle_timer = 0.0;
+            let seed = (self.elapsed_time * 10000.0) as u32;
+            self.particles
+                .spawn_dig_chip(block, hit.block, hit.normal, seed);
+        }
+
+        self.mining_progress += dt / break_time;
+        if self.mining_progress >= 1.0 {
+            let seed = (self.elapsed_time * 1000.0) as u32;
+            self.particles.spawn_break(block, hit.block, seed);
+
+            if let Some(drop) = block.drop_item_with_tool(held_tool) {
+                self.dropped_items.spawn(drop, hit.block, seed);
+            }
+
+            self.hotbar.damage_selected_tool(self.game_mode);
+
+            self.world
+                .set_block(device, hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
+            self.mining_block = None;
+            self.mining_progress = 0.0;
+            self.dig_particle_timer = 0.0;
+        }
+    }
+
+    /// Возвращает true, если игрок нажал ПКМ по верстаку и нужно открыть его интерфейс
+    pub fn place_block(&mut self, device: &wgpu::Device) -> bool {
+        if self.game_mode == GameMode::Spectator {
+            return false;
+        }
+
+        let eye = self.player.eye_position();
+        let dir = self.player.camera.forward();
+
+        let Some(hit) = self.world.raycast(eye, dir, REACH_DISTANCE) else {
+            return false;
+        };
+
+        let target_block = self.world.get_block(hit.block[0], hit.block[1], hit.block[2]);
+        if target_block == BlockType::CraftingTable && !self.player.is_sneaking {
+            self.player.trigger_punch();
+            return true;
+        }
+
+        let Some(selected_block) = self.hotbar.active_block(self.game_mode) else {
+            return false;
+        };
+
+        if !selected_block.is_placeable_block() {
+            return false;
+        }
+
+        let tx = hit.block[0] + hit.normal[0];
+        let ty = hit.block[1] + hit.normal[1];
+        let tz = hit.block[2] + hit.normal[2];
+
+        if !self.world.is_solid(tx, ty, tz) {
+            let block_top = ty as f32 + 1.0;
+            let feet_overlap = block_top - self.player.position.y;
+
+            if !self.player.intersects_block(tx, ty, tz) {
+                self.player.trigger_punch();
+                self.world.set_block(device, tx, ty, tz, selected_block);
+                self.hotbar.consume_selected(self.game_mode);
+            } else if feet_overlap > 0.0 && feet_overlap <= 0.65 {
+                // Проверяем, что над головой при подъёме нет потолка
+                let new_pos = Vec3::new(self.player.position.x, block_top, self.player.position.z);
+                if !self.player.collides_at(new_pos, &self.world) {
+                    self.player.position.y = block_top;
+                    self.player.on_ground = true;
+                    if self.player.velocity.y < 0.0 {
+                        self.player.velocity.y = 0.0;
+                    }
+                    self.player.trigger_punch();
+                    self.world.set_block(device, tx, ty, tz, selected_block);
+                    self.hotbar.consume_selected(self.game_mode);
+                }
+            }
+        }
+        false
+    }
+
+    pub fn drop_held_item(&mut self) {
+        if self.game_mode == GameMode::Spectator {
+            return;
+        }
+        if let Some((block, durability)) = self.hotbar.drop_selected(self.game_mode) {
+            self.player.trigger_punch();
+            let origin = self.player.eye_position() - Vec3::new(0.0, 0.25, 0.0);
+            let dir = self.player.camera.forward();
+            self.dropped_items.spawn_thrown(block, durability, origin, dir);
+        }
+    }
+}

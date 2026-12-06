@@ -1,0 +1,70 @@
+use super::GameState;
+use crate::player::{CameraPerspective, GameMode};
+use glam::Vec3;
+
+const DAY_LENGTH_SECONDS: f32 = 1200.0;
+
+impl GameState {
+    pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
+        self.elapsed_time += dt;
+        self.time_of_day = (self.time_of_day + dt / DAY_LENGTH_SECONDS) % 1.0;
+
+        self.hotbar.update_timer(dt);
+        self.player.update(
+            dt,
+            &self.world,
+            self.settings.fov,
+            self.settings.view_bobbing,
+            self.game_mode,
+        );
+        self.world
+            .update(device, self.player.position, self.settings.render_distance);
+
+        self.grass_tick_timer += dt;
+        if self.grass_tick_timer >= 0.4 {
+            self.grass_tick_counter = self.grass_tick_counter.wrapping_add(1);
+            self.world
+                .tick_grass_growth(device, self.grass_tick_counter, self.grass_tick_timer);
+            self.grass_tick_timer = 0.0;
+        }
+
+        if self.game_mode == GameMode::Spectator {
+            self.is_mining = false;
+            self.mining_block = None;
+            self.mining_progress = 0.0;
+        } else {
+            self.update_mining(device, dt);
+        }
+
+        let player_center = self.player.position + Vec3::new(0.0, 0.9, 0.0);
+        self.dropped_items
+            .update(queue, dt, &self.world, player_center, &mut self.hotbar);
+        self.particles.update(queue, dt, &self.world);
+
+        if self.player.perspective != CameraPerspective::FirstPerson {
+            self.steve_model.update(
+                queue,
+                self.player.position,
+                self.player.body_yaw,
+                self.player.camera.yaw,
+                self.player.camera.pitch,
+                self.player.walk_phase,
+                self.player.limb_swing,
+                self.player.punch_timer,
+                self.player.is_sneaking,
+            );
+        } else {
+            let held_block = self.hotbar.active_block(self.game_mode);
+            self.steve_model.update_first_person_hand(
+                queue,
+                self.player.camera.position,
+                self.player.camera.forward(),
+                self.player.walk_phase,
+                self.player.limb_swing,
+                self.player.punch_timer,
+                self.player.hand_away,
+                held_block,
+            );
+        }
+    }
+}

@@ -1,0 +1,275 @@
+mod panels;
+mod slots;
+
+use crate::{
+    items::{Inventory, ItemStack, SlotTarget},
+    player::GameMode,
+    ui::BlockIcons,
+};
+use panels::{
+    draw_crafting_table_panel, draw_creative_menu, draw_survival_top_panel, InputSnapshot,
+};
+use slots::{draw_cursor_item, draw_inventory_slot};
+
+pub fn draw_inventory(
+    ui: &mut egui::Ui,
+    inventory: &mut Inventory,
+    mode: GameMode,
+    is_crafting_table: bool,
+    icons: &BlockIcons,
+) -> Option<(egui::Rect, f32, f32)> {
+    let screen_rect = ui.ctx().content_rect();
+    let input = InputSnapshot {
+        shift_held: ui.input(|i| i.modifiers.shift),
+        pointer_pos: ui.input(|i| i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())),
+        primary_pressed: ui.input(|i| i.pointer.primary_pressed()),
+        secondary_pressed: ui.input(|i| i.pointer.secondary_pressed()),
+    };
+    let primary_down = ui.input(|i| i.pointer.primary_down());
+
+    if !primary_down {
+        inventory.end_drag_distribute();
+    }
+
+    let mut handle_slot = |inv: &mut Inventory, target: SlotTarget, hovered: bool| {
+        if !hovered {
+            return;
+        }
+        if input.secondary_pressed {
+            match target {
+                SlotTarget::Inv(idx) => inv.handle_right_click(idx),
+                SlotTarget::Craft(idx) => inv.handle_craft_slot_click(idx, true),
+                SlotTarget::Armor(idx) => inv.handle_armor_slot_click(idx, false),
+            }
+            return;
+        }
+        if input.primary_pressed {
+            if let SlotTarget::Armor(idx) = target {
+                inv.handle_armor_slot_click(idx, input.shift_held);
+                return;
+            }
+            if input.shift_held || inv.cursor_item.is_none() {
+                match target {
+                    SlotTarget::Inv(idx) => inv.handle_left_click(idx, input.shift_held),
+                    SlotTarget::Craft(idx) => inv.handle_craft_slot_click(idx, false),
+                    SlotTarget::Armor(idx) => inv.handle_armor_slot_click(idx, input.shift_held),
+                }
+                return;
+            }
+            if let Some(c) = inv.cursor_item {
+                let existing = match target {
+                    SlotTarget::Inv(i) => inv.slots[i],
+                    SlotTarget::Craft(i) => inv.craft_grid[i],
+                    SlotTarget::Armor(i) => inv.armor_slots[i],
+                };
+                if existing
+                    .map(|s| s.block == c.block && s.count < c.block.max_stack_size())
+                    .unwrap_or(true)
+                {
+                    inv.update_drag_distribute(target);
+                } else {
+                    match target {
+                        SlotTarget::Inv(idx) => inv.handle_left_click(idx, false),
+                        SlotTarget::Craft(idx) => inv.handle_craft_slot_click(idx, false),
+                        SlotTarget::Armor(idx) => inv.handle_armor_slot_click(idx, false),
+                    }
+                }
+            }
+        } else if primary_down && inv.drag_distribute.is_some() {
+            inv.update_drag_distribute(target);
+        }
+    };
+
+    egui::Area::new(egui::Id::unique("inventory_backdrop"))
+        .fixed_pos(screen_rect.min)
+        .default_size(screen_rect.size())
+        .order(egui::Order::Background)
+        .show(ui.ctx(), |ui| {
+            ui.painter()
+                .rect_filled(screen_rect, 0.0, egui::Color32::from_black_alpha(150));
+        });
+
+    let mut hovered_stack: Option<ItemStack> = None;
+    let mut portrait_out: Option<(egui::Rect, f32, f32)> = None;
+    let is_creative_menu = mode == GameMode::Creative && !is_crafting_table;
+
+    egui::Area::new(egui::Id::unique("mc_inventory_window"))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Middle)
+        .show(ui.ctx(), |ui| {
+            let slot_size = 52.0;
+            let pad = 18.0;
+            let (win_w, win_h) = if is_creative_menu {
+                // 9 колонок блоков + отступ 16px + 136px панель скина справа
+                (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 390.0)
+            } else if is_crafting_table {
+                (slot_size * 9.0 + pad * 2.0, 494.0)
+            } else {
+                (slot_size * 9.0 + pad * 2.0, 494.0)
+            };
+
+            let (win_rect, _) =
+                ui.allocate_exact_size(egui::vec2(win_w, win_h), egui::Sense::click_and_drag());
+
+            let painter = ui.painter();
+            painter.rect_filled(win_rect, 4.0, egui::Color32::from_rgb(198, 198, 198));
+            painter.rect_stroke(
+                win_rect,
+                4.0,
+                egui::Stroke::new(2.5, egui::Color32::BLACK),
+                egui::StrokeKind::Outside,
+            );
+            let inner = win_rect.shrink(2.5);
+            painter.line_segment(
+                [inner.left_top(), inner.right_top()],
+                egui::Stroke::new(3.5, egui::Color32::WHITE),
+            );
+            painter.line_segment(
+                [inner.left_top(), inner.left_bottom()],
+                egui::Stroke::new(3.5, egui::Color32::WHITE),
+            );
+            painter.line_segment(
+                [inner.left_bottom(), inner.right_bottom()],
+                egui::Stroke::new(3.5, egui::Color32::from_rgb(85, 85, 85)),
+            );
+            painter.line_segment(
+                [inner.right_top(), inner.right_bottom()],
+                egui::Stroke::new(3.5, egui::Color32::from_rgb(85, 85, 85)),
+            );
+
+            if is_creative_menu {
+                portrait_out = draw_creative_menu(
+                    ui,
+                    inventory,
+                    icons,
+                    &input,
+                    win_rect,
+                    pad,
+                    slot_size,
+                    &mut hovered_stack,
+                    &mut handle_slot,
+                );
+                return;
+            }
+
+            let left_pad = win_rect.left() + pad;
+            let top_pad = win_rect.top() + pad;
+
+            let inv_top = if is_crafting_table {
+                draw_crafting_table_panel(
+                    ui,
+                    inventory,
+                    icons,
+                    &input,
+                    left_pad,
+                    top_pad,
+                    slot_size,
+                    &mut hovered_stack,
+                    &mut handle_slot,
+                )
+            } else {
+                let (next_y, p_out) = draw_survival_top_panel(
+                    ui,
+                    inventory,
+                    icons,
+                    &input,
+                    left_pad,
+                    top_pad,
+                    slot_size,
+                    &mut hovered_stack,
+                    &mut handle_slot,
+                );
+                portrait_out = p_out;
+                next_y
+            };
+
+            ui.painter().text(
+                egui::pos2(left_pad, inv_top - 22.0),
+                egui::Align2::LEFT_TOP,
+                "Инвентарь",
+                egui::FontId::proportional(17.0),
+                egui::Color32::from_rgb(64, 64, 64),
+            );
+
+            for row in 0..3 {
+                for col in 0..9 {
+                    let slot_idx = 9 + row * 9 + col;
+                    let s_min = egui::pos2(
+                        left_pad + col as f32 * slot_size,
+                        inv_top + row as f32 * slot_size,
+                    );
+                    let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+                    let stack = inventory.slots[slot_idx];
+                    let hov =
+                        draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
+
+                    if hov {
+                        hovered_stack = stack;
+                    }
+                    handle_slot(inventory, SlotTarget::Inv(slot_idx), hov);
+                }
+            }
+
+            let hotbar_top = inv_top + slot_size * 3.0 + 16.0;
+            for col in 0..9 {
+                let slot_idx = col;
+                let s_min = egui::pos2(left_pad + col as f32 * slot_size, hotbar_top);
+                let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+                let stack = inventory.slots[slot_idx];
+                let hov = draw_inventory_slot(
+                    ui,
+                    s_rect,
+                    stack,
+                    inventory.selected == slot_idx,
+                    icons,
+                    input.pointer_pos,
+                );
+
+                if hov {
+                    hovered_stack = stack;
+                }
+                handle_slot(inventory, SlotTarget::Inv(slot_idx), hov);
+            }
+        });
+
+    if let (Some(cursor_stack), Some(pos)) = (inventory.cursor_item, input.pointer_pos) {
+        draw_cursor_item(ui, cursor_stack, pos, icons);
+    } else if let (Some(stack), Some(pos)) = (hovered_stack, input.pointer_pos) {
+        egui::Area::new(egui::Id::unique("item_tooltip"))
+            .fixed_pos(pos + egui::vec2(16.0, -20.0))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(egui::Color32::from_rgba_unmultiplied(16, 4, 24, 235))
+                    .stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(44, 12, 92)))
+                    .inner_margin(egui::Margin::symmetric(10, 6))
+                    .show(ui, |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(stack.block.name_only())
+                                    .color(egui::Color32::WHITE)
+                                    .size(16.0),
+                            )
+                            .extend(),
+                        );
+
+                        if let Some(max_dur) = stack.block.max_durability() {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!(
+                                        "Прочность: {} / {}",
+                                        stack.durability, max_dur
+                                    ))
+                                    .color(egui::Color32::from_gray(185))
+                                    .size(14.0),
+                                )
+                                .extend(),
+                            );
+                        }
+                    });
+            });
+    }
+
+    portrait_out
+}

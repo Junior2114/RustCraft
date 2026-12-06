@@ -1,0 +1,15 @@
+[package]
+name = "rustcraft"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+winit = "0.30"
+wgpu = "30.0"
+glam = "0.34"
+pollster = "1.0.3"
+bytemuck = { version = "1.25", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+egui = "0.38"
+egui-winit = "0.38"
+egui-wgpu = "0.38"
