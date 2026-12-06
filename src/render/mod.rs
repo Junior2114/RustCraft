@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod assets;
 pub mod cube;
 pub mod gpu;
 pub mod particles;

@@ -98,23 +98,10 @@ impl Renderer {
         });
 
         let texture_bind_group_layout = Texture::create_bind_group_layout(device);
-        let diffuse_texture = Texture::from_layers(
+        let diffuse_texture = Texture::from_assets(
             device,
             queue,
-            &[
-                include_bytes!("../../textures/grass.jpg"),
-                include_bytes!("../../textures/dirt.webp"),
-                include_bytes!("../../textures/stone.png"),
-                include_bytes!("../../textures/oak_log.jpg"),
-                include_bytes!("../../textures/oak_log_top.jpeg"),
-                include_bytes!("../../textures/leaves.webp"),
-                include_bytes!("../../textures/steve.jpeg"),
-                include_bytes!("../../textures/compacted_dirt.jpeg"),
-                include_bytes!("../../textures/oak_planks.png"),
-                include_bytes!("../../textures/crafting_table_top.png"),
-                include_bytes!("../../textures/crafting_table_front.png"),
-                include_bytes!("../../textures/crafting_table_side.png"),
-            ],
+            &game.assets,
             &texture_bind_group_layout,
             "block_textures",
         );

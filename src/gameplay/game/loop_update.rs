@@ -37,8 +37,14 @@ impl GameState {
         }
 
         let player_center = self.player.position + Vec3::new(0.0, 0.9, 0.0);
-        self.dropped_items
-            .update(queue, dt, &self.world, player_center, &mut self.hotbar);
+        self.dropped_items.update(
+            queue,
+            &self.assets,
+            dt,
+            &self.world,
+            player_center,
+            &mut self.hotbar,
+        );
         self.particles.update(queue, dt, &self.world);
 
         if self.player.perspective != CameraPerspective::FirstPerson {
@@ -57,7 +63,8 @@ impl GameState {
             let held_block = self.hotbar.active_block(self.game_mode);
             self.steve_model.update_first_person_hand(
                 queue,
-                self.player.camera.position,
+                &self.assets,
+                self.player.eye_position(),
                 self.player.camera.forward(),
                 self.player.walk_phase,
                 self.player.limb_swing,

@@ -6,6 +6,7 @@ impl SteveModel {
     pub fn update_first_person_hand(
         &self,
         queue: &wgpu::Queue,
+        assets: &crate::assets::Assets,
         camera_pos: Vec3,
         camera_forward: Vec3,
         walk_phase: f32,
@@ -52,7 +53,7 @@ impl SteveModel {
                     item_transform,
                     tex_layer,
                     uv_rect,
-                    self.flat_item_image(block),
+                    assets.icon(block.icon_texture()),
                     0.44,
                 );
             } else {

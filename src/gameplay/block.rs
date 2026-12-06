@@ -73,6 +73,32 @@ pub enum BlockType {
 }
 
 impl BlockType {
+    #[inline]
+    pub const fn icon_texture(self) -> crate::assets::TextureId {
+        use crate::assets::TextureId;
+        match self {
+            Self::Air | Self::Grass => TextureId::Grass,
+            Self::Dirt => TextureId::Dirt,
+            Self::Stone => TextureId::Stone,
+            Self::OakLog => TextureId::OakLogSide,
+            Self::Leaves => TextureId::Leaves,
+            Self::CompactedDirt => TextureId::CompactedDirt,
+            Self::OakPlanks => TextureId::OakPlanks,
+            Self::CraftingTable => TextureId::CraftingTableTop,
+            Self::Stick => TextureId::Stick,
+            Self::WoodenShovel => TextureId::WoodenShovel,
+            Self::WoodenPickaxe => TextureId::WoodenPickaxe,
+            Self::WoodenAxe => TextureId::WoodenAxe,
+            Self::Cobblestone => TextureId::Cobblestone,
+            Self::CoalOre => TextureId::CoalOre,
+            Self::IronOre => TextureId::IronOre,
+            Self::Coal => TextureId::Coal,
+            Self::RawIron => TextureId::RawIron,
+            Self::StoneShovel => TextureId::StoneShovel,
+            Self::StonePickaxe => TextureId::StonePickaxe,
+            Self::StoneAxe => TextureId::StoneAxe,
+        }
+    }
     pub fn from_u8(id: u8) -> Option<Self> {
         match id {
             0 => Some(Self::Air),

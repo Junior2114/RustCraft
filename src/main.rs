@@ -4,7 +4,7 @@ mod ui;
 mod world;
 
 pub use gameplay::{block, crafting, dropped_items, game, items, player};
-pub use render::{camera, cube, gpu, particles, pipelines, renderer, steve, texture};
+pub use render::{assets, camera, cube, gpu, particles, pipelines, renderer, steve, texture};
 pub use ui::{hud, inventory_ui, pause_menu, ui_widgets};
 pub use world::{chunk, noise, save};
 

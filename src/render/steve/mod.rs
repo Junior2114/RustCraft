@@ -2,7 +2,7 @@ mod body;
 mod hand;
 mod mesh;
 
-use crate::{block::BlockType, cube::Vertex};
+use crate::cube::Vertex;
 use std::cell::Cell;
 
 pub struct SteveModel {
@@ -12,12 +12,10 @@ pub struct SteveModel {
     pub hand_vertex_buffer: wgpu::Buffer,
     pub hand_index_buffer: wgpu::Buffer,
     pub hand_num_indices: Cell<u32>,
-    pub(super) flat_item_imgs: [image::RgbaImage; 9],
 }
 
 impl SteveModel {
     pub fn new(device: &wgpu::Device) -> Self {
-        // 6 частей тела (голова, торс, 2 руки, 2 ноги) * 24 вершины = 144 вершины
         let max_vertices = 16 * 24;
         let max_indices = 16 * 36;
 
@@ -77,32 +75,6 @@ impl SteveModel {
             hand_vertex_buffer,
             hand_index_buffer,
             hand_num_indices: Cell::new(36),
-            flat_item_imgs: [
-                crate::ui::render_stick_icon(),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/wooden_shovel.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/wooden_pickaxe.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/wooden_axe.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/coal.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/raw_iron.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/stone_shovel.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/stone_pickaxe.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../../textures/stone_axe.png")),
-            ],
-        }
-    }
-
-    #[inline]
-    pub(super) fn flat_item_image(&self, block: BlockType) -> &image::RgbaImage {
-        match block {
-            BlockType::WoodenShovel => &self.flat_item_imgs[1],
-            BlockType::WoodenPickaxe => &self.flat_item_imgs[2],
-            BlockType::WoodenAxe => &self.flat_item_imgs[3],
-            BlockType::Coal => &self.flat_item_imgs[4],
-            BlockType::RawIron => &self.flat_item_imgs[5],
-            BlockType::StoneShovel => &self.flat_item_imgs[6],
-            BlockType::StonePickaxe => &self.flat_item_imgs[7],
-            BlockType::StoneAxe => &self.flat_item_imgs[8],
-            _ => &self.flat_item_imgs[0],
         }
     }
 }

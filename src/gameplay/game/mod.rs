@@ -30,13 +30,19 @@ pub struct GameState {
     pub mining_progress: f32,
     pub elapsed_time: f32,
     pub time_of_day: f32,
+    pub assets: std::sync::Arc<crate::assets::Assets>,
     pub(super) dig_particle_timer: f32,
     pub(super) grass_tick_timer: f32,
     pub(super) grass_tick_counter: u32,
 }
 
 impl GameState {
-    pub fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        assets: std::sync::Arc<crate::assets::Assets>,
+        width: u32,
+        height: u32,
+    ) -> Self {
         let settings = load_settings();
         let saved = load_world();
 
@@ -119,6 +125,7 @@ impl GameState {
             mining_progress: 0.0,
             elapsed_time: 0.0,
             time_of_day,
+            assets,
             dig_particle_timer: 0.0,
             grass_tick_timer: 0.0,
             grass_tick_counter: 1,

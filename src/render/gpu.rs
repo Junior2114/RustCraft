@@ -75,7 +75,8 @@ impl GpuState {
 
         let width = size.width.max(1);
         let height = size.height.max(1);
-        let game = GameState::new(&device, width, height);
+        let assets = Arc::new(crate::assets::Assets::load());
+        let game = GameState::new(&device, assets.clone(), width, height);
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
@@ -108,7 +109,7 @@ impl GpuState {
             config.height,
             &game,
         );
-        let ui = UiContext::new(&device, config.format, &window);
+        let ui = UiContext::new(&device, config.format, &window, &assets);
         let pause_menu = PauseMenu::default();
 
         Self {

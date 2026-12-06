@@ -16,7 +16,6 @@ struct DroppedItem {
 
 pub struct DroppedItemSystem {
     items: Vec<DroppedItem>,
-    flat_item_imgs: [image::RgbaImage; 9], // [Stick, Shovel, Pickaxe, Axe, Coal, RawIron]
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub num_indices: u32,
@@ -45,32 +44,9 @@ impl DroppedItemSystem {
 
         Self {
             items: Vec::with_capacity(64),
-            flat_item_imgs: [
-                crate::ui::render_stick_icon(),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/wooden_shovel.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/wooden_pickaxe.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/wooden_axe.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/coal.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/raw_iron.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/stone_shovel.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/stone_pickaxe.png")),
-                crate::ui::load_tool_icon(include_bytes!("../../textures/stone_axe.png")),
-            ],
             vertex_buffer,
             index_buffer,
             num_indices: 0,
-        }
-    }
-
-    #[inline]
-    fn flat_item_image(&self, block: BlockType) -> &image::RgbaImage {
-        match block {
-            BlockType::WoodenShovel => &self.flat_item_imgs[1],
-            BlockType::WoodenPickaxe => &self.flat_item_imgs[2],
-            BlockType::WoodenAxe => &self.flat_item_imgs[3],
-            BlockType::Coal => &self.flat_item_imgs[4],
-            BlockType::RawIron => &self.flat_item_imgs[5],
-            _ => &self.flat_item_imgs[0],
         }
     }
 
@@ -119,6 +95,7 @@ impl DroppedItemSystem {
     pub fn update(
         &mut self,
         queue: &wgpu::Queue,
+        assets: &crate::assets::Assets,
         dt: f32,
         world: &World,
         player_center: Vec3,
@@ -216,7 +193,7 @@ impl DroppedItemSystem {
                     transform,
                     tex_layer,
                     uv_rect,
-                    self.flat_item_image(item.block),
+                    assets.icon(item.block.icon_texture()),
                     0.30,
                 );
                 continue;
