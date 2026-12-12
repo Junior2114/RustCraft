@@ -1,11 +1,62 @@
 pub mod hud;
 pub mod inventory_ui;
 pub mod pause_menu;
+pub mod touch_controls;
 pub mod ui_widgets;
 
 use crate::{assets::Assets, block::BlockType};
 use std::{collections::HashMap, sync::Arc};
 use winit::{event::WindowEvent, window::Window};
+
+/// Подбирает масштаб интерфейса под размер окна.
+///
+/// Возвращает коэффициент < 1.0, если экран маленький (телефон в ландшафте),
+/// чтобы инвентарь, меню и сенсорные кнопки помещались целиком.
+pub fn ui_zoom_for(logical_width: f32, logical_height: f32) -> f32 {
+    let by_width = logical_width / 900.0;
+    let by_height = logical_height / 520.0;
+    by_width.min(by_height).min(1.0).clamp(0.45, 1.0)
+}
+
+/// Кнопка закрытия текущего экрана (инвентарь, верстак, печь).
+/// Возвращает true, если игрок на неё нажал.
+pub fn draw_overlay_close_button(ctx: &egui::Context) -> bool {
+    let mut clicked = false;
+
+    egui::Area::new(egui::Id::unique("overlay_close_button"))
+        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-14.0, 14.0))
+        .order(egui::Order::Tooltip)
+        .show(ctx, |ui| {
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
+            let fill = if response.is_pointer_button_down_on() {
+                egui::Color32::from_rgb(170, 55, 55)
+            } else if response.hovered() {
+                egui::Color32::from_rgb(140, 45, 45)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(28, 28, 34, 215)
+            };
+
+            ui.painter().rect_filled(rect, 4.0, fill);
+            ui.painter().rect_stroke(
+                rect,
+                4.0,
+                egui::Stroke::new(2.0, egui::Color32::from_gray(225)),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "X",
+                egui::FontId::proportional(22.0),
+                egui::Color32::WHITE,
+            );
+
+            clicked = response.clicked();
+        });
+
+    clicked
+}
 
 pub struct BlockIcons {
     pub textures: HashMap<BlockType, egui::TextureHandle>,
@@ -52,29 +103,6 @@ impl UiContext {
             .insert(0, "custom_cyrillic".to_owned());
         ctx.set_fonts(fonts);
 
-        let all_items = [
-            BlockType::Grass,
-            BlockType::Dirt,
-            BlockType::Stone,
-            BlockType::Cobblestone,
-            BlockType::OakLog,
-            BlockType::Leaves,
-            BlockType::CompactedDirt,
-            BlockType::OakPlanks,
-            BlockType::CraftingTable,
-            BlockType::Stick,
-            BlockType::WoodenShovel,
-            BlockType::WoodenPickaxe,
-            BlockType::WoodenAxe,
-            BlockType::CoalOre,
-            BlockType::IronOre,
-            BlockType::Coal,
-            BlockType::RawIron,
-            BlockType::StoneShovel,
-            BlockType::StonePickaxe,
-            BlockType::StoneAxe,
-        ];
-
         let mut textures = HashMap::new();
         for block in BlockType::ALL {
             let rgba = assets.icon(block.icon_texture());
@@ -120,6 +148,11 @@ impl UiContext {
         self.state.on_window_event(window, event).consumed
     }
 
+    /// Масштаб всего интерфейса. Значение < 1.0 уменьшает его на маленьких экранах.
+    pub fn set_zoom(&self, zoom: f32) {
+        self.ctx.set_zoom_factor(zoom.clamp(0.45, 1.0));
+    }
+
     pub fn render<F>(
         &mut self,
         device: &wgpu::Device,
@@ -136,16 +169,16 @@ impl UiContext {
     {
         let block_icons = &self.block_icons;
         let raw_input = self.state.take_egui_input(window);
-        let full_output = self.ctx.run_ui(raw_input, |ui| build_ui(ui, block_icons));
+        let mut full_output = self.ctx.run_ui(raw_input, |ui| build_ui(ui, block_icons));
 
         if handle_platform {
             self.state
                 .handle_platform_output(window, full_output.platform_output);
         }
 
-        let tris = self
-            .ctx
-            .tessellate(full_output.shapes, full_output.pixels_per_point);
+        // pixels_per_point учитывает и системный DPI, и наш zoom-фактор
+        let pixels_per_point = full_output.pixels_per_point;
+        let tris = self.ctx.tessellate(full_output.shapes, pixels_per_point);
 
         for (id, deltas) in &full_output.textures_delta.set {
             for image_delta in deltas {
@@ -156,7 +189,7 @@ impl UiContext {
 
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [screen_width.max(1), screen_height.max(1)],
-            pixels_per_point: window.scale_factor() as f32,
+            pixels_per_point,
         };
 
         self.renderer
@@ -188,5 +221,8 @@ impl UiContext {
         for id in &full_output.textures_delta.free {
             self.renderer.free_texture(id);
         }
+
+        // Все текстуры применены — иначе в debug-сборке сработает assert при Drop.
+        full_output.textures_delta.clear();
     }
 }

@@ -20,6 +20,9 @@ impl GameState {
         self.world
             .update(device, self.player.position, self.settings.render_distance);
 
+        let target_exposure = self.compute_sky_exposure();
+        self.sky_exposure += (target_exposure - self.sky_exposure) * (4.5 * dt).min(1.0);
+
         self.grass_tick_timer += dt;
         if self.grass_tick_timer >= 0.4 {
             self.grass_tick_counter = self.grass_tick_counter.wrapping_add(1);
@@ -36,6 +39,22 @@ impl GameState {
             self.update_mining(device, dt);
         }
 
+        let mut lit_changes = Vec::new();
+        for (&coord, furnace) in &mut self.furnaces {
+            if furnace.tick(dt) {
+                lit_changes.push((coord, furnace.is_burning()));
+            }
+        }
+        for ([fx, fy, fz], burning) in lit_changes {
+            let cur = self.world.get_block(fx, fy, fz);
+            if cur.is_furnace() {
+                let target = cur.with_furnace_lit(burning);
+                if cur != target {
+                    self.world.set_block(device, fx, fy, fz, target);
+                }
+            }
+        }
+
         let player_center = self.player.position + Vec3::new(0.0, 0.9, 0.0);
         self.dropped_items.update(
             queue,
@@ -48,20 +67,12 @@ impl GameState {
         self.particles.update(queue, dt, &self.world);
 
         if self.player.perspective != CameraPerspective::FirstPerson {
-            self.steve_model.update(
-                queue,
-                self.player.position,
-                self.player.body_yaw,
-                self.player.camera.yaw,
-                self.player.camera.pitch,
-                self.player.walk_phase,
-                self.player.limb_swing,
-                self.player.punch_timer,
-                self.player.is_sneaking,
-            );
-        } else {
+            self.steve_model.update(queue, &self.player);
+        }
+
+        if self.player.perspective == CameraPerspective::FirstPerson {
             let held_block = self.hotbar.active_block(self.game_mode);
-            self.steve_model.update_first_person_hand(
+            self.hand_model.update(
                 queue,
                 &self.assets,
                 self.player.eye_position(),

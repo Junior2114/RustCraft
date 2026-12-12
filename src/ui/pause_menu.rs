@@ -1,4 +1,5 @@
 use crate::{
+    player::GameMode,
     save::GameSettings,
     ui_widgets::{mc_button, mc_slider, mc_text},
 };
@@ -8,6 +9,8 @@ pub enum PauseAction {
     None,
     Resume,
     Quit,
+    CycleGameMode,
+    CloseOverlay,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -198,6 +201,7 @@ impl PauseMenu {
         player_pos: [f32; 3],
         loaded_chunks: usize,
         settings: &mut GameSettings,
+        game_mode: GameMode,
     ) -> PauseAction {
         let mut action = PauseAction::None;
         let screen_rect = ctx.content_rect();
@@ -258,6 +262,20 @@ impl PauseMenu {
 
                                 if mc_button(ui, btn_size, "Настройки...", false) {
                                     self.show_settings = true;
+                                }
+
+                                ui.add_space(10.0);
+
+                                let mode_label = format!(
+                                    "Режим игры: {}",
+                                    match game_mode {
+                                        GameMode::Survival => "Выживание",
+                                        GameMode::Creative => "Творческий",
+                                        GameMode::Spectator => "Наблюдатель",
+                                    }
+                                );
+                                if mc_button(ui, btn_size, &mode_label, false) {
+                                    action = PauseAction::CycleGameMode;
                                 }
 
                                 ui.add_space(10.0);

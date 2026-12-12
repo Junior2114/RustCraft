@@ -1,5 +1,6 @@
 use crate::{
     block::BlockType,
+    furnace::FurnaceState,
     items::{Hotbar, ItemStack},
     player::GameMode,
 };
@@ -8,13 +9,35 @@ use std::{
     collections::HashMap,
     fs,
     io::{Read, Write},
+    path::PathBuf,
+    sync::OnceLock,
 };
 
-const SAVE_FILE: &str = "world.dat";
-const SETTINGS_FILE: &str = "settings.dat";
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn init_storage_dir(dir: PathBuf) {
+    let _ = fs::create_dir_all(&dir);
+    let _ = DATA_DIR.set(dir);
+}
+
+fn save_path() -> PathBuf {
+    DATA_DIR
+        .get()
+        .map(|d| d.join("world.dat"))
+        .unwrap_or_else(|| PathBuf::from("world.dat"))
+}
+
+fn settings_path() -> PathBuf {
+    DATA_DIR
+        .get()
+        .map(|d| d.join("settings.dat"))
+        .unwrap_or_else(|| PathBuf::from("settings.dat"))
+}
+
 const MAGIC_WORLD_V1: &[u8; 8] = b"RCRAFT01";
 const MAGIC_WORLD_V2: &[u8; 8] = b"RCRAFT02";
-const MAGIC_WORLD: &[u8; 8] = b"RCRAFT03";
+const MAGIC_WORLD_V3: &[u8; 8] = b"RCRAFT03";
+const MAGIC_WORLD: &[u8; 8] = b"RCRAFT04";
 
 const MAGIC_SETTINGS_V1: &[u8; 8] = b"RCSETT01";
 const MAGIC_SETTINGS: &[u8; 8] = b"RCSETT02";
@@ -36,15 +59,16 @@ pub struct GameSettings {
 
 impl Default for GameSettings {
     fn default() -> Self {
+        let is_android = cfg!(target_os = "android");
         Self {
             fov: 75.0,
-            render_distance: 8,
-            max_fps: 240,
+            render_distance: if is_android { 5 } else { 8 },
+            max_fps: if is_android { 60 } else { 240 },
             fog_enabled: true,
             shadows_enabled: true,
-            shadow_resolution: 2048,
+            shadow_resolution: if is_android { 1024 } else { 2048 },
             vsync: true,
-            cloud_quality: 2,
+            cloud_quality: if is_android { 1 } else { 2 },
             mouse_sensitivity: 1.0,
             view_bobbing: true,
             brightness: 0.5,
@@ -62,6 +86,7 @@ pub struct SavedWorld {
     pub slots: [Option<ItemStack>; 36],
     pub armor_slots: [Option<ItemStack>; 4],
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
+    pub furnaces: HashMap<[i32; 3], FurnaceState>,
 }
 
 fn write_slot(buf: &mut Vec<u8>, slot: &Option<ItemStack>) {
@@ -78,6 +103,9 @@ fn write_slot(buf: &mut Vec<u8>, slot: &Option<ItemStack>) {
 }
 
 fn read_slot_v2(data: &[u8], offset: &mut usize) -> Option<ItemStack> {
+    if *offset + 4 > data.len() {
+        return None;
+    }
     let block_id = data[*offset];
     let count = data[*offset + 1];
     let durability = u16::from_le_bytes(data[*offset + 2..*offset + 4].try_into().ok()?);
@@ -104,7 +132,6 @@ fn read_slot_v2(data: &[u8], offset: &mut usize) -> Option<ItemStack> {
         durability: final_dur,
     })
 }
-
 pub fn save_world(
     player_pos: Vec3,
     yaw: f32,
@@ -113,8 +140,9 @@ pub fn save_world(
     game_mode: GameMode,
     hotbar: &Hotbar,
     modified_blocks: &HashMap<[i32; 3], BlockType>,
+    furnaces: &HashMap<[i32; 3], FurnaceState>,
 ) {
-    let mut buf = Vec::with_capacity(280 + modified_blocks.len() * 13);
+    let mut buf = Vec::with_capacity(280 + modified_blocks.len() * 13 + furnaces.len() * 36);
     buf.extend_from_slice(MAGIC_WORLD);
 
     buf.extend_from_slice(&player_pos.x.to_le_bytes());
@@ -132,12 +160,10 @@ pub fn save_world(
     buf.push(mode_byte);
     buf.push(hotbar.selected as u8);
 
-    // 36 слотов инвентаря
     for slot in &hotbar.slots {
         write_slot(&mut buf, slot);
     }
 
-    // 4 слота брони
     for slot in &hotbar.armor_slots {
         write_slot(&mut buf, slot);
     }
@@ -151,16 +177,31 @@ pub fn save_world(
         buf.push(block as u8);
     }
 
-    let tmp_file = format!("{}.tmp", SAVE_FILE);
+    let furnace_count = furnaces.len() as u32;
+    buf.extend_from_slice(&furnace_count.to_le_bytes());
+    for (&[x, y, z], f) in furnaces {
+        buf.extend_from_slice(&x.to_le_bytes());
+        buf.extend_from_slice(&y.to_le_bytes());
+        buf.extend_from_slice(&z.to_le_bytes());
+        write_slot(&mut buf, &f.input);
+        write_slot(&mut buf, &f.fuel);
+        write_slot(&mut buf, &f.output);
+        buf.extend_from_slice(&f.burn_time.to_le_bytes());
+        buf.extend_from_slice(&f.max_burn_time.to_le_bytes());
+        buf.extend_from_slice(&f.cook_time.to_le_bytes());
+    }
+
+    let target = save_path();
+    let tmp_file = target.with_extension("dat.tmp");
     if let Ok(mut file) = fs::File::create(&tmp_file) {
         if file.write_all(&buf).is_ok() {
-            let _ = fs::rename(&tmp_file, SAVE_FILE);
+            let _ = fs::rename(&tmp_file, &target);
         }
     }
 }
 
 pub fn load_world() -> Option<SavedWorld> {
-    let mut file = fs::File::open(SAVE_FILE).ok()?;
+    let mut file = fs::File::open(save_path()).ok()?;
     let mut data = Vec::new();
     file.read_to_end(&mut data).ok()?;
 
@@ -169,10 +210,11 @@ pub fn load_world() -> Option<SavedWorld> {
     }
 
     let magic = &data[0..8];
-    let is_v3 = magic == MAGIC_WORLD;
+    let is_v4 = magic == MAGIC_WORLD;
+    let is_v3 = magic == MAGIC_WORLD_V3;
     let is_v2 = magic == MAGIC_WORLD_V2;
     let is_v1 = magic == MAGIC_WORLD_V1;
-    if !is_v1 && !is_v2 && !is_v3 {
+    if !is_v1 && !is_v2 && !is_v3 && !is_v4 {
         return None;
     }
 
@@ -194,7 +236,7 @@ pub fn load_world() -> Option<SavedWorld> {
     let mut armor_slots = [None; 4];
     let mut offset = 34;
 
-    if is_v3 {
+    if is_v4 || is_v3 {
         if data.len() < 34 + (36 + 4) * 4 + 4 {
             return None;
         }
@@ -223,7 +265,6 @@ pub fn load_world() -> Option<SavedWorld> {
             }
         }
     }
-
     if data.len() < offset + 4 {
         return None;
     }
@@ -246,6 +287,51 @@ pub fn load_world() -> Option<SavedWorld> {
         }
     }
 
+    let mut furnaces = HashMap::new();
+    if is_v4 && data.len() >= offset + 4 {
+        let furnace_count = u32::from_le_bytes(data[offset..offset + 4].try_into().ok()?) as usize;
+        offset += 4;
+        for _ in 0..furnace_count {
+            if data.len() < offset + 36 {
+                break;
+            }
+            let x = i32::from_le_bytes(data[offset..offset + 4].try_into().ok()?);
+            let y = i32::from_le_bytes(data[offset + 4..offset + 8].try_into().ok()?);
+            let z = i32::from_le_bytes(data[offset + 8..offset + 12].try_into().ok()?);
+            offset += 12;
+
+            let input = read_slot_v2(&data, &mut offset);
+            let fuel = read_slot_v2(&data, &mut offset);
+            let output = read_slot_v2(&data, &mut offset);
+
+            let burn_time = f32::from_le_bytes(data[offset..offset + 4].try_into().ok()?);
+            let max_burn_time = f32::from_le_bytes(data[offset + 4..offset + 8].try_into().ok()?);
+            let cook_time = f32::from_le_bytes(data[offset + 8..offset + 12].try_into().ok()?);
+            offset += 12;
+
+            furnaces.insert(
+                [x, y, z],
+                FurnaceState {
+                    input,
+                    fuel,
+                    output,
+                    burn_time: if burn_time.is_finite() { burn_time.max(0.0) } else { 0.0 },
+                    max_burn_time: if max_burn_time.is_finite() { max_burn_time.max(0.0) } else { 0.0 },
+                    cook_time: if cook_time.is_finite() { cook_time.max(0.0) } else { 0.0 },
+                },
+            );
+        }
+    }
+
+    for (&coord, block) in modified_blocks.iter_mut() {
+        if block.is_furnace_lit() {
+            let burning = furnaces.get(&coord).map(|f| f.is_burning()).unwrap_or(false);
+            if !burning {
+                *block = block.with_furnace_lit(false);
+            }
+        }
+    }
+
     Some(SavedWorld {
         player_pos: Vec3::new(px, py, pz),
         yaw,
@@ -256,6 +342,7 @@ pub fn load_world() -> Option<SavedWorld> {
         slots,
         armor_slots,
         modified_blocks,
+        furnaces,
     })
 }
 
@@ -274,14 +361,15 @@ pub fn save_settings(settings: &GameSettings) {
     buf.push(u8::from(settings.vsync));
     buf.push(settings.cloud_quality);
 
-    let tmp_file = format!("{}.tmp", SETTINGS_FILE);
+    let target = settings_path();
+    let tmp_file = target.with_extension("dat.tmp");
     if fs::write(&tmp_file, &buf).is_ok() {
-        let _ = fs::rename(&tmp_file, SETTINGS_FILE);
+        let _ = fs::rename(&tmp_file, &target);
     }
 }
 
 pub fn load_settings() -> GameSettings {
-    let mut file = match fs::File::open(SETTINGS_FILE) {
+    let mut file = match fs::File::open(settings_path()) {
         Ok(f) => f,
         Err(_) => return GameSettings::default(),
     };

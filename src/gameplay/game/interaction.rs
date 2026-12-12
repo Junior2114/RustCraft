@@ -4,7 +4,26 @@ use glam::Vec3;
 
 const REACH_DISTANCE: f32 = 5.5;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InteractResult {
+    None,
+    OpenCraftingTable,
+    OpenFurnace([i32; 3]),
+}
+
 impl GameState {
+    fn on_block_removed(&mut self, coord: [i32; 3], seed: u32) {
+        if let Some(furnace) = self.furnaces.remove(&coord) {
+            for slot in [furnace.input, furnace.fuel, furnace.output] {
+                if let Some(stack) = slot {
+                    for _ in 0..stack.count {
+                        self.dropped_items.spawn(stack.block, coord, seed);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn set_mining(&mut self, device: &wgpu::Device, mining: bool) {
         if self.game_mode == GameMode::Spectator {
             self.is_mining = false;
@@ -45,6 +64,7 @@ impl GameState {
             let block = self.world.get_block(hit.block[0], hit.block[1], hit.block[2]);
             let seed = (self.elapsed_time * 1000.0) as u32;
             self.particles.spawn_break(block, hit.block, seed);
+            self.on_block_removed(hit.block, seed);
             self.world
                 .set_block(device, hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
             self.is_mining = false;
@@ -82,6 +102,7 @@ impl GameState {
             if let Some(drop) = block.drop_item_with_tool(held_tool) {
                 self.dropped_items.spawn(drop, hit.block, seed);
             }
+            self.on_block_removed(hit.block, seed);
 
             self.hotbar.damage_selected_tool(self.game_mode);
 
@@ -93,32 +114,45 @@ impl GameState {
         }
     }
 
-    /// Возвращает true, если игрок нажал ПКМ по верстаку и нужно открыть его интерфейс
-    pub fn place_block(&mut self, device: &wgpu::Device) -> bool {
+    pub fn place_block(&mut self, device: &wgpu::Device) -> InteractResult {
         if self.game_mode == GameMode::Spectator {
-            return false;
+            return InteractResult::None;
         }
 
         let eye = self.player.eye_position();
         let dir = self.player.camera.forward();
 
         let Some(hit) = self.world.raycast(eye, dir, REACH_DISTANCE) else {
-            return false;
+            return InteractResult::None;
         };
 
         let target_block = self.world.get_block(hit.block[0], hit.block[1], hit.block[2]);
-        if target_block == BlockType::CraftingTable && !self.player.is_sneaking {
-            self.player.trigger_punch();
-            return true;
+        if !self.player.is_sneaking {
+            if target_block == BlockType::CraftingTable {
+                self.player.trigger_punch();
+                return InteractResult::OpenCraftingTable;
+            }
+            if target_block.is_furnace() {
+                self.player.trigger_punch();
+                self.furnaces.entry(hit.block).or_default();
+                return InteractResult::OpenFurnace(hit.block);
+            }
         }
 
         let Some(selected_block) = self.hotbar.active_block(self.game_mode) else {
-            return false;
+            return InteractResult::None;
         };
 
         if !selected_block.is_placeable_block() {
-            return false;
+            return InteractResult::None;
         }
+
+        let look_flat = self.player.camera.forward_flat();
+        let placed_block = if selected_block == BlockType::Furnace {
+            BlockType::furnace_facing_player(look_flat.x, look_flat.z)
+        } else {
+            selected_block
+        };
 
         let tx = hit.block[0] + hit.normal[0];
         let ty = hit.block[1] + hit.normal[1];
@@ -130,10 +164,9 @@ impl GameState {
 
             if !self.player.intersects_block(tx, ty, tz) {
                 self.player.trigger_punch();
-                self.world.set_block(device, tx, ty, tz, selected_block);
+                self.world.set_block(device, tx, ty, tz, placed_block);
                 self.hotbar.consume_selected(self.game_mode);
             } else if feet_overlap > 0.0 && feet_overlap <= 0.65 {
-                // Проверяем, что над головой при подъёме нет потолка
                 let new_pos = Vec3::new(self.player.position.x, block_top, self.player.position.z);
                 if !self.player.collides_at(new_pos, &self.world) {
                     self.player.position.y = block_top;
@@ -142,12 +175,12 @@ impl GameState {
                         self.player.velocity.y = 0.0;
                     }
                     self.player.trigger_punch();
-                    self.world.set_block(device, tx, ty, tz, selected_block);
+                    self.world.set_block(device, tx, ty, tz, placed_block);
                     self.hotbar.consume_selected(self.game_mode);
                 }
             }
         }
-        false
+        InteractResult::None
     }
 
     pub fn drop_held_item(&mut self) {

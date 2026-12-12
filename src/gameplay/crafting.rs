@@ -116,6 +116,17 @@ const SHAPED_RECIPES: &[ShapedRecipe] = &[
         result: (BlockType::StoneAxe, 1),
         mirror: true,
     },
+    // Печь (8 булыжников кольцом)
+    ShapedRecipe {
+        pattern: &[
+            "CCC",
+            "C C",
+            "CCC",
+        ],
+        keys: &[('C', BlockType::Cobblestone)],
+        result: (BlockType::Furnace, 1),
+        mirror: false,
+    },
 ];
 
 fn lookup_key(keys: &[(char, BlockType)], ch: char) -> Option<BlockType> {

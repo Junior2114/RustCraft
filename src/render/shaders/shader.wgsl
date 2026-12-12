@@ -1,10 +1,11 @@
 struct Uniforms {
     view_proj: mat4x4<f32>,
     light_view_proj: mat4x4<f32>,
-    camera_pos: vec4<f32>, // xyz: camera_pos, w: brightness
-    fog_params: vec4<f32>, // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
-    sun_dir: vec4<f32>,    // xyz: sun_dir, w: daylight (0.0 .. 1.0)
+    camera_pos: vec4<f32>,      // xyz: camera_pos, w: brightness
+    fog_params: vec4<f32>,      // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
+    sun_dir: vec4<f32>,         // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     break_state: vec4<f32>,
+    lighting_params: vec4<f32>, // x: sky_exposure (0.0 .. 1.0)
 };
 
 @group(0) @binding(0)
@@ -72,7 +73,6 @@ fn calc_shadow(shadow_pos: vec3<f32>) -> f32 {
     shadow += textureSampleCompare(t_shadow, s_shadow, shadow_pos.xy + vec2<f32>( texel,  texel), shadow_pos.z);
     return shadow * 0.25;
 }
-
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let tiled_uv = mix(in.uv_rect.xy, in.uv_rect.zw, fract(in.tex_coords));
@@ -92,10 +92,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     let daylight = uniforms.sun_dir.w;
     let brightness = uniforms.camera_pos.w;
-    let min_gamma = 0.08 + brightness * 0.28;
+    let sky_exposure = uniforms.lighting_params.x;
 
+    // Минимальная гамма в глубокой пещере ниже, чем на открытой местности ночью
+    let cave_min_gamma = 0.03 + brightness * 0.14;
+    let surface_min_gamma = 0.08 + brightness * 0.28;
+    let min_gamma = mix(cave_min_gamma, surface_min_gamma, sky_exposure);
+
+    let cave_ambient = vec3<f32>(0.05, 0.06, 0.09);
+    let surface_ambient = mix(vec3<f32>(0.14, 0.18, 0.28), vec3<f32>(0.96, 0.98, 1.0), daylight);
     let ambient_light = max(
-        mix(vec3<f32>(0.14, 0.18, 0.28), vec3<f32>(0.96, 0.98, 1.0), daylight),
+        mix(cave_ambient, surface_ambient, sky_exposure),
         vec3<f32>(min_gamma)
     );
 
@@ -109,10 +116,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         else if (in.face_id == 4u) { n_dot_l = light_dir.x; }
         else if (in.face_id == 5u) { n_dot_l = -light_dir.x; }
 
-        let sun_visibility = select(calc_shadow(in.shadow_pos), 0.0, n_dot_l <= 0.0);
+        let raw_shadow = select(calc_shadow(in.shadow_pos), 0.0, n_dot_l <= 0.0);
+        let sun_visibility = raw_shadow * sky_exposure;
 
         let shadow_tint = max(
-            mix(vec3<f32>(0.12, 0.16, 0.25), vec3<f32>(0.38, 0.43, 0.55), daylight),
+            mix(cave_ambient, mix(vec3<f32>(0.12, 0.16, 0.25), vec3<f32>(0.38, 0.43, 0.55), daylight), sky_exposure),
             vec3<f32>(min_gamma * 0.9)
         );
         let sun_tint = max(
@@ -154,7 +162,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             0.0,
             1.0
         );
-        let fog_color = mix(vec3<f32>(0.04, 0.07, 0.14), vec3<f32>(0.62, 0.78, 1.0), daylight);
+        let surface_fog = mix(vec3<f32>(0.04, 0.07, 0.14), vec3<f32>(0.62, 0.78, 1.0), daylight);
+        let fog_color = mix(vec3<f32>(0.02, 0.02, 0.03), surface_fog, sky_exposure);
         lit_rgb = mix(lit_rgb, fog_color, fog_factor);
     }
 

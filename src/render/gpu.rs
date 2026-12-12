@@ -1,19 +1,23 @@
 use crate::{
     game::GameState,
+    gameplay::game::interaction::InteractResult,
     pause_menu::{PauseAction, PauseMenu},
     renderer::Renderer,
-    ui::UiContext,
+    touch_controls::{draw_touch_hud, TouchController},
+    ui::{self, UiContext},
 };
 use std::sync::Arc;
 use winit::window::Window;
 
 pub struct GpuState {
-    surface: wgpu::Surface<'static>,
+    instance: wgpu::Instance,
+    surface: Option<wgpu::Surface<'static>>,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     size: winit::dpi::PhysicalSize<u32>,
+    ui_zoom: f32,
 
     renderer: Renderer,
     pub game: GameState,
@@ -112,17 +116,50 @@ impl GpuState {
         let ui = UiContext::new(&device, config.format, &window, &assets);
         let pause_menu = PauseMenu::default();
 
+        let scale = window.scale_factor() as f32;
+        let ui_zoom = ui::ui_zoom_for(width as f32 / scale, height as f32 / scale);
+        ui.set_zoom(ui_zoom);
+
         Self {
-            surface,
+            instance,
+            surface: Some(surface),
             adapter,
             device,
             queue,
             config,
             size,
+            ui_zoom,
             renderer,
             game,
             ui,
             pause_menu,
+        }
+    }
+
+    /// Масштаб интерфейса (учитывает маленькие экраны телефонов).
+    pub fn ui_zoom(&self) -> f32 {
+        self.ui_zoom
+    }
+
+    pub fn suspend_surface(&mut self) {
+        self.surface = None;
+    }
+
+    pub fn resume_surface(&mut self, window: Arc<Window>) {
+        if self.surface.is_some() {
+            return;
+        }
+        let new_size = window.inner_size();
+        if let Ok(surface) = self.instance.create_surface(window) {
+            let width = new_size.width.max(1);
+            let height = new_size.height.max(1);
+            self.size = new_size;
+            self.config.width = width;
+            self.config.height = height;
+            surface.configure(&self.device, &self.config);
+            self.renderer.resize(&self.device, width, height);
+            self.game.player.camera.resize(width, height);
+            self.surface = Some(surface);
         }
     }
 
@@ -138,16 +175,17 @@ impl GpuState {
         self.game.set_mining(&self.device, mining);
     }
 
-    pub fn place_block(&mut self) -> bool {
+    pub fn place_block(&mut self) -> InteractResult {
         self.game.place_block(&self.device)
     }
-
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width > 0 && new_size.height > 0 {
             self.size = new_size;
             self.config.width = new_size.width;
             self.config.height = new_size.height;
-            self.surface.configure(&self.device, &self.config);
+            if let Some(surface) = &self.surface {
+                surface.configure(&self.device, &self.config);
+            }
             self.renderer
                 .resize(&self.device, self.config.width, self.config.height);
             self.game.player.camera.resize(new_size.width, new_size.height);
@@ -165,12 +203,25 @@ impl GpuState {
         is_paused: bool,
         is_inventory_open: bool,
         is_crafting_table: bool,
+        open_furnace: Option<[i32; 3]>,
+        touch: Option<&TouchController>,
     ) -> PauseAction {
-        let output = match self.surface.get_current_texture() {
+        let Some(surface) = &self.surface else {
+            return PauseAction::None;
+        };
+
+        let scale_factor = window.scale_factor() as f32;
+        self.ui_zoom = ui::ui_zoom_for(
+            self.config.width as f32 / scale_factor,
+            self.config.height as f32 / scale_factor,
+        );
+        self.ui.set_zoom(self.ui_zoom);
+
+        let output = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
             wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                self.surface.configure(&self.device, &self.config);
+                surface.configure(&self.device, &self.config);
                 return PauseAction::None;
             }
             _ => return PauseAction::None,
@@ -194,6 +245,7 @@ impl GpuState {
             let loaded_chunks = self.game.world.chunks.len();
             let pause_menu = &mut self.pause_menu;
             let settings = &mut self.game.settings;
+            let game_mode = self.game.game_mode;
 
             self.ui.render(
                 &self.device,
@@ -206,17 +258,25 @@ impl GpuState {
                 true,
 
                 |ctx, _icons| {
-                    action = pause_menu.draw(ctx, [pos.x, pos.y, pos.z], loaded_chunks, settings);
+                    action = pause_menu.draw(
+                        ctx,
+                        [pos.x, pos.y, pos.z],
+                        loaded_chunks,
+                        settings,
+                        game_mode,
+                    );
                 },
             );
 
-            let target_present = Self::pick_present_mode(
-                &self.surface.get_capabilities(&self.adapter),
-                self.game.settings.vsync,
-            );
-            if self.config.present_mode != target_present {
-                self.config.present_mode = target_present;
-                self.surface.configure(&self.device, &self.config);
+            if let Some(surface) = &self.surface {
+                let target_present = Self::pick_present_mode(
+                    &surface.get_capabilities(&self.adapter),
+                    self.game.settings.vsync,
+                );
+                if self.config.present_mode != target_present {
+                    self.config.present_mode = target_present;
+                    surface.configure(&self.device, &self.config);
+                }
             }
 
             self.renderer
@@ -229,10 +289,13 @@ impl GpuState {
                 self.game.settings.render_distance,
             );
             self.renderer.sync_uniforms(&self.queue, &self.game);
-        } else if is_inventory_open || is_crafting_table {
+        } else if is_inventory_open || is_crafting_table || open_furnace.is_some() {
             let hotbar = &mut self.game.hotbar;
             let game_mode = self.game.game_mode;
+            let mut furnace_ref =
+                open_furnace.and_then(|coord| self.game.furnaces.get_mut(&coord));
             let mut portrait_info: Option<(egui::Rect, f32, f32)> = None;
+            let mut close_requested = false;
 
             self.ui.render(
                 &self.device,
@@ -250,13 +313,19 @@ impl GpuState {
                         hotbar,
                         game_mode,
                         is_crafting_table,
+                        furnace_ref.as_deref_mut(),
                         icons,
                     );
+                    close_requested = ui::draw_overlay_close_button(ctx.ctx());
                 },
             );
 
+            if close_requested {
+                action = PauseAction::CloseOverlay;
+            }
+
             if let Some((rect, look_x, look_y)) = portrait_info {
-                let ppp = window.scale_factor() as f32;
+                let ppp = window.scale_factor() as f32 * self.ui_zoom;
                 let vx = (rect.min.x * ppp).max(0.0);
                 let vy = (rect.min.y * ppp).max(0.0);
                 let vw = (rect.width() * ppp).min(self.config.width as f32 - vx).max(0.0);
@@ -291,6 +360,10 @@ impl GpuState {
                         crate::hud::draw_gamemode_switcher(ctx, game_mode, hotbar, icons);
                     } else {
                         crate::hud::draw_crosshair(ctx, hotbar, game_mode, icons);
+                    }
+
+                    if let Some(touch) = touch {
+                        draw_touch_hud(ctx, touch, game_mode);
                     }
                 },
             );

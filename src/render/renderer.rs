@@ -418,12 +418,12 @@ impl Renderer {
             hand_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             hand_pass.set_bind_group(1, &self.diffuse_texture.bind_group, &[]);
             hand_pass.set_bind_group(2, &self.shadow_sample_bind_group, &[]);
-            hand_pass.set_vertex_buffer(0, game.steve_model.hand_vertex_buffer.slice(..));
+            hand_pass.set_vertex_buffer(0, game.hand_model.vertex_buffer.slice(..));
             hand_pass.set_index_buffer(
-                game.steve_model.hand_index_buffer.slice(..),
+                game.hand_model.index_buffer.slice(..),
                 wgpu::IndexFormat::Uint32,
             );
-            hand_pass.draw_indexed(0..game.steve_model.hand_num_indices.get(), 0, 0..1);
+            hand_pass.draw_indexed(0..game.hand_model.num_indices.get(), 0, 0..1);
         }
     }
 
@@ -469,6 +469,7 @@ impl Renderer {
             fog_params: [100.0, 200.0, 0.0, 0.0],
             sun_dir: [0.3, 0.8, -0.5, 1.0],
             break_state: [0.0; 4],
+            lighting_params: [1.0, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(
             &self.preview_uniform_buffer,

@@ -7,3 +7,5 @@ pub mod pipelines;
 pub mod renderer;
 pub mod steve;
 pub mod texture;
+pub mod first_person_hand;
+pub mod mesh_builder;

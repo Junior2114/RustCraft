@@ -5,10 +5,11 @@ use glam::{Mat4, Vec3};
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub light_view_proj: [[f32; 4]; 4],
-    pub camera_pos: [f32; 4], // xyz: позиция камеры, w: brightness (0.0 .. 1.0)
-    pub fog_params: [f32; 4], // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
-    pub sun_dir: [f32; 4],    // xyz: sun_dir, w: daylight (0.0 .. 1.0)
+    pub camera_pos: [f32; 4],      // xyz: позиция камеры, w: brightness (0.0 .. 1.0)
+    pub fog_params: [f32; 4],      // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
+    pub sun_dir: [f32; 4],         // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     pub break_state: [f32; 4],
+    pub lighting_params: [f32; 4], // x: sky_exposure (0.0 в пещере .. 1.0 под небом)
 }
 
 #[repr(C)]
@@ -109,6 +110,7 @@ impl Camera {
         time_of_day: f32,
         break_state: [f32; 4],
         brightness: f32,
+        sky_exposure: f32,
     ) -> CameraUniform {
         let max_dist = (render_distance as f32) * 16.0;
         let fog_end = (max_dist - 8.0).max(24.0);
@@ -160,6 +162,7 @@ impl Camera {
             ],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, daylight],
             break_state,
+            lighting_params: [sky_exposure.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
         }
     }
 }

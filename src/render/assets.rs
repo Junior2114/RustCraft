@@ -27,10 +27,15 @@ pub enum TextureId {
     StoneShovel = 21,
     StonePickaxe = 22,
     StoneAxe = 23,
+    FurnaceTop = 24,
+    FurnaceSide = 25,
+    FurnaceFront = 26,
+    FurnaceFrontOn = 27,
+    IronIngot = 28,
 }
 
 impl TextureId {
-    pub const ALL: [TextureId; 24] = [
+    pub const ALL: [TextureId; 29] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -55,6 +60,11 @@ impl TextureId {
         Self::StoneShovel,
         Self::StonePickaxe,
         Self::StoneAxe,
+        Self::FurnaceTop,
+        Self::FurnaceSide,
+        Self::FurnaceFront,
+        Self::FurnaceFrontOn,
+        Self::IronIngot,
     ];
 
     #[inline]
@@ -64,7 +74,7 @@ impl TextureId {
 }
 
 pub struct Assets {
-    pub gpu_layers: Vec<RgbaImage>, // 256x256 для Texture2DArray
+    pub gpu_layers: Vec<RgbaImage>,  // 256x256 для Texture2DArray
     pub small_icons: Vec<RgbaImage>, // 32x32 для UI и 3D-экструзии предметов
 }
 
@@ -105,8 +115,8 @@ impl Assets {
             TextureId::OakLogSide => load_raw(include_bytes!("../../textures/oak_log.jpg"), true, false),
             TextureId::OakLogTop => load_raw(include_bytes!("../../textures/oak_log_top.jpeg"), false, false),
             TextureId::Leaves => load_raw(include_bytes!("../../textures/leaves.webp"), false, true),
-            TextureId::Steve => image::load_from_memory(include_bytes!("../../textures/steve.jpeg"))
-                .expect("steve.jpeg")
+            TextureId::Steve => image::load_from_memory(include_bytes!("../../textures/steve.png"))
+                .expect("steve.png")
                 .resize_exact(256, 256, FilterType::Nearest)
                 .to_rgba8(),
             TextureId::CompactedDirt => load_raw(include_bytes!("../../textures/compacted_dirt.jpeg"), false, false),
@@ -117,6 +127,10 @@ impl Assets {
             TextureId::Cobblestone => load_raw(include_bytes!("../../textures/cobblestone.png"), false, false),
             TextureId::CoalOre => load_raw(include_bytes!("../../textures/coal_ore.png"), false, false),
             TextureId::IronOre => load_raw(include_bytes!("../../textures/iron_ore.png"), false, false),
+            TextureId::FurnaceTop => load_raw(include_bytes!("../../textures/furnace_top.png"), false, false),
+            TextureId::FurnaceSide => load_raw(include_bytes!("../../textures/furnace_side.png"), false, false),
+            TextureId::FurnaceFront => load_raw(include_bytes!("../../textures/furnace_front.png"), false, false),
+            TextureId::FurnaceFrontOn => load_raw(include_bytes!("../../textures/furnace_front_on.png"), false, false),
             other => {
                 let small = Self::build_small_icon(other);
                 image::imageops::resize(&small, 256, 256, FilterType::Nearest)
@@ -172,8 +186,24 @@ impl Assets {
             TextureId::StoneShovel => Self::load_clean_sprite(include_bytes!("../../textures/stone_shovel.png")),
             TextureId::StonePickaxe => Self::load_clean_sprite(include_bytes!("../../textures/stone_pickaxe.png")),
             TextureId::StoneAxe => Self::load_clean_sprite(include_bytes!("../../textures/stone_axe.png")),
+            TextureId::FurnaceTop => Self::iso_single(include_bytes!("../../textures/furnace_top.png"), false, false),
+            TextureId::FurnaceSide => Self::iso_single(include_bytes!("../../textures/furnace_side.png"), false, false),
+            TextureId::FurnaceFront => {
+                let top = Self::load_tile(include_bytes!("../../textures/furnace_top.png"), false, false);
+                let front = Self::load_tile(include_bytes!("../../textures/furnace_front.png"), false, false);
+                let side = Self::load_tile(include_bytes!("../../textures/furnace_side.png"), false, false);
+                Self::render_iso_cube(&top, &front, &side)
+            }
+            TextureId::FurnaceFrontOn => {
+                let top = Self::load_tile(include_bytes!("../../textures/furnace_top.png"), false, false);
+                let front = Self::load_tile(include_bytes!("../../textures/furnace_front_on.png"), false, false);
+                let side = Self::load_tile(include_bytes!("../../textures/furnace_side.png"), false, false);
+                Self::render_iso_cube(&top, &front, &side)
+            }
+            TextureId::IronIngot => Self::load_clean_sprite(include_bytes!("../../textures/iron_ingot.png")),
         }
     }
+
     fn iso_single(bytes: &[u8], crop_oak: bool, remove_white: bool) -> RgbaImage {
         let tile = Self::load_tile(bytes, crop_oak, remove_white);
         Self::render_iso_cube(&tile, &tile, &tile)

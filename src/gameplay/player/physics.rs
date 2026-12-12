@@ -70,6 +70,11 @@ impl Player {
             strafe_input -= 1.0;
         }
 
+        // Сенсорная крестовина работает как аналоговый стик
+        forward_input = (forward_input + self.touch_move[1]).clamp(-1.0, 1.0);
+        strafe_input = (strafe_input + self.touch_move[0]).clamp(-1.0, 1.0);
+        let jump_held = self.jump_pressed || self.touch_jump;
+
         let forward = self.camera.forward_flat();
         let right = self.camera.right();
         let mut move_dir = forward * forward_input + right * strafe_input;
@@ -80,10 +85,11 @@ impl Player {
         if game_mode == GameMode::Spectator {
             self.is_flying = true;
             let mult = self.spectator_speed.clamp(0.25, 4.0);
-            let spec_speed = if self.is_sprinting { 22.0 } else { 12.0 } * mult;
+            let sprinting = self.is_sprinting || self.touch_sprint;
+            let spec_speed = if sprinting { 22.0 } else { 12.0 } * mult;
 
             let mut vertical_input = 0.0f32;
-            if self.jump_pressed {
+            if jump_held {
                 vertical_input += 1.0;
             }
             if self.is_sneaking {
@@ -100,7 +106,7 @@ impl Player {
             self.on_ground = false;
             self.limb_swing = 0.0;
 
-            let target_fov = if self.is_sprinting {
+            let target_fov = if sprinting {
                 base_fov_deg + 10.0
             } else {
                 base_fov_deg
@@ -125,7 +131,10 @@ impl Player {
             self.is_flying = false;
         }
 
-        if self.sprint_key_pressed && forward_input > 0.0 && (!self.is_sneaking || self.is_flying) {
+        if (self.sprint_key_pressed || self.touch_sprint)
+            && forward_input > 0.0
+            && (!self.is_sneaking || self.is_flying)
+        {
             self.is_sprinting = true;
         }
         if forward_input <= 0.0 || (self.is_sneaking && !self.is_flying) {
@@ -177,7 +186,7 @@ impl Player {
 
         if self.is_flying {
             let mut vertical_input = 0.0f32;
-            if self.jump_pressed {
+            if jump_held {
                 vertical_input += 1.0;
             }
             if self.is_sneaking {
@@ -186,7 +195,7 @@ impl Player {
             let target_vy = vertical_input * 8.2;
             self.velocity.y += (target_vy - self.velocity.y) * (10.0 * dt).min(1.0);
         } else {
-            if self.jump_pressed && self.on_ground {
+            if jump_held && self.on_ground {
                 self.velocity.y = JUMP_SPEED;
                 self.on_ground = false;
                 if self.is_sprinting {

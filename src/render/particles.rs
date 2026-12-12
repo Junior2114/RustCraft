@@ -52,6 +52,27 @@ impl ParticleSystem {
         }
     }
 
+    fn collides_aabb(pos: Vec3, half: f32, world: &World) -> bool {
+        let eps = 0.0005;
+        let min_x = (pos.x - half + eps).floor() as i32;
+        let max_x = (pos.x + half - eps).floor() as i32;
+        let min_y = (pos.y - half + eps).floor() as i32;
+        let max_y = (pos.y + half - eps).floor() as i32;
+        let min_z = (pos.z - half + eps).floor() as i32;
+        let max_z = (pos.z + half - eps).floor() as i32;
+
+        for bx in min_x..=max_x {
+            for by in min_y..=max_y {
+                for bz in min_z..=max_z {
+                    if world.is_solid(bx, by, bz) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     #[inline]
     fn next_rand(state: &mut u32) -> f32 {
         *state = state.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -160,7 +181,6 @@ impl ParticleSystem {
             });
         }
     }
-
     pub fn update(&mut self, queue: &wgpu::Queue, dt: f32, world: &World) {
         if self.particles.is_empty() {
             self.num_indices = 0;
@@ -176,21 +196,41 @@ impl ParticleSystem {
                 continue;
             }
 
+            let half = p.size * 0.5;
             p.vel.y -= 16.0 * dt;
             p.vel.x *= (1.0 - 2.5 * dt).max(0.0);
             p.vel.z *= (1.0 - 2.5 * dt).max(0.0);
 
-            let next_pos = p.pos + p.vel * dt;
-            let foot_y = (next_pos.y - p.size * 0.5).floor() as i32;
-            if p.vel.y < 0.0
-                && world.is_solid(next_pos.x.floor() as i32, foot_y, next_pos.z.floor() as i32)
-            {
-                p.pos.y = (foot_y + 1) as f32 + p.size * 0.5;
-                p.vel.y = -p.vel.y * 0.25;
-                p.vel.x *= 0.6;
-                p.vel.z *= 0.6;
+            // Ось X с учётом размера частицы
+            let next_x = Vec3::new(p.pos.x + p.vel.x * dt, p.pos.y, p.pos.z);
+            if !Self::collides_aabb(next_x, half, world) {
+                p.pos.x = next_x.x;
             } else {
-                p.pos = next_pos;
+                p.vel.x = -p.vel.x * 0.3;
+            }
+
+            // Ось Z с учётом размера частицы
+            let next_z = Vec3::new(p.pos.x, p.pos.y, p.pos.z + p.vel.z * dt);
+            if !Self::collides_aabb(next_z, half, world) {
+                p.pos.z = next_z.z;
+            } else {
+                p.vel.z = -p.vel.z * 0.3;
+            }
+
+            // Ось Y с учётом размера частицы
+            let next_y = Vec3::new(p.pos.x, p.pos.y + p.vel.y * dt, p.pos.z);
+            if !Self::collides_aabb(next_y, half, world) {
+                p.pos.y = next_y.y;
+            } else {
+                if p.vel.y < 0.0 {
+                    let floor_y = (next_y.y - half).floor() + 1.0;
+                    p.pos.y = floor_y + half;
+                    p.vel.y = -p.vel.y * 0.25;
+                    p.vel.x *= 0.6;
+                    p.vel.z *= 0.6;
+                } else {
+                    p.vel.y = 0.0;
+                }
             }
 
             i += 1;

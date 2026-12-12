@@ -1,5 +1,5 @@
 use super::GameState;
-use crate::{camera::CameraUniform, player::GameMode};
+use crate::{camera::CameraUniform, chunk::CHUNK_HEIGHT, player::GameMode};
 
 impl GameState {
     pub fn cycle_game_mode(&mut self) {
@@ -54,6 +54,60 @@ impl GameState {
         self.world.total_blocks
     }
 
+    /// Вычисляет открытость неба (0.0 в глубокой пещере .. 1.0 на открытой поверхности)
+    pub(super) fn compute_sky_exposure(&self) -> f32 {
+        if self.game_mode == GameMode::Spectator {
+            return 1.0;
+        }
+
+        let eye = self.player.eye_position();
+        let px = eye.x.floor() as i32;
+        let py = (eye.y.floor() as i32 + 1).max(0);
+        let pz = eye.z.floor() as i32;
+
+        if py >= CHUNK_HEIGHT as i32 {
+            return 1.0;
+        }
+
+        let offsets = [
+            (0, 0, 1.0f32),
+            (1, 0, 0.5),
+            (-1, 0, 0.5),
+            (0, 1, 0.5),
+            (0, -1, 0.5),
+            (2, 0, 0.25),
+            (-2, 0, 0.25),
+            (0, 2, 0.25),
+            (0, -2, 0.25),
+        ];
+
+        let mut open_weight = 0.0f32;
+        let mut total_weight = 0.0f32;
+
+        for (dx, dz, weight) in offsets {
+            total_weight += weight;
+            let mut roof_thickness = 0u32;
+            for y in py..(CHUNK_HEIGHT as i32) {
+                if self.world.get_block(px + dx, y, pz + dz).is_opaque() {
+                    roof_thickness += 1;
+                    if roof_thickness >= 4 {
+                        break;
+                    }
+                }
+            }
+            let col_open = match roof_thickness {
+                0 => 1.0,
+                1 => 0.45,
+                2 => 0.18,
+                3 => 0.06,
+                _ => 0.0,
+            };
+            open_weight += col_open * weight;
+        }
+
+        (open_weight / total_weight).clamp(0.0, 1.0)
+    }
+
     pub fn build_camera_uniform(&self) -> CameraUniform {
         let break_state = if let Some([bx, by, bz]) = self.mining_block {
             [bx as f32, by as f32, bz as f32, self.mining_progress]
@@ -69,6 +123,7 @@ impl GameState {
             self.time_of_day,
             break_state,
             self.settings.brightness,
+            self.sky_exposure,
         )
     }
 }

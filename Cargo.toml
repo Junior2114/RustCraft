@@ -3,6 +3,10 @@ name = "rustcraft"
 version = "0.1.0"
 edition = "2021"
 
+[lib]
+name = "rustcraft"
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 winit = "0.30"
 wgpu = "30.0"
@@ -13,3 +17,30 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 egui = "0.38"
 egui-winit = "0.38"
 egui-wgpu = "0.38"
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", features = ["android-native-activity"] }
+
+[package.metadata.android]
+package = "com.rustcraft.game"
+build_targets = ["aarch64-linux-android", "x86_64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 34
+
+[package.metadata.android.application]
+label = "RustCraft"
+extract_native_libs = true
+theme = "@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen"
+
+[package.metadata.android.application.activity]
+orientation = "sensorLandscape"
+config_changes = "orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|density|uiMode|navigation|keyboard|fontScale|locale|layoutDirection|touchscreen|mcc|mnc"
+exported = true
+resizeable_activity = false
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1

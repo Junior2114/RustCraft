@@ -1,6 +1,6 @@
 use super::{Inventory, ItemStack};
 
-fn apply_left_click(cursor: &mut Option<ItemStack>, slot: &mut Option<ItemStack>) {
+pub(crate) fn apply_left_click(cursor: &mut Option<ItemStack>, slot: &mut Option<ItemStack>) {
     match (*cursor, *slot) {
         (None, Some(slot_stack)) => {
             *cursor = Some(slot_stack);
@@ -31,7 +31,7 @@ fn apply_left_click(cursor: &mut Option<ItemStack>, slot: &mut Option<ItemStack>
     }
 }
 
-fn apply_right_click(cursor: &mut Option<ItemStack>, slot: &mut Option<ItemStack>) {
+pub(crate) fn apply_right_click(cursor: &mut Option<ItemStack>, slot: &mut Option<ItemStack>) {
     match (*cursor, *slot) {
         (None, Some(mut slot_stack)) => {
             let take = (slot_stack.count + 1) / 2;
@@ -151,6 +151,7 @@ impl Inventory {
             apply_left_click(&mut self.cursor_item, &mut self.craft_grid[craft_idx]);
         }
     }
+
     /// Клики ЛКМ и ПКМ по слоту брони (0 = шлем, 1 = нагрудник, 2 = поножи, 3 = ботинки)
     pub fn handle_armor_slot_click(&mut self, armor_idx: usize, shift: bool) {
         if armor_idx >= 4 {

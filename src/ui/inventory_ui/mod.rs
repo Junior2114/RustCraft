@@ -1,11 +1,14 @@
+mod furnace_panel;
 mod panels;
 mod slots;
 
 use crate::{
+    furnace::FurnaceState,
     items::{Inventory, ItemStack, SlotTarget},
     player::GameMode,
     ui::BlockIcons,
 };
+use furnace_panel::draw_furnace_panel;
 use panels::{
     draw_crafting_table_panel, draw_creative_menu, draw_survival_top_panel, InputSnapshot,
 };
@@ -16,6 +19,7 @@ pub fn draw_inventory(
     inventory: &mut Inventory,
     mode: GameMode,
     is_crafting_table: bool,
+    open_furnace: Option<&mut FurnaceState>,
     icons: &BlockIcons,
 ) -> Option<(egui::Rect, f32, f32)> {
     let screen_rect = ui.ctx().content_rect();
@@ -91,7 +95,8 @@ pub fn draw_inventory(
 
     let mut hovered_stack: Option<ItemStack> = None;
     let mut portrait_out: Option<(egui::Rect, f32, f32)> = None;
-    let is_creative_menu = mode == GameMode::Creative && !is_crafting_table;
+    let is_creative_menu =
+        mode == GameMode::Creative && !is_crafting_table && open_furnace.is_none();
 
     egui::Area::new(egui::Id::unique("mc_inventory_window"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -100,10 +105,9 @@ pub fn draw_inventory(
             let slot_size = 52.0;
             let pad = 18.0;
             let (win_w, win_h) = if is_creative_menu {
-                // 9 колонок блоков + отступ 16px + 136px панель скина справа
                 (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 390.0)
-            } else if is_crafting_table {
-                (slot_size * 9.0 + pad * 2.0, 494.0)
+            } else if open_furnace.is_some() {
+                (slot_size * 9.0 + pad * 2.0, 526.0)
             } else {
                 (slot_size * 9.0 + pad * 2.0, 494.0)
             };
@@ -136,7 +140,6 @@ pub fn draw_inventory(
                 [inner.right_top(), inner.right_bottom()],
                 egui::Stroke::new(3.5, egui::Color32::from_rgb(85, 85, 85)),
             );
-
             if is_creative_menu {
                 portrait_out = draw_creative_menu(
                     ui,
@@ -155,7 +158,19 @@ pub fn draw_inventory(
             let left_pad = win_rect.left() + pad;
             let top_pad = win_rect.top() + pad;
 
-            let inv_top = if is_crafting_table {
+            let inv_top = if let Some(furnace) = open_furnace {
+                draw_furnace_panel(
+                    ui,
+                    inventory,
+                    furnace,
+                    icons,
+                    &input,
+                    left_pad,
+                    top_pad,
+                    slot_size,
+                    &mut hovered_stack,
+                )
+            } else if is_crafting_table {
                 draw_crafting_table_panel(
                     ui,
                     inventory,

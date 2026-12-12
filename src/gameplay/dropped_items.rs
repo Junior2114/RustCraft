@@ -1,9 +1,17 @@
-use crate::{block::BlockType, cube::Vertex, items::Hotbar, steve::SteveModel, world::World};
+use crate::{
+    assets::Assets,
+    block::BlockType,
+    cube::Vertex,
+    items::Hotbar,
+    mesh_builder::MeshBuilder,
+    world::World,
+};
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 const MAX_DROPPED_ITEMS: usize = 256;
 const MAX_DROPPED_QUADS: usize = MAX_DROPPED_ITEMS * 64;
+const ITEM_HALF_EXTENT: f32 = 0.13;
 
 struct DroppedItem {
     block: BlockType,
@@ -50,6 +58,27 @@ impl DroppedItemSystem {
         }
     }
 
+    fn collides_aabb(pos: Vec3, half: f32, world: &World) -> bool {
+        let eps = 0.001;
+        let min_x = (pos.x - half + eps).floor() as i32;
+        let max_x = (pos.x + half - eps).floor() as i32;
+        let min_y = (pos.y - half + eps).floor() as i32;
+        let max_y = (pos.y + half - eps).floor() as i32;
+        let min_z = (pos.z - half + eps).floor() as i32;
+        let max_z = (pos.z + half - eps).floor() as i32;
+
+        for bx in min_x..=max_x {
+            for by in min_y..=max_y {
+                for bz in min_z..=max_z {
+                    if world.is_solid(bx, by, bz) {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub fn spawn(&mut self, block: BlockType, block_coord: [i32; 3], seed: u32) {
         if self.items.len() >= MAX_DROPPED_ITEMS {
             self.items.remove(0);
@@ -92,10 +121,11 @@ impl DroppedItemSystem {
             pickup_delay: 0.85,
         });
     }
+
     pub fn update(
         &mut self,
         queue: &wgpu::Queue,
-        assets: &crate::assets::Assets,
+        assets: &Assets,
         dt: f32,
         world: &World,
         player_center: Vec3,
@@ -118,39 +148,51 @@ impl DroppedItemSystem {
             item.vel.x *= (1.0 - 3.5 * dt).max(0.0);
             item.vel.z *= (1.0 - 3.5 * dt).max(0.0);
 
-            let next_x = item.pos.x + item.vel.x * dt;
-            if !world.is_solid(
-                next_x.floor() as i32,
-                item.pos.y.floor() as i32,
-                item.pos.z.floor() as i32,
-            ) {
-                item.pos.x = next_x;
+            // Ось X с учётом полуширины хитбокса
+            let next_x = Vec3::new(item.pos.x + item.vel.x * dt, item.pos.y, item.pos.z);
+            if !Self::collides_aabb(next_x, ITEM_HALF_EXTENT, world) {
+                item.pos.x = next_x.x;
             } else {
+                if item.vel.x > 0.0 {
+                    let wall_x = (next_x.x + ITEM_HALF_EXTENT).floor();
+                    item.pos.x = wall_x - ITEM_HALF_EXTENT;
+                } else if item.vel.x < 0.0 {
+                    let wall_x = (next_x.x - ITEM_HALF_EXTENT).floor() + 1.0;
+                    item.pos.x = wall_x + ITEM_HALF_EXTENT;
+                }
                 item.vel.x = 0.0;
             }
 
-            let next_z = item.pos.z + item.vel.z * dt;
-            if !world.is_solid(
-                item.pos.x.floor() as i32,
-                item.pos.y.floor() as i32,
-                next_z.floor() as i32,
-            ) {
-                item.pos.z = next_z;
+            // Ось Z с учётом полуширины хитбокса
+            let next_z = Vec3::new(item.pos.x, item.pos.y, item.pos.z + item.vel.z * dt);
+            if !Self::collides_aabb(next_z, ITEM_HALF_EXTENT, world) {
+                item.pos.z = next_z.z;
             } else {
+                if item.vel.z > 0.0 {
+                    let wall_z = (next_z.z + ITEM_HALF_EXTENT).floor();
+                    item.pos.z = wall_z - ITEM_HALF_EXTENT;
+                } else if item.vel.z < 0.0 {
+                    let wall_z = (next_z.z - ITEM_HALF_EXTENT).floor() + 1.0;
+                    item.pos.z = wall_z + ITEM_HALF_EXTENT;
+                }
                 item.vel.z = 0.0;
             }
 
-            let next_y = item.pos.y + item.vel.y * dt;
-            let foot_y = (next_y - 0.13).floor() as i32;
-            if item.vel.y < 0.0
-                && world.is_solid(item.pos.x.floor() as i32, foot_y, item.pos.z.floor() as i32)
-            {
-                item.pos.y = (foot_y + 1) as f32 + 0.13;
-                item.vel.y = 0.0;
-                item.vel.x *= 0.7;
-                item.vel.z *= 0.7;
+            // Ось Y (пол и потолок) с учётом полуширины хитбокса
+            let next_y = Vec3::new(item.pos.x, item.pos.y + item.vel.y * dt, item.pos.z);
+            if !Self::collides_aabb(next_y, ITEM_HALF_EXTENT, world) {
+                item.pos.y = next_y.y;
             } else {
-                item.pos.y = next_y;
+                if item.vel.y < 0.0 {
+                    let floor_y = (next_y.y - ITEM_HALF_EXTENT).floor() + 1.0;
+                    item.pos.y = floor_y + ITEM_HALF_EXTENT;
+                    item.vel.x *= 0.7;
+                    item.vel.z *= 0.7;
+                } else if item.vel.y > 0.0 {
+                    let ceil_y = (next_y.y + ITEM_HALF_EXTENT).floor();
+                    item.pos.y = ceil_y - ITEM_HALF_EXTENT;
+                }
+                item.vel.y = 0.0;
             }
 
             if item.pickup_delay <= 0.0 {
@@ -158,7 +200,20 @@ impl DroppedItemSystem {
                 let dist = to_player.length();
                 if dist < 2.3 && dist > 0.001 {
                     let pull = (1.0 - dist / 2.3) * 14.0 + 3.0;
-                    item.pos += (to_player / dist) * pull * dt;
+                    let pull_step = (to_player / dist) * pull * dt;
+
+                    let try_x = Vec3::new(item.pos.x + pull_step.x, item.pos.y, item.pos.z);
+                    if !Self::collides_aabb(try_x, ITEM_HALF_EXTENT, world) {
+                        item.pos.x = try_x.x;
+                    }
+                    let try_y = Vec3::new(item.pos.x, item.pos.y + pull_step.y, item.pos.z);
+                    if !Self::collides_aabb(try_y, ITEM_HALF_EXTENT, world) {
+                        item.pos.y = try_y.y;
+                    }
+                    let try_z = Vec3::new(item.pos.x, item.pos.y, item.pos.z + pull_step.z);
+                    if !Self::collides_aabb(try_z, ITEM_HALF_EXTENT, world) {
+                        item.pos.z = try_z.z;
+                    }
                 }
                 if item.pos.distance(player_center) < 1.15
                     && hotbar.add_item_with_durability(item.block, 1, item.durability)
@@ -188,7 +243,7 @@ impl DroppedItemSystem {
                 let transform = Mat4::from_translation(center + Vec3::new(0.0, 0.04, 0.0))
                     * Mat4::from_rotation_y(angle);
                 let (tex_layer, uv_rect) = item.block.face_texture(2);
-                SteveModel::push_extruded_item(
+                MeshBuilder::push_extruded_item(
                     &mut vertices,
                     transform,
                     tex_layer,
@@ -200,7 +255,7 @@ impl DroppedItemSystem {
             }
 
             let (sin_a, cos_a) = angle.sin_cos();
-            let h = 0.13f32;
+            let h = ITEM_HALF_EXTENT;
 
             let rot = |lx: f32, ly: f32, lz: f32| -> [f32; 3] {
                 let rx = lx * cos_a - lz * sin_a;

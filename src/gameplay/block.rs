@@ -55,6 +55,7 @@ pub enum BlockVisual {
         bottom: TextureId,
         front: TextureId,
         side: TextureId,
+        front_face: usize,
     },
     FlatItem(TextureId),
 }
@@ -95,10 +96,19 @@ pub enum BlockType {
     StoneShovel = 18,
     StonePickaxe = 19,
     StoneAxe = 20,
+    Furnace = 21,
+    IronIngot = 22,
+    FurnaceLit = 23,
+    FurnaceNorth = 24,
+    FurnaceEast = 25,
+    FurnaceWest = 26,
+    FurnaceLitNorth = 27,
+    FurnaceLitEast = 28,
+    FurnaceLitWest = 29,
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 20] = [
+    pub const ALL: [BlockType; 22] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -116,11 +126,12 @@ impl BlockType {
         Self::IronOre,
         Self::Coal,
         Self::RawIron,
+        Self::IronIngot,
         Self::StoneShovel,
         Self::StonePickaxe,
         Self::StoneAxe,
+        Self::Furnace,
     ];
-
     pub const fn from_u8(id: u8) -> Option<Self> {
         match id {
             0 => Some(Self::Air),
@@ -144,6 +155,15 @@ impl BlockType {
             18 => Some(Self::StoneShovel),
             19 => Some(Self::StonePickaxe),
             20 => Some(Self::StoneAxe),
+            21 => Some(Self::Furnace),
+            22 => Some(Self::IronIngot),
+            23 => Some(Self::FurnaceLit),
+            24 => Some(Self::FurnaceNorth),
+            25 => Some(Self::FurnaceEast),
+            26 => Some(Self::FurnaceWest),
+            27 => Some(Self::FurnaceLitNorth),
+            28 => Some(Self::FurnaceLitEast),
+            29 => Some(Self::FurnaceLitWest),
             _ => None,
         }
     }
@@ -253,6 +273,7 @@ impl BlockType {
                     bottom: TextureId::OakPlanks,
                     front: TextureId::CraftingTableFront,
                     side: TextureId::CraftingTableSide,
+                    front_face: 2,
                 },
                 is_opaque: true,
                 in_creative: true,
@@ -390,6 +411,208 @@ impl BlockType {
                 in_creative: true,
                 drop: Some(Self::StoneAxe),
             },
+            Self::IronIngot => &BlockDef {
+                name: "Железный слиток",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::FlatItem(TextureId::IronIngot),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::IronIngot),
+            },
+            Self::Furnace => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFront,
+                    side: TextureId::FurnaceSide,
+                    front_face: 2,
+                },
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceNorth => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFront,
+                    side: TextureId::FurnaceSide,
+                    front_face: 3,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceEast => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFront,
+                    side: TextureId::FurnaceSide,
+                    front_face: 4,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceWest => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFront,
+                    side: TextureId::FurnaceSide,
+                    front_face: 5,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceLit => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFrontOn,
+                    side: TextureId::FurnaceSide,
+                    front_face: 2,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceLitNorth => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFrontOn,
+                    side: TextureId::FurnaceSide,
+                    front_face: 3,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceLitEast => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFrontOn,
+                    side: TextureId::FurnaceSide,
+                    front_face: 4,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+            Self::FurnaceLitWest => &BlockDef {
+                name: "Печь",
+                hardness: 3.5,
+                preferred_tool: Some(ToolKind::Pickaxe),
+                min_tier: Some(ToolTier::Wood),
+                tool_info: None,
+                visual: BlockVisual::CubeDirectional {
+                    top: TextureId::FurnaceTop,
+                    bottom: TextureId::FurnaceTop,
+                    front: TextureId::FurnaceFrontOn,
+                    side: TextureId::FurnaceSide,
+                    front_face: 5,
+                },
+                is_opaque: true,
+                in_creative: false,
+                drop: Some(Self::Furnace),
+            },
+        }
+    }
+    #[inline]
+    pub const fn is_furnace(self) -> bool {
+        matches!(
+            self,
+            Self::Furnace
+                | Self::FurnaceNorth
+                | Self::FurnaceEast
+                | Self::FurnaceWest
+                | Self::FurnaceLit
+                | Self::FurnaceLitNorth
+                | Self::FurnaceLitEast
+                | Self::FurnaceLitWest
+        )
+    }
+
+    #[inline]
+    pub const fn is_furnace_lit(self) -> bool {
+        matches!(
+            self,
+            Self::FurnaceLit
+                | Self::FurnaceLitNorth
+                | Self::FurnaceLitEast
+                | Self::FurnaceLitWest
+        )
+    }
+
+    #[inline]
+    pub const fn with_furnace_lit(self, lit: bool) -> Self {
+        match (self, lit) {
+            (Self::Furnace | Self::FurnaceLit, true) => Self::FurnaceLit,
+            (Self::Furnace | Self::FurnaceLit, false) => Self::Furnace,
+            (Self::FurnaceNorth | Self::FurnaceLitNorth, true) => Self::FurnaceLitNorth,
+            (Self::FurnaceNorth | Self::FurnaceLitNorth, false) => Self::FurnaceNorth,
+            (Self::FurnaceEast | Self::FurnaceLitEast, true) => Self::FurnaceLitEast,
+            (Self::FurnaceEast | Self::FurnaceLitEast, false) => Self::FurnaceEast,
+            (Self::FurnaceWest | Self::FurnaceLitWest, true) => Self::FurnaceLitWest,
+            (Self::FurnaceWest | Self::FurnaceLitWest, false) => Self::FurnaceWest,
+            (other, _) => other,
+        }
+    }
+
+    #[inline]
+    pub fn furnace_facing_player(look_x: f32, look_z: f32) -> Self {
+        if look_x.abs() > look_z.abs() {
+            if look_x > 0.0 {
+                Self::FurnaceWest
+            } else {
+                Self::FurnaceEast
+            }
+        } else if look_z > 0.0 {
+            Self::FurnaceNorth
+        } else {
+            Self::Furnace
         }
     }
 
@@ -455,6 +678,12 @@ impl BlockType {
 
     #[inline]
     pub const fn icon_texture(self) -> TextureId {
+        if self.is_furnace_lit() {
+            return TextureId::FurnaceFrontOn;
+        }
+        if self.is_furnace() {
+            return TextureId::FurnaceFront;
+        }
         match self.def().visual {
             BlockVisual::Empty | BlockVisual::GrassAtlas => TextureId::Grass,
             BlockVisual::CubeAll(tex) => tex,
@@ -464,7 +693,7 @@ impl BlockType {
         }
     }
 
-    pub fn break_duration_with_tool(self, held: Option<BlockType>) -> f32 {
+    pub fn break_time_with_tool(self, held: Option<BlockType>) -> f32 {
         let base_hardness = self.hardness();
         if base_hardness <= 0.0 {
             return 0.05;
@@ -542,13 +771,19 @@ impl BlockType {
                 bottom,
                 front,
                 side,
-            } => match face_idx {
-                0 => (top.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-                1 => (bottom.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-                2 => (front.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-                _ => (side.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
-            },
-        BlockVisual::FlatItem(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
+                front_face,
+            } => {
+                if face_idx == 0 {
+                    (top.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
+                } else if face_idx == 1 {
+                    (bottom.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
+                } else if face_idx == front_face {
+                    (front.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
+                } else {
+                    (side.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
+                }
+            }
+            BlockVisual::FlatItem(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
         }
     }
 }

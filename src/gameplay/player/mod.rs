@@ -56,6 +56,9 @@ pub struct Player {
     pub limb_swing: f32,
     pub punch_timer: f32,
     pub hand_away: Vec2,
+    pub touch_move: [f32; 2],
+    pub touch_jump: bool,
+    pub touch_sprint: bool,
     pub(super) current_eye_height: f32,
     pub(super) forward_pressed: bool,
     pub(super) backward_pressed: bool,
@@ -95,6 +98,9 @@ impl Player {
             last_w_press: None,
             last_space_press: None,
             hand_away: Vec2::ZERO,
+            touch_move: [0.0, 0.0],
+           touch_jump: false,
+           touch_sprint: false,
         }
     }
 
@@ -135,5 +141,8 @@ impl Player {
         self.sprint_key_pressed = false;
         self.is_sprinting = false;
         self.is_sneaking = false;
+        self.touch_move = [0.0, 0.0];
+        self.touch_jump = false;
+        self.touch_sprint = false;
     }
 }

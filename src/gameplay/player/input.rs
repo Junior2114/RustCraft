@@ -68,9 +68,22 @@ impl Player {
         if mouse_dx.abs() > 500.0 || mouse_dy.abs() > 500.0 {
             return;
         }
+        self.apply_look(mouse_dx, mouse_dy, sensitivity_mult);
+    }
 
+    /// Поворот камеры пальцем. Android может объединять несколько move-событий
+    /// в один большой скачок, поэтому здесь не отбрасываем его, а ограничиваем.
+    pub fn process_touch_look(&mut self, touch_dx: f64, touch_dy: f64, sensitivity_mult: f32) {
+        self.apply_look(
+            touch_dx.clamp(-500.0, 500.0),
+            touch_dy.clamp(-500.0, 500.0),
+            sensitivity_mult,
+        );
+    }
+
+    fn apply_look(&mut self, mouse_dx: f64, mouse_dy: f64, sensitivity_mult: f32) {
         let mult = if sensitivity_mult.is_finite() {
-            sensitivity_mult.clamp(0.2, 2.0)
+            sensitivity_mult.clamp(0.2, 4.0)
         } else {
             1.0
         };

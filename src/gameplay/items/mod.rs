@@ -2,6 +2,10 @@ mod clicks;
 mod crafting_drag;
 mod storage;
 
+pub(crate) use clicks::{
+    apply_left_click as apply_left_click_pub, apply_right_click as apply_right_click_pub,
+};
+
 use crate::{block::BlockType, player::GameMode};
 
 #[derive(Clone, Copy, Debug)]
