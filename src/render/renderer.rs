@@ -1,6 +1,7 @@
 use crate::{
     camera::CameraUniform,
     game::GameState,
+    lighting::MAX_POINT_LIGHTS,
     pipelines,
     player::CameraPerspective,
     texture::Texture,
@@ -470,6 +471,9 @@ impl Renderer {
             sun_dir: [0.3, 0.8, -0.5, 1.0],
             break_state: [0.0; 4],
             lighting_params: [1.0, 0.0, 0.0, 0.0],
+            light_positions: [[0.0; 4]; MAX_POINT_LIGHTS],
+            light_colors: [[0.0; 4]; MAX_POINT_LIGHTS],
+            light_params: [0.0; 4],
         };
         queue.write_buffer(
             &self.preview_uniform_buffer,

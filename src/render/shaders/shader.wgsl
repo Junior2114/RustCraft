@@ -6,6 +6,9 @@ struct Uniforms {
     sun_dir: vec4<f32>,         // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     break_state: vec4<f32>,
     lighting_params: vec4<f32>, // x: sky_exposure (0.0 .. 1.0)
+    light_positions: array<vec4<f32>, 8>, // xyz: позиция, w: радиус
+    light_colors: array<vec4<f32>, 8>,    // rgb: цвет * яркость
+    light_params: vec4<f32>,              // x: количество источников
 };
 
 @group(0) @binding(0)
@@ -131,6 +134,29 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
 
     var lit_rgb = tex_color.rgb * light_color;
+
+    // Точечные источники (горящие печи, факелы и т.п.). Свет складывается
+    // с фоновым и мягко затухает к границе радиуса.
+    let light_count = u32(uniforms.light_params.x);
+    var point_light = vec3<f32>(0.0);
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        if (i >= light_count) {
+            break;
+        }
+        let light_pos = uniforms.light_positions[i];
+        let point_light_color = uniforms.light_colors[i];
+        let dist = distance(in.world_pos, light_pos.xyz);
+        if (dist < light_pos.w) {
+            let falloff = 1.0 - dist / light_pos.w;
+            point_light += point_light_color.rgb * (falloff * falloff);
+        }
+    }
+    lit_rgb += tex_color.rgb * point_light;
+
+    // У горящей печи светится сама лицевая грань.
+    if (in.tex_layer == 27u) {
+        lit_rgb = max(lit_rgb, tex_color.rgb * 0.9);
+    }
 
     if (uniforms.break_state.w > 0.001) {
         var face_normal = vec3<f32>(0.0, 1.0, 0.0);

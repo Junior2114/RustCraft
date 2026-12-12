@@ -32,10 +32,13 @@ pub enum TextureId {
     FurnaceFront = 26,
     FurnaceFrontOn = 27,
     IronIngot = 28,
+    IronShovel = 29,
+    IronPickaxe = 30,
+    IronAxe = 31,
 }
 
 impl TextureId {
-    pub const ALL: [TextureId; 29] = [
+    pub const ALL: [TextureId; 32] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -65,6 +68,9 @@ impl TextureId {
         Self::FurnaceFront,
         Self::FurnaceFrontOn,
         Self::IronIngot,
+        Self::IronShovel,
+        Self::IronPickaxe,
+        Self::IronAxe,
     ];
 
     #[inline]
@@ -201,6 +207,9 @@ impl Assets {
                 Self::render_iso_cube(&top, &front, &side)
             }
             TextureId::IronIngot => Self::load_clean_sprite(include_bytes!("../../textures/iron_ingot.png")),
+            TextureId::IronShovel => Self::load_clean_sprite(include_bytes!("../../textures/iron_shovel.png")),
+            TextureId::IronPickaxe => Self::load_clean_sprite(include_bytes!("../../textures/iron_pickaxe.png")),
+            TextureId::IronAxe => Self::load_clean_sprite(include_bytes!("../../textures/iron_axe.png")),
         }
     }
 

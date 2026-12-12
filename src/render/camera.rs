@@ -1,3 +1,4 @@
+use crate::lighting::{PointLightSet, MAX_POINT_LIGHTS};
 use glam::{Mat4, Vec3};
 
 #[repr(C)]
@@ -10,6 +11,9 @@ pub struct CameraUniform {
     pub sun_dir: [f32; 4],         // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     pub break_state: [f32; 4],
     pub lighting_params: [f32; 4], // x: sky_exposure (0.0 в пещере .. 1.0 под небом)
+    pub light_positions: [[f32; 4]; MAX_POINT_LIGHTS], // xyz: позиция, w: радиус
+    pub light_colors: [[f32; 4]; MAX_POINT_LIGHTS],    // rgb: цвет * яркость
+    pub light_params: [f32; 4],                        // x: количество источников
 }
 
 #[repr(C)]
@@ -111,6 +115,7 @@ impl Camera {
         break_state: [f32; 4],
         brightness: f32,
         sky_exposure: f32,
+        point_lights: &PointLightSet,
     ) -> CameraUniform {
         let max_dist = (render_distance as f32) * 16.0;
         let fog_end = (max_dist - 8.0).max(24.0);
@@ -150,6 +155,8 @@ impl Camera {
             Mat4::IDENTITY.to_cols_array_2d()
         };
 
+        let (light_positions, light_colors, light_count) = point_lights.gpu_data();
+
         CameraUniform {
             view_proj: self.build_view_projection_matrix().to_cols_array_2d(),
             light_view_proj,
@@ -163,6 +170,9 @@ impl Camera {
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, daylight],
             break_state,
             lighting_params: [sky_exposure.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            light_positions,
+            light_colors,
+            light_params: [light_count, 0.0, 0.0, 0.0],
         }
     }
 }

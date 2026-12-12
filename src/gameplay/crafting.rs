@@ -116,6 +116,39 @@ const SHAPED_RECIPES: &[ShapedRecipe] = &[
         result: (BlockType::StoneAxe, 1),
         mirror: true,
     },
+    // Железная лопата
+    ShapedRecipe {
+        pattern: &[
+            "I",
+            "S",
+            "S",
+        ],
+        keys: &[('I', BlockType::IronIngot), ('S', BlockType::Stick)],
+        result: (BlockType::IronShovel, 1),
+        mirror: false,
+    },
+    // Железная кирка
+    ShapedRecipe {
+        pattern: &[
+            "III",
+            " S ",
+            " S ",
+        ],
+        keys: &[('I', BlockType::IronIngot), ('S', BlockType::Stick)],
+        result: (BlockType::IronPickaxe, 1),
+        mirror: false,
+    },
+    // Железный топор (работает и влево, и вправо)
+    ShapedRecipe {
+        pattern: &[
+            "II",
+            "IS",
+            " S",
+        ],
+        keys: &[('I', BlockType::IronIngot), ('S', BlockType::Stick)],
+        result: (BlockType::IronAxe, 1),
+        mirror: true,
+    },
     // Печь (8 булыжников кольцом)
     ShapedRecipe {
         pattern: &[
@@ -245,6 +278,69 @@ pub fn consume_recipe_ingredients(grid: &mut [Option<ItemStack>; 9]) {
             } else {
                 *slot = None;
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grid(items: &[(usize, BlockType)]) -> [Option<ItemStack>; 9] {
+        let mut grid = [None; 9];
+        for &(index, block) in items {
+            grid[index] = Some(ItemStack::new(block, 1));
+        }
+        grid
+    }
+
+    #[test]
+    fn crafts_iron_pickaxe() {
+        let result = find_recipe_output(&grid(&[
+            (0, BlockType::IronIngot),
+            (1, BlockType::IronIngot),
+            (2, BlockType::IronIngot),
+            (4, BlockType::Stick),
+            (7, BlockType::Stick),
+        ]));
+        assert_eq!(result.map(|stack| stack.block), Some(BlockType::IronPickaxe));
+    }
+
+    #[test]
+    fn crafts_iron_shovel() {
+        let result = find_recipe_output(&grid(&[
+            (0, BlockType::IronIngot),
+            (3, BlockType::Stick),
+            (6, BlockType::Stick),
+        ]));
+        assert_eq!(result.map(|stack| stack.block), Some(BlockType::IronShovel));
+    }
+
+    #[test]
+    fn crafts_iron_axe_in_both_orientations() {
+        let left = find_recipe_output(&grid(&[
+            (0, BlockType::IronIngot),
+            (1, BlockType::IronIngot),
+            (3, BlockType::IronIngot),
+            (4, BlockType::Stick),
+            (7, BlockType::Stick),
+        ]));
+        assert_eq!(left.map(|stack| stack.block), Some(BlockType::IronAxe));
+
+        let right = find_recipe_output(&grid(&[
+            (0, BlockType::IronIngot),
+            (1, BlockType::IronIngot),
+            (4, BlockType::IronIngot),
+            (3, BlockType::Stick),
+            (6, BlockType::Stick),
+        ]));
+        assert_eq!(right.map(|stack| stack.block), Some(BlockType::IronAxe));
+    }
+
+    #[test]
+    fn every_creative_block_has_valid_id() {
+        for block in BlockType::ALL {
+            assert_eq!(BlockType::from_u8(block as u8), Some(block));
         }
     }
 }

@@ -124,6 +124,7 @@ impl GameState {
             break_state,
             self.settings.brightness,
             self.sky_exposure,
+            &self.collect_point_lights(),
         )
     }
 }
