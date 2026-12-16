@@ -41,10 +41,22 @@ pub fn mc_button(ui: &mut egui::Ui, size: egui::Vec2, text: &str, danger: bool) 
     );
 
     let inner = rect.shrink(2.0);
-    painter.line_segment([inner.left_top(), inner.right_top()], egui::Stroke::new(2.0, highlight));
-    painter.line_segment([inner.left_top(), inner.left_bottom()], egui::Stroke::new(2.0, highlight));
-    painter.line_segment([inner.left_bottom(), inner.right_bottom()], egui::Stroke::new(3.0, shadow));
-    painter.line_segment([inner.right_top(), inner.right_bottom()], egui::Stroke::new(2.0, shadow));
+    painter.line_segment(
+        [inner.left_top(), inner.right_top()],
+        egui::Stroke::new(2.0, highlight),
+    );
+    painter.line_segment(
+        [inner.left_top(), inner.left_bottom()],
+        egui::Stroke::new(2.0, highlight),
+    );
+    painter.line_segment(
+        [inner.left_bottom(), inner.right_bottom()],
+        egui::Stroke::new(3.0, shadow),
+    );
+    painter.line_segment(
+        [inner.right_top(), inner.right_bottom()],
+        egui::Stroke::new(2.0, shadow),
+    );
 
     let text_color = if danger {
         egui::Color32::from_rgb(255, 160, 160)

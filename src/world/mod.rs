@@ -31,7 +31,7 @@ pub struct LoadedChunk {
 struct ChunkGenTask {
     cx: i32,
     cz: i32,
-    modified_snapshot: HashMap<[i32; 3], BlockType>,
+    modified_snapshot: Arc<HashMap<[i32; 3], BlockType>>,
 }
 
 struct ChunkGenResult {
@@ -45,6 +45,8 @@ struct ChunkGenResult {
 pub struct World {
     pub chunks: HashMap<(i32, i32), LoadedChunk>,
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
+    /// Позиции сундуков для динамического рендера (их нет в мешах чанков).
+    pub chest_positions: HashSet<[i32; 3]>,
     pub(super) decaying_grass: HashMap<[i32; 3], f32>,
     pub total_blocks: u32,
     last_player_chunk: Option<(i32, i32)>,
@@ -68,55 +70,59 @@ impl World {
         for _ in 0..worker_count {
             let rx = Arc::clone(&shared_rx);
             let tx = result_tx.clone();
-            thread::spawn(move || {
-                loop {
-                    let task = {
-                        let Ok(guard) = rx.lock() else { break };
-                        guard.recv()
-                    };
-                    let Ok(task) = task else { break };
+            thread::spawn(move || loop {
+                let task = {
+                    let Ok(guard) = rx.lock() else { break };
+                    guard.recv()
+                };
+                let Ok(task) = task else { break };
 
-                    let mut chunk = Chunk::generate(task.cx, task.cz);
-                    let base_wx = task.cx * CHUNK_SIZE as i32;
-                    let base_wz = task.cz * CHUNK_SIZE as i32;
+                let mut chunk = Chunk::generate(task.cx, task.cz);
+                let base_wx = task.cx * CHUNK_SIZE as i32;
+                let base_wz = task.cz * CHUNK_SIZE as i32;
 
-                    for (&[wx, wy, wz], &block) in &task.modified_snapshot {
-                        let lx = wx - base_wx;
-                        let lz = wz - base_wz;
-                        if (lx as u32) < CHUNK_SIZE as u32
-                            && (wy as u32) < CHUNK_HEIGHT as u32
-                            && (lz as u32) < CHUNK_SIZE as u32
-                        {
-                            chunk.set_block(lx as usize, wy as usize, lz as usize, block);
-                        }
-                    }
-
-                    let (vertices, indices) = chunk.build_mesh(task.cx, task.cz, |wx, wy, wz| {
-                        if let Some(&modified) = task.modified_snapshot.get(&[wx, wy, wz]) {
-                            return modified.is_opaque();
-                        }
-                        Chunk::is_solid_world(wx, wy, wz)
-                    });
-
-                    if tx
-                        .send(ChunkGenResult {
-                            cx: task.cx,
-                            cz: task.cz,
-                            chunk,
-                            vertices,
-                            indices,
-                        })
-                        .is_err()
+                for (&[wx, wy, wz], &block) in task.modified_snapshot.iter() {
+                    let lx = wx - base_wx;
+                    let lz = wz - base_wz;
+                    if (lx as u32) < CHUNK_SIZE as u32
+                        && (wy as u32) < CHUNK_HEIGHT as u32
+                        && (lz as u32) < CHUNK_SIZE as u32
                     {
-                        break;
+                        chunk.set_block(lx as usize, wy as usize, lz as usize, block);
                     }
+                }
+
+                let (vertices, indices) = chunk.build_mesh(task.cx, task.cz, |wx, wy, wz| {
+                    if let Some(&modified) = task.modified_snapshot.get(&[wx, wy, wz]) {
+                        return modified.is_opaque();
+                    }
+                    Chunk::is_solid_world(wx, wy, wz)
+                });
+
+                if tx
+                    .send(ChunkGenResult {
+                        cx: task.cx,
+                        cz: task.cz,
+                        chunk,
+                        vertices,
+                        indices,
+                    })
+                    .is_err()
+                {
+                    break;
                 }
             });
         }
 
+        let chest_positions = modified_blocks
+            .iter()
+            .filter_map(|(&pos, &block)| block.is_chest().then_some(pos))
+            .collect();
+
         Self {
             chunks: HashMap::new(),
             modified_blocks,
+            chest_positions,
             decaying_grass: HashMap::new(),
             total_blocks: 0,
             last_player_chunk: None,
@@ -134,12 +140,13 @@ impl World {
         (cx, cz)
     }
 
+    /// Физическая коллизия (факел не колидирует). Для рейкаста — `is_selectable_at`.
     pub fn is_solid(&self, wx: i32, wy: i32, wz: i32) -> bool {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return false;
         }
         if let Some(&modified) = self.modified_blocks.get(&[wx, wy, wz]) {
-            return modified != BlockType::Air;
+            return modified.is_collision_solid();
         }
         let cx = wx.div_euclid(CHUNK_SIZE as i32);
         let cz = wz.div_euclid(CHUNK_SIZE as i32);
@@ -264,6 +271,11 @@ impl World {
             if ok {
                 self.total_blocks = self.total_blocks - old_count + loaded.chunk.solid_count;
                 self.modified_blocks.insert([wx, wy, wz], block);
+                if block.is_chest() {
+                    self.chest_positions.insert([wx, wy, wz]);
+                } else {
+                    self.chest_positions.remove(&[wx, wy, wz]);
+                }
             }
             ok
         } else {
@@ -285,7 +297,14 @@ impl World {
         }
     }
 
-    pub fn set_block(&mut self, device: &wgpu::Device, wx: i32, wy: i32, wz: i32, block: BlockType) {
+    pub fn set_block(
+        &mut self,
+        device: &wgpu::Device,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        block: BlockType,
+    ) {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return;
         }
@@ -345,10 +364,11 @@ impl World {
                 if (lx as u32) < CHUNK_SIZE as u32
                     && (wy as u32) < CHUNK_HEIGHT as u32
                     && (lz as u32) < CHUNK_SIZE as u32
+                    && res
+                        .chunk
+                        .set_block(lx as usize, wy as usize, lz as usize, block)
                 {
-                    if res.chunk.set_block(lx as usize, wy as usize, lz as usize, block) {
-                        had_recent_edits = true;
-                    }
+                    had_recent_edits = true;
                 }
             }
 
@@ -447,6 +467,8 @@ impl World {
         }
 
         let max_in_flight = 16usize;
+        // Один снимок правок на кадр вместо клонирования всей карты под каждую задачу.
+        let snapshot = Arc::new(self.modified_blocks.clone());
         for (_, (cx, cz)) in missing {
             if self.in_flight.len() >= max_in_flight {
                 break;
@@ -455,7 +477,7 @@ impl World {
             let _ = self.task_tx.send(ChunkGenTask {
                 cx,
                 cz,
-                modified_snapshot: self.modified_blocks.clone(),
+                modified_snapshot: Arc::clone(&snapshot),
             });
         }
     }

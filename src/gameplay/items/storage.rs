@@ -21,14 +21,15 @@ impl Inventory {
         let max_stack = block.max_stack_size();
 
         if max_stack > 1 {
-            for slot in &mut self.slots {
-                if let Some(stack) = slot {
+            for stack in self.slots.iter_mut().flatten() {
+                {
                     if stack.block == block && stack.count < max_stack {
                         let add = (max_stack - stack.count).min(amount);
                         stack.count += add;
                         amount -= add;
                         if amount == 0 {
                             self.pickup_banner_timer = 2.0;
+                            self.pickups_total = self.pickups_total.wrapping_add(1);
                             return true;
                         }
                     }
@@ -47,6 +48,7 @@ impl Inventory {
                 amount -= add;
                 if amount == 0 {
                     self.pickup_banner_timer = 2.0;
+                    self.pickups_total = self.pickups_total.wrapping_add(1);
                     return true;
                 }
             }

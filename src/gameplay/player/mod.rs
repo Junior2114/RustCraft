@@ -99,8 +99,8 @@ impl Player {
             last_space_press: None,
             hand_away: Vec2::ZERO,
             touch_move: [0.0, 0.0],
-           touch_jump: false,
-           touch_sprint: false,
+            touch_jump: false,
+            touch_sprint: false,
         }
     }
 

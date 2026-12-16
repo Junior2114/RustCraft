@@ -12,152 +12,157 @@ struct ShapelessRecipe {
     result: (BlockType, u8),
 }
 
-const SHAPELESS_RECIPES: &[ShapelessRecipe] = &[
-    ShapelessRecipe {
-        ingredients: &[BlockType::OakLog],
-        result: (BlockType::OakPlanks, 4),
-    },
-];
+const SHAPELESS_RECIPES: &[ShapelessRecipe] = &[ShapelessRecipe {
+    ingredients: &[BlockType::OakLog],
+    result: (BlockType::OakPlanks, 4),
+}];
 
 const SHAPED_RECIPES: &[ShapedRecipe] = &[
     // Палки (2 доски вертикально в любом месте сетки 2x2 или 3x3)
     ShapedRecipe {
-        pattern: &[
-            "P",
-            "P",
-        ],
+        pattern: &["P", "P"],
         keys: &[('P', BlockType::OakPlanks)],
         result: (BlockType::Stick, 4),
         mirror: false,
     },
     // Уплотнённая земля (квадрат 2x2 из земли)
     ShapedRecipe {
-        pattern: &[
-            "DD",
-            "DD",
-        ],
+        pattern: &["DD", "DD"],
         keys: &[('D', BlockType::Dirt)],
         result: (BlockType::CompactedDirt, 1),
         mirror: false,
     },
     // Верстак (квадрат 2x2 из досок)
     ShapedRecipe {
-        pattern: &[
-            "PP",
-            "PP",
-        ],
+        pattern: &["PP", "PP"],
         keys: &[('P', BlockType::OakPlanks)],
         result: (BlockType::CraftingTable, 1),
         mirror: false,
     },
     // Деревянная лопата
     ShapedRecipe {
-        pattern: &[
-            "P",
-            "S",
-            "S",
-        ],
+        pattern: &["P", "S", "S"],
         keys: &[('P', BlockType::OakPlanks), ('S', BlockType::Stick)],
         result: (BlockType::WoodenShovel, 1),
         mirror: false,
     },
     // Деревянная кирка
     ShapedRecipe {
-        pattern: &[
-            "PPP",
-            " S ",
-            " S ",
-        ],
+        pattern: &["PPP", " S ", " S "],
         keys: &[('P', BlockType::OakPlanks), ('S', BlockType::Stick)],
         result: (BlockType::WoodenPickaxe, 1),
         mirror: false,
     },
     // Деревянный топор (работает и влево, и вправо)
     ShapedRecipe {
-        pattern: &[
-            "PP",
-            "PS",
-            " S",
-        ],
+        pattern: &["PP", "PS", " S"],
         keys: &[('P', BlockType::OakPlanks), ('S', BlockType::Stick)],
         result: (BlockType::WoodenAxe, 1),
         mirror: true,
     },
     // Каменная лопата
     ShapedRecipe {
-        pattern: &[
-            "C",
-            "S",
-            "S",
-        ],
+        pattern: &["C", "S", "S"],
         keys: &[('C', BlockType::Cobblestone), ('S', BlockType::Stick)],
         result: (BlockType::StoneShovel, 1),
         mirror: false,
     },
     // Каменная кирка
     ShapedRecipe {
-        pattern: &[
-            "CCC",
-            " S ",
-            " S ",
-        ],
+        pattern: &["CCC", " S ", " S "],
         keys: &[('C', BlockType::Cobblestone), ('S', BlockType::Stick)],
         result: (BlockType::StonePickaxe, 1),
         mirror: false,
     },
     // Каменный топор (работает и влево, и вправо)
     ShapedRecipe {
-        pattern: &[
-            "CC",
-            "CS",
-            " S",
-        ],
+        pattern: &["CC", "CS", " S"],
         keys: &[('C', BlockType::Cobblestone), ('S', BlockType::Stick)],
         result: (BlockType::StoneAxe, 1),
         mirror: true,
     },
     // Железная лопата
     ShapedRecipe {
-        pattern: &[
-            "I",
-            "S",
-            "S",
-        ],
+        pattern: &["I", "S", "S"],
         keys: &[('I', BlockType::IronIngot), ('S', BlockType::Stick)],
         result: (BlockType::IronShovel, 1),
         mirror: false,
     },
     // Железная кирка
     ShapedRecipe {
-        pattern: &[
-            "III",
-            " S ",
-            " S ",
-        ],
+        pattern: &["III", " S ", " S "],
         keys: &[('I', BlockType::IronIngot), ('S', BlockType::Stick)],
         result: (BlockType::IronPickaxe, 1),
         mirror: false,
     },
     // Железный топор (работает и влево, и вправо)
     ShapedRecipe {
-        pattern: &[
-            "II",
-            "IS",
-            " S",
-        ],
+        pattern: &["II", "IS", " S"],
         keys: &[('I', BlockType::IronIngot), ('S', BlockType::Stick)],
         result: (BlockType::IronAxe, 1),
         mirror: true,
     },
+    // Золотая лопата
+    ShapedRecipe {
+        pattern: &["G", "S", "S"],
+        keys: &[('G', BlockType::GoldIngot), ('S', BlockType::Stick)],
+        result: (BlockType::GoldShovel, 1),
+        mirror: false,
+    },
+    // Золотая кирка
+    ShapedRecipe {
+        pattern: &["GGG", " S ", " S "],
+        keys: &[('G', BlockType::GoldIngot), ('S', BlockType::Stick)],
+        result: (BlockType::GoldPickaxe, 1),
+        mirror: false,
+    },
+    // Золотой топор (работает и влево, и вправо)
+    ShapedRecipe {
+        pattern: &["GG", "GS", " S"],
+        keys: &[('G', BlockType::GoldIngot), ('S', BlockType::Stick)],
+        result: (BlockType::GoldAxe, 1),
+        mirror: true,
+    },
+    // Алмазная лопата
+    ShapedRecipe {
+        pattern: &["D", "S", "S"],
+        keys: &[('D', BlockType::Diamond), ('S', BlockType::Stick)],
+        result: (BlockType::DiamondShovel, 1),
+        mirror: false,
+    },
+    // Алмазная кирка
+    ShapedRecipe {
+        pattern: &["DDD", " S ", " S "],
+        keys: &[('D', BlockType::Diamond), ('S', BlockType::Stick)],
+        result: (BlockType::DiamondPickaxe, 1),
+        mirror: false,
+    },
+    // Алмазный топор (работает и влево, и вправо)
+    ShapedRecipe {
+        pattern: &["DD", "DS", " S"],
+        keys: &[('D', BlockType::Diamond), ('S', BlockType::Stick)],
+        result: (BlockType::DiamondAxe, 1),
+        mirror: true,
+    },
     // Печь (8 булыжников кольцом)
     ShapedRecipe {
-        pattern: &[
-            "CCC",
-            "C C",
-            "CCC",
-        ],
+        pattern: &["CCC", "C C", "CCC"],
         keys: &[('C', BlockType::Cobblestone)],
         result: (BlockType::Furnace, 1),
+        mirror: false,
+    },
+    // Сундук (8 досок кольцом)
+    ShapedRecipe {
+        pattern: &["PPP", "P P", "PPP"],
+        keys: &[('P', BlockType::OakPlanks)],
+        result: (BlockType::Chest, 1),
+        mirror: false,
+    },
+    // Факел: уголь поверх палки -> 4 факела
+    ShapedRecipe {
+        pattern: &["C", "S"],
+        keys: &[('C', BlockType::Coal), ('S', BlockType::Stick)],
+        result: (BlockType::Torch, 4),
         mirror: false,
     },
 ];
@@ -176,7 +181,11 @@ fn matches_shaped(
     mirrored: bool,
 ) -> bool {
     let pat_h = recipe.pattern.len();
-    let pat_w = recipe.pattern.first().map(|r| r.chars().count()).unwrap_or(0);
+    let pat_w = recipe
+        .pattern
+        .first()
+        .map(|r| r.chars().count())
+        .unwrap_or(0);
     if pat_w != width || pat_h != height {
         return false;
     }
@@ -303,7 +312,10 @@ mod tests {
             (4, BlockType::Stick),
             (7, BlockType::Stick),
         ]));
-        assert_eq!(result.map(|stack| stack.block), Some(BlockType::IronPickaxe));
+        assert_eq!(
+            result.map(|stack| stack.block),
+            Some(BlockType::IronPickaxe)
+        );
     }
 
     #[test]
@@ -335,6 +347,74 @@ mod tests {
             (6, BlockType::Stick),
         ]));
         assert_eq!(right.map(|stack| stack.block), Some(BlockType::IronAxe));
+    }
+
+    #[test]
+    fn crafts_gold_and_diamond_tools() {
+        let gold_pickaxe = find_recipe_output(&grid(&[
+            (0, BlockType::GoldIngot),
+            (1, BlockType::GoldIngot),
+            (2, BlockType::GoldIngot),
+            (4, BlockType::Stick),
+            (7, BlockType::Stick),
+        ]));
+        assert_eq!(
+            gold_pickaxe.map(|stack| stack.block),
+            Some(BlockType::GoldPickaxe)
+        );
+
+        let diamond_axe = find_recipe_output(&grid(&[
+            (0, BlockType::Diamond),
+            (1, BlockType::Diamond),
+            (4, BlockType::Diamond),
+            (3, BlockType::Stick),
+            (6, BlockType::Stick),
+        ]));
+        assert_eq!(
+            diamond_axe.map(|stack| stack.block),
+            Some(BlockType::DiamondAxe)
+        );
+
+        let diamond_shovel = find_recipe_output(&grid(&[
+            (0, BlockType::Diamond),
+            (3, BlockType::Stick),
+            (6, BlockType::Stick),
+        ]));
+        assert_eq!(
+            diamond_shovel.map(|stack| stack.block),
+            Some(BlockType::DiamondShovel)
+        );
+    }
+
+    #[test]
+    fn crafts_chest_from_planks() {
+        let result = find_recipe_output(&grid(&[
+            (0, BlockType::OakPlanks),
+            (1, BlockType::OakPlanks),
+            (2, BlockType::OakPlanks),
+            (3, BlockType::OakPlanks),
+            (5, BlockType::OakPlanks),
+            (6, BlockType::OakPlanks),
+            (7, BlockType::OakPlanks),
+            (8, BlockType::OakPlanks),
+        ]));
+        assert_eq!(result.map(|stack| stack.block), Some(BlockType::Chest));
+    }
+
+    #[test]
+    fn crafts_torch_from_coal_and_stick() {
+        for coal_idx in [0usize, 4, 1] {
+            let stick_idx = coal_idx + 3;
+            let result = find_recipe_output(&grid(&[
+                (coal_idx, BlockType::Coal),
+                (stick_idx, BlockType::Stick),
+            ]));
+            assert_eq!(
+                result.map(|s| (s.block, s.count)),
+                Some((BlockType::Torch, 4)),
+                "уголь на {coal_idx}"
+            );
+        }
     }
 
     #[test]

@@ -13,21 +13,20 @@ impl Inventory {
         };
 
         if shift_click {
-            loop {
-                let Some(cur_out) = self.crafting_output() else {
-                    break;
-                };
+            while let Some(cur_out) = self.crafting_output() {
                 if !self.can_fit_all(cur_out) {
                     break;
                 }
                 self.add_item_with_durability(cur_out.block, cur_out.count, cur_out.durability);
                 crate::crafting::consume_recipe_ingredients(&mut self.craft_grid);
+                self.crafts_total = self.crafts_total.wrapping_add(1);
             }
         } else {
             match self.cursor_item {
                 None => {
                     self.cursor_item = Some(output);
                     crate::crafting::consume_recipe_ingredients(&mut self.craft_grid);
+                    self.crafts_total = self.crafts_total.wrapping_add(1);
                 }
                 Some(ref mut cur)
                     if cur.block == output.block
@@ -35,6 +34,7 @@ impl Inventory {
                 {
                     cur.count += output.count;
                     crate::crafting::consume_recipe_ingredients(&mut self.craft_grid);
+                    self.crafts_total = self.crafts_total.wrapping_add(1);
                 }
                 _ => {}
             }

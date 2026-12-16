@@ -1,3 +1,4 @@
+use crate::audio::SoundEvent;
 use crate::gameplay::game::interaction::InteractResult;
 use crate::gpu::GpuState;
 use crate::pause_menu::PauseAction;
@@ -6,7 +7,9 @@ use crate::touch_controls::{TouchController, TouchUiAction};
 use std::{sync::Arc, time::Instant};
 use winit::{
     application::ApplicationHandler,
-    event::{DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{
+        DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
+    },
     event_loop::ActiveEventLoop,
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::{Window, WindowId},
@@ -26,9 +29,20 @@ pub(crate) struct App {
     inventory_open: bool,
     crafting_table_open: bool,
     open_furnace: Option<[i32; 3]>,
+    open_chest: Option<[i32; 3]>,
     f3_held: bool,
+    audio_disabled: bool,
     touch: TouchController,
     touch_enabled: bool,
+}
+
+impl App {
+    pub(crate) fn new(audio_disabled: bool) -> Self {
+        Self {
+            audio_disabled,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for App {
@@ -45,7 +59,9 @@ impl Default for App {
             inventory_open: false,
             crafting_table_open: false,
             open_furnace: None,
+            open_chest: None,
             f3_held: false,
+            audio_disabled: false,
             touch: TouchController::default(),
             touch_enabled: cfg!(target_os = "android"),
         }
@@ -54,7 +70,11 @@ impl Default for App {
 
 impl App {
     fn is_ui_open(&self) -> bool {
-        self.paused || self.inventory_open || self.crafting_table_open || self.open_furnace.is_some()
+        self.paused
+            || self.inventory_open
+            || self.crafting_table_open
+            || self.open_furnace.is_some()
+            || self.open_chest.is_some()
     }
 
     fn unlock_cursor(&mut self) {
@@ -90,6 +110,7 @@ impl App {
             self.inventory_open = false;
             self.crafting_table_open = false;
             self.open_furnace = None;
+            self.open_chest = None;
         }
         self.f3_held = false;
         if paused {
@@ -112,6 +133,7 @@ impl App {
         if open {
             self.crafting_table_open = false;
             self.open_furnace = None;
+            self.open_chest = None;
             self.unlock_cursor();
         } else {
             self.lock_cursor();
@@ -123,6 +145,7 @@ impl App {
         if open {
             self.inventory_open = false;
             self.open_furnace = None;
+            self.open_chest = None;
             self.unlock_cursor();
         } else {
             self.lock_cursor();
@@ -134,6 +157,25 @@ impl App {
         if coord.is_some() {
             self.inventory_open = false;
             self.crafting_table_open = false;
+            self.open_chest = None;
+            self.unlock_cursor();
+        } else {
+            self.lock_cursor();
+        }
+    }
+
+    fn set_chest_open(&mut self, coord: Option<[i32; 3]>) {
+        let was_open = self.open_chest.is_some();
+        self.open_chest = coord;
+        if was_open && coord.is_none() {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.game.audio.play(SoundEvent::ContainerClose);
+            }
+        }
+        if coord.is_some() {
+            self.inventory_open = false;
+            self.crafting_table_open = false;
+            self.open_furnace = None;
             self.unlock_cursor();
         } else {
             self.lock_cursor();
@@ -142,7 +184,9 @@ impl App {
 
     /// Escape/кнопка «Назад» на Android: закрывает верхний экран или ставит игру на паузу.
     fn close_or_pause(&mut self) {
-        if self.open_furnace.is_some() {
+        if self.open_chest.is_some() {
+            self.set_chest_open(None);
+        } else if self.open_furnace.is_some() {
             self.set_furnace_open(None);
         } else if self.crafting_table_open {
             self.set_crafting_table_open(false);
@@ -182,6 +226,11 @@ impl App {
                     self.set_furnace_open(Some(coord));
                 }
             }
+            TouchUiAction::OpenChest(coord) => {
+                if !self.paused {
+                    self.set_chest_open(Some(coord));
+                }
+            }
             TouchUiAction::DropItem => {
                 if !self.is_ui_open() {
                     if let Some(gpu) = &mut self.gpu {
@@ -214,8 +263,12 @@ impl ApplicationHandler for App {
                 .with_title("RustCraft")
                 .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
 
-            let window = Arc::new(event_loop.create_window(window_attrs).unwrap());
-            let gpu = pollster::block_on(GpuState::new(window.clone()));
+            let window = Arc::new(
+                event_loop
+                    .create_window(window_attrs)
+                    .expect("Не удалось создать окно winit"),
+            );
+            let gpu = pollster::block_on(GpuState::new(window.clone(), self.audio_disabled));
 
             self.window = Some(window.clone());
             self.gpu = Some(gpu);
@@ -268,8 +321,9 @@ impl ApplicationHandler for App {
                             MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.05,
                         };
                         if gpu.game.game_mode == GameMode::Spectator {
-                            gpu.game.player.spectator_speed =
-                                (gpu.game.player.spectator_speed + scroll_y * 0.15).clamp(0.25, 4.0);
+                            gpu.game.player.spectator_speed = (gpu.game.player.spectator_speed
+                                + scroll_y * 0.15)
+                                .clamp(0.25, 4.0);
                         } else {
                             gpu.game.hotbar.scroll(scroll_y);
                         }
@@ -292,6 +346,9 @@ impl ApplicationHandler for App {
                                 InteractResult::OpenFurnace(coord) => {
                                     self.set_furnace_open(Some(coord));
                                 }
+                                InteractResult::OpenChest(coord) => {
+                                    self.set_chest_open(Some(coord));
+                                }
                                 InteractResult::None => {}
                             },
                             _ => {}
@@ -311,13 +368,8 @@ impl ApplicationHandler for App {
                 if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
                     let scale = window.scale_factor() as f32 * gpu.ui_zoom();
                     let size = window.inner_size();
-                    self.touch.handle_touch(
-                        touch,
-                        scale,
-                        size.width,
-                        size.height,
-                        gpu,
-                    );
+                    self.touch
+                        .handle_touch(touch, scale, size.width, size.height, gpu);
                     action = self.touch.take_action();
                 }
 
@@ -358,7 +410,9 @@ impl ApplicationHandler for App {
                             return;
                         }
                     }
-                    if self.open_furnace.is_some() {
+                    if self.open_chest.is_some() {
+                        self.set_chest_open(None);
+                    } else if self.open_furnace.is_some() {
                         self.set_furnace_open(None);
                     } else if self.crafting_table_open {
                         self.set_crafting_table_open(false);
@@ -389,6 +443,7 @@ impl ApplicationHandler for App {
                                         self.inventory_open = false;
                                         self.crafting_table_open = false;
                                         self.open_furnace = None;
+                                        self.open_chest = None;
                                     }
                                 }
                                 return;
@@ -436,7 +491,7 @@ impl ApplicationHandler for App {
                 self.frame_count += 1;
 
                 let mut pending_action = PauseAction::None;
-                let mut close_broken_furnace = false;
+                let mut close_broken_container = false;
                 let ui_open = self.is_ui_open();
 
                 if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
@@ -445,15 +500,28 @@ impl ApplicationHandler for App {
                             self.touch.update_hold(gpu);
                         }
 
+                        gpu.game.set_open_chest(self.open_chest);
                         gpu.update(dt);
 
                         if let Some(coord) = self.open_furnace {
                             if !gpu.game.furnaces.contains_key(&coord) {
-                                close_broken_furnace = true;
+                                close_broken_container = true;
+                            }
+                        }
+                        if let Some(coord) = self.open_chest {
+                            if !gpu.game.chests.contains_key(&coord) {
+                                close_broken_container = true;
                             }
                         }
 
-                        if (now - self.autosave_timer).as_secs_f32() >= 5.0 {
+                        // На телефоне запись мира может быть тяжёлой — сохраняем реже,
+                        // но обязательно при паузе, сворачивании и выходе.
+                        let autosave_interval = if cfg!(target_os = "android") {
+                            15.0
+                        } else {
+                            5.0
+                        };
+                        if (now - self.autosave_timer).as_secs_f32() >= autosave_interval {
                             gpu.game.save_all();
                             self.autosave_timer = now;
                         }
@@ -469,6 +537,7 @@ impl ApplicationHandler for App {
                         self.inventory_open,
                         self.crafting_table_open,
                         self.open_furnace,
+                        self.open_chest,
                         touch,
                     );
 
@@ -478,6 +547,8 @@ impl ApplicationHandler for App {
                         let blocks = gpu.game.block_count();
                         let status = if self.paused {
                             " [ПАУЗА]"
+                        } else if self.open_chest.is_some() {
+                            " [СУНДУК]"
                         } else if self.open_furnace.is_some() {
                             " [ПЕЧЬ]"
                         } else if self.crafting_table_open {
@@ -503,8 +574,12 @@ impl ApplicationHandler for App {
                     window.request_redraw();
                 }
 
-                if close_broken_furnace {
-                    self.set_furnace_open(None);
+                if close_broken_container {
+                    if self.open_chest.is_some() {
+                        self.set_chest_open(None);
+                    } else {
+                        self.set_furnace_open(None);
+                    }
                 }
 
                 match pending_action {
@@ -521,12 +596,19 @@ impl ApplicationHandler for App {
                         }
                     }
                     PauseAction::CloseOverlay => {
-                        if self.open_furnace.is_some() {
+                        if self.open_chest.is_some() {
+                            self.set_chest_open(None);
+                        } else if self.open_furnace.is_some() {
                             self.set_furnace_open(None);
                         } else if self.crafting_table_open {
                             self.set_crafting_table_open(false);
                         } else if self.inventory_open {
                             self.set_inventory_open(false);
+                        }
+                    }
+                    PauseAction::UiClick => {
+                        if let Some(gpu) = &mut self.gpu {
+                            gpu.game.audio.play(SoundEvent::UiClick);
                         }
                     }
                     PauseAction::None => {}

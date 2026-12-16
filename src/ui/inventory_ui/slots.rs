@@ -103,7 +103,12 @@ pub(super) fn draw_steve_portrait_frame(painter: &egui::Painter, rect: egui::Rec
     );
 }
 
-pub(super) fn draw_cursor_item(ui: &mut egui::Ui, cursor_stack: ItemStack, pos: egui::Pos2, icons: &BlockIcons) {
+pub(super) fn draw_cursor_item(
+    ui: &mut egui::Ui,
+    cursor_stack: ItemStack,
+    pos: egui::Pos2,
+    icons: &BlockIcons,
+) {
     egui::Area::new(egui::Id::unique("cursor_held_item"))
         .fixed_pos(pos - egui::vec2(24.0, 24.0))
         .order(egui::Order::Tooltip)

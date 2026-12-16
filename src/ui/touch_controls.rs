@@ -1,8 +1,4 @@
-use crate::{
-    gameplay::game::interaction::InteractResult,
-    gpu::GpuState,
-    player::GameMode,
-};
+use crate::{gameplay::game::interaction::InteractResult, gpu::GpuState, player::GameMode};
 use std::time::Instant;
 use winit::event::{Touch, TouchPhase};
 
@@ -43,10 +39,8 @@ struct TouchLayout {
 
 impl TouchLayout {
     fn new(screen_w: f32, screen_h: f32) -> Self {
-        let pause = egui::Rect::from_center_size(
-            egui::pos2(screen_w * 0.5, 25.0),
-            egui::vec2(44.0, 34.0),
-        );
+        let pause =
+            egui::Rect::from_center_size(egui::pos2(screen_w * 0.5, 25.0), egui::vec2(44.0, 34.0));
 
         let total_w = SLOT_SIZE * 9.0;
         let bar_left = (screen_w - total_w) * 0.5;
@@ -66,19 +60,13 @@ impl TouchLayout {
         );
 
         let joystick = egui::Rect::from_center_size(
-            egui::pos2(
-                26.0 + JOYSTICK_RADIUS,
-                screen_h - 24.0 - JOYSTICK_RADIUS,
-            ),
+            egui::pos2(26.0 + JOYSTICK_RADIUS, screen_h - 24.0 - JOYSTICK_RADIUS),
             egui::vec2(JOYSTICK_RADIUS * 2.0, JOYSTICK_RADIUS * 2.0),
         );
 
         // Кнопки справа снизу расположены над хотбаром, как в MCPE.
         // Отступ справа больше, чтобы не залезать под системную панель навигации.
-        let jump_center = egui::pos2(
-            screen_w - 60.0 - JUMP_RADIUS,
-            screen_h - 70.0 - JUMP_RADIUS,
-        );
+        let jump_center = egui::pos2(screen_w - 60.0 - JUMP_RADIUS, screen_h - 70.0 - JUMP_RADIUS);
         let jump = egui::Rect::from_center_size(
             jump_center,
             egui::vec2(JUMP_RADIUS * 2.0, JUMP_RADIUS * 2.0),
@@ -128,6 +116,7 @@ pub enum TouchUiAction {
     ToggleInventory,
     OpenCraftingTable,
     OpenFurnace([i32; 3]),
+    OpenChest([i32; 3]),
     DropItem,
 }
 
@@ -346,7 +335,9 @@ impl TouchController {
                 }
                 if let Some(look) = self.active_look.as_ref() {
                     if look.id == touch.id {
-                        let look = self.active_look.take().unwrap();
+                        let Some(look) = self.active_look.take() else {
+                            return;
+                        };
                         if look.is_mining {
                             gpu.set_mining(false);
                         } else if !look.moved && touch.phase == TouchPhase::Ended {
@@ -356,28 +347,26 @@ impl TouchController {
                                 // При низком FPS Android может не прислать промежуточные
                                 // move-события — обрабатываем весь путь как обзор.
                                 let sens = gpu.game.settings.mouse_sensitivity * 2.0;
-                                gpu.game.player.process_touch_look(
-                                    dx as f64,
-                                    dy as f64,
-                                    sens,
-                                );
+                                gpu.game
+                                    .player
+                                    .process_touch_look(dx as f64, dy as f64, sens);
                             } else {
-                                let held_sec = look
-                                    .start_time
-                                    .map(|t| t.elapsed().as_secs_f32())
-                                    .unwrap_or(1.0);
-                                if held_sec <= TAP_MAX_DURATION {
-                                    match gpu.place_block() {
-                                        InteractResult::OpenCraftingTable => {
-                                            self.pending_action =
-                                                TouchUiAction::OpenCraftingTable;
-                                        }
-                                        InteractResult::OpenFurnace(coord) => {
-                                            self.pending_action =
-                                                TouchUiAction::OpenFurnace(coord);
-                                        }
-                                        InteractResult::None => {}
+                                // Время удержания здесь не проверяем: на медленных
+                                // устройствах и эмуляторах короткий тап может занять
+                                // больше TAP_MAX_DURATION из-за задержки обработки
+                                // событий. Раз палец не двигался и добыча не началась —
+                                // это тап, а значит ставим блок / открываем контейнер.
+                                match gpu.place_block() {
+                                    InteractResult::OpenCraftingTable => {
+                                        self.pending_action = TouchUiAction::OpenCraftingTable;
                                     }
+                                    InteractResult::OpenFurnace(coord) => {
+                                        self.pending_action = TouchUiAction::OpenFurnace(coord);
+                                    }
+                                    InteractResult::OpenChest(coord) => {
+                                        self.pending_action = TouchUiAction::OpenChest(coord);
+                                    }
+                                    InteractResult::None => {}
                                 }
                             }
                         }
@@ -486,12 +475,7 @@ enum RoundIcon {
     Sneak,
 }
 
-fn draw_round_button(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    active: bool,
-    icon: RoundIcon,
-) {
+fn draw_round_button(ui: &mut egui::Ui, rect: egui::Rect, active: bool, icon: RoundIcon) {
     let painter = ui.painter();
     let center = rect.center();
     let radius = rect.width() * 0.5;
@@ -515,12 +499,7 @@ fn draw_round_button(
         radius,
         egui::Stroke::new(
             2.0,
-            egui::Color32::from_rgba_unmultiplied(
-                232,
-                238,
-                247,
-                if active { 235 } else { 150 },
-            ),
+            egui::Color32::from_rgba_unmultiplied(232, 238, 247, if active { 235 } else { 150 }),
         ),
     );
     painter.circle_stroke(
@@ -564,8 +543,10 @@ fn draw_square_button(
 ) {
     let bg = egui::Color32::from_rgba_unmultiplied(30, 30, 36, 130);
     let bg_active = egui::Color32::from_rgba_unmultiplied(95, 115, 165, 185);
-    let border =
-        egui::Stroke::new(1.5, egui::Color32::from_rgba_unmultiplied(220, 220, 230, 150));
+    let border = egui::Stroke::new(
+        1.5,
+        egui::Color32::from_rgba_unmultiplied(220, 220, 230, 150),
+    );
     let painter = ui.painter();
 
     painter.rect_filled(rect, 4.0, if active { bg_active } else { bg });

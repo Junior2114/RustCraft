@@ -1,13 +1,86 @@
 use crate::{
     camera::CameraUniform,
+    chunk::{CHUNK_HEIGHT, CHUNK_SIZE},
     game::GameState,
+    gameplay::game::interaction::REACH_DISTANCE,
     lighting::MAX_POINT_LIGHTS,
+    mesh_builder::MeshBuilder,
     pipelines,
     player::CameraPerspective,
+    render::chest_model::{append_chest, INDICES_PER_CHEST, VERTICES_PER_CHEST},
     texture::Texture,
 };
 use glam::{Mat4, Vec3};
+use std::cell::Cell;
 use wgpu::util::DeviceExt;
+
+/// Максимум вершин для контура выделенного блока: 12 тонких коробок-рёбер
+/// по 6 граней (4 вершины на грань).
+const MAX_OUTLINE_VERTICES: usize = 12 * 24;
+const OUTLINE_HALF_THICKNESS: f32 = 0.0035;
+const OUTLINE_PADDING: f32 = 0.002;
+
+/// Сундуки рисуются отдельно от мешей чанков, чтобы анимировать крышку.
+const MAX_RENDERED_CHESTS: usize = 128;
+
+/// Пирамида видимости для отсечения чанков за пределами экрана.
+/// Это заметно снижает нагрузку на телефонах: рисуются только видимые чанки.
+struct Frustum {
+    planes: [[f32; 4]; 6],
+}
+
+impl Frustum {
+    fn from_matrix(matrix: Mat4) -> Self {
+        let c = matrix.to_cols_array_2d();
+        let row = |i: usize| [c[0][i], c[1][i], c[2][i], c[3][i]];
+        let r0 = row(0);
+        let r1 = row(1);
+        let r2 = row(2);
+        let r3 = row(3);
+
+        let plane = |a: [f32; 4], b: [f32; 4], sign: f32| {
+            let mut p = [
+                a[0] + b[0] * sign,
+                a[1] + b[1] * sign,
+                a[2] + b[2] * sign,
+                a[3] + b[3] * sign,
+            ];
+            let len = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+            if len > 1e-6 {
+                p[0] /= len;
+                p[1] /= len;
+                p[2] /= len;
+                p[3] /= len;
+            }
+            p
+        };
+
+        Self {
+            // DirectX-проекция: x,y в [-w; w], z в [0; w].
+            planes: [
+                plane(r3, r0, 1.0),
+                plane(r3, r0, -1.0),
+                plane(r3, r1, 1.0),
+                plane(r3, r1, -1.0),
+                r2,
+                plane(r3, r2, -1.0),
+            ],
+        }
+    }
+
+    fn intersects_aabb(&self, min: Vec3, max: Vec3) -> bool {
+        for p in &self.planes {
+            // «Положительная» вершина AABB для данной плоскости.
+            let x = if p[0] >= 0.0 { max.x } else { min.x };
+            let y = if p[1] >= 0.0 { max.y } else { min.y };
+            let z = if p[2] >= 0.0 { max.z } else { min.z };
+            if p[0] * x + p[1] * y + p[2] * z + p[3] < 0.0 {
+                return false;
+            }
+        }
+        true
+    }
+}
 
 pub struct Renderer {
     render_pipeline: wgpu::RenderPipeline,
@@ -33,6 +106,14 @@ pub struct Renderer {
 
     depth_view: wgpu::TextureView,
     diffuse_texture: Texture,
+
+    outline_vertex_buffer: wgpu::Buffer,
+    outline_index_buffer: wgpu::Buffer,
+    outline_num_indices: Cell<u32>,
+
+    chest_vertex_buffer: wgpu::Buffer,
+    chest_index_buffer: wgpu::Buffer,
+    chest_num_indices: Cell<u32>,
 }
 
 impl Renderer {
@@ -187,6 +268,58 @@ impl Renderer {
 
         let depth_view = Texture::create_depth_texture(device, width, height, "depth_texture");
 
+        let outline_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Target Outline Vertex Buffer"),
+            size: (MAX_OUTLINE_VERTICES * std::mem::size_of::<crate::cube::Vertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut outline_indices = Vec::with_capacity(MAX_OUTLINE_VERTICES / 4 * 6);
+        for quad in 0..(MAX_OUTLINE_VERTICES / 4) as u32 {
+            let base = quad * 4;
+            outline_indices.extend_from_slice(&[
+                base,
+                base + 1,
+                base + 2,
+                base + 2,
+                base + 3,
+                base,
+            ]);
+        }
+        let outline_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Target Outline Index Buffer"),
+            contents: bytemuck::cast_slice(&outline_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
+        let chest_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Chest Vertex Buffer"),
+            size: (MAX_RENDERED_CHESTS
+                * VERTICES_PER_CHEST
+                * std::mem::size_of::<crate::cube::Vertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut chest_indices = Vec::with_capacity(MAX_RENDERED_CHESTS * INDICES_PER_CHEST);
+        for chest in 0..MAX_RENDERED_CHESTS as u32 {
+            for quad in 0..(INDICES_PER_CHEST / 6) as u32 {
+                let base = chest * VERTICES_PER_CHEST as u32 + quad * 4;
+                chest_indices.extend_from_slice(&[
+                    base,
+                    base + 1,
+                    base + 2,
+                    base + 2,
+                    base + 3,
+                    base,
+                ]);
+            }
+        }
+        let chest_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Chest Index Buffer"),
+            contents: bytemuck::cast_slice(&chest_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
         Self {
             render_pipeline,
             shadow_pipeline,
@@ -206,6 +339,12 @@ impl Renderer {
             preview_bind_group,
             depth_view,
             diffuse_texture,
+            outline_vertex_buffer,
+            outline_index_buffer,
+            outline_num_indices: Cell::new(0),
+            chest_vertex_buffer,
+            chest_index_buffer,
+            chest_num_indices: Cell::new(0),
         }
     }
 
@@ -219,8 +358,7 @@ impl Renderer {
             return;
         }
         self.current_shadow_res = res;
-        self.shadow_view =
-            Texture::create_depth_texture(device, res, res, "shadow_depth_texture");
+        self.shadow_view = Texture::create_depth_texture(device, res, res, "shadow_depth_texture");
         self.shadow_sample_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             layout: &self.shadow_sample_bind_group_layout,
             entries: &[
@@ -255,6 +393,103 @@ impl Renderer {
                 bytemuck::cast_slice(&camera_uniform.light_view_proj),
             );
         }
+
+        self.update_target_outline(queue, game);
+        self.update_chests(queue, game);
+    }
+
+    /// Собирает меши всех сундуков рядом с игроком. Крышка открытого
+    /// сундука поворачивается вокруг заднего ребра, замок движется с ней.
+    fn update_chests(&self, queue: &wgpu::Queue, game: &GameState) {
+        let mut vertices = Vec::with_capacity(MAX_RENDERED_CHESTS * VERTICES_PER_CHEST);
+        let player = game.player.position;
+        let max_distance = game.settings.render_distance as f32 * CHUNK_SIZE as f32 + 24.0;
+        let max_distance_sq = max_distance * max_distance;
+
+        // Ближайшие сундуки важнее: при переполнении буфера отбрасываем дальние,
+        // а не случайные (порядок HashSet не определён).
+        let mut visible: Vec<([i32; 3], f32)> = game
+            .world
+            .chest_positions
+            .iter()
+            .filter_map(|&pos| {
+                let center = Vec3::new(pos[0] as f32 + 0.5, pos[1] as f32, pos[2] as f32 + 0.5);
+                let dist_sq = center.distance_squared(player);
+                if dist_sq > max_distance_sq {
+                    return None;
+                }
+                let (cx, cz) = crate::world::World::world_to_chunk_coords(center);
+                if !game.world.chunks.contains_key(&(cx, cz)) {
+                    return None;
+                }
+                game.world
+                    .get_block(pos[0], pos[1], pos[2])
+                    .is_chest()
+                    .then_some((pos, dist_sq))
+            })
+            .collect();
+        visible.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
+        visible.truncate(MAX_RENDERED_CHESTS);
+
+        let mut count = 0usize;
+        for &(pos, _) in &visible {
+            let block = game.world.get_block(pos[0], pos[1], pos[2]);
+            let open = if game.open_chest == Some(pos) {
+                game.chest_open_amount
+            } else {
+                0.0
+            };
+            append_chest(&mut vertices, pos, block, open);
+            count += 1;
+        }
+
+        self.chest_num_indices
+            .set((count * INDICES_PER_CHEST) as u32);
+        if !vertices.is_empty() {
+            queue.write_buffer(
+                &self.chest_vertex_buffer,
+                0,
+                bytemuck::cast_slice(&vertices),
+            );
+        }
+    }
+
+    /// Строит подсвеченный контур блока под прицелом (у факела — по его
+    /// 3D-габаритам, у остальных блоков — по кубу 1×1×1).
+    fn update_target_outline(&self, queue: &wgpu::Queue, game: &GameState) {
+        let mut vertices: Vec<crate::cube::Vertex> = Vec::with_capacity(MAX_OUTLINE_VERTICES);
+        if let Some((min, max)) = target_outline_bounds(game) {
+            let lo = min - Vec3::splat(OUTLINE_PADDING);
+            let hi = max + Vec3::splat(OUTLINE_PADDING);
+            let t = OUTLINE_HALF_THICKNESS;
+            let mid = (lo + hi) * 0.5;
+            let mut half_edge = |center: Vec3, half: Vec3| {
+                push_outline_box(&mut vertices, center - half, center + half);
+            };
+
+            for &(y, z) in &[(lo.y, lo.z), (lo.y, hi.z), (hi.y, lo.z), (hi.y, hi.z)] {
+                let half_len = (hi.x - lo.x) * 0.5 + t;
+                half_edge(Vec3::new(mid.x, y, z), Vec3::new(half_len, t, t));
+            }
+            for &(x, z) in &[(lo.x, lo.z), (lo.x, hi.z), (hi.x, lo.z), (hi.x, hi.z)] {
+                let half_len = (hi.y - lo.y) * 0.5 + t;
+                half_edge(Vec3::new(x, mid.y, z), Vec3::new(t, half_len, t));
+            }
+            for &(x, y) in &[(lo.x, lo.y), (lo.x, hi.y), (hi.x, lo.y), (hi.x, hi.y)] {
+                let half_len = (hi.z - lo.z) * 0.5 + t;
+                half_edge(Vec3::new(x, y, mid.z), Vec3::new(t, t, half_len));
+            }
+        }
+
+        self.outline_num_indices
+            .set((vertices.len() / 4 * 6) as u32);
+        if !vertices.is_empty() {
+            queue.write_buffer(
+                &self.outline_vertex_buffer,
+                0,
+                bytemuck::cast_slice(&vertices),
+            );
+        }
     }
 
     pub fn render_world(
@@ -263,6 +498,8 @@ impl Renderer {
         target_view: &wgpu::TextureView,
         game: &GameState,
     ) {
+        let frustum = Frustum::from_matrix(game.player.camera.build_view_projection_matrix());
+
         // 1. SHADOW PASS
         if game.settings.shadows_enabled {
             let mut shadow_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -286,17 +523,23 @@ impl Renderer {
 
             let (pcx, pcz) = crate::world::World::world_to_chunk_coords(game.player.position);
             for (&(cx, cz), loaded) in &game.world.chunks {
-                if (cx - pcx).abs() > 5 || (cz - pcz).abs() > 5 {
+                if (cx - pcx).abs() > 4 || (cz - pcz).abs() > 4 {
                     continue;
                 }
                 if loaded.num_indices > 0 {
                     shadow_pass.set_vertex_buffer(0, loaded.vertex_buffer.slice(..));
-                    shadow_pass.set_index_buffer(
-                        loaded.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
-                    );
+                    shadow_pass
+                        .set_index_buffer(loaded.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                     shadow_pass.draw_indexed(0..loaded.num_indices, 0, 0..1);
                 }
+            }
+
+            let chest_indices = self.chest_num_indices.get();
+            if chest_indices > 0 {
+                shadow_pass.set_vertex_buffer(0, self.chest_vertex_buffer.slice(..));
+                shadow_pass
+                    .set_index_buffer(self.chest_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                shadow_pass.draw_indexed(0..chest_indices, 0, 0..1);
             }
 
             if game.player.perspective != CameraPerspective::FirstPerson {
@@ -348,15 +591,32 @@ impl Renderer {
             render_pass.set_bind_group(1, &self.diffuse_texture.bind_group, &[]);
             render_pass.set_bind_group(2, &self.shadow_sample_bind_group, &[]);
 
-            for loaded in game.world.chunks.values() {
-                if loaded.num_indices > 0 {
-                    render_pass.set_vertex_buffer(0, loaded.vertex_buffer.slice(..));
-                    render_pass.set_index_buffer(
-                        loaded.index_buffer.slice(..),
-                        wgpu::IndexFormat::Uint32,
-                    );
-                    render_pass.draw_indexed(0..loaded.num_indices, 0, 0..1);
+            for (&(cx, cz), loaded) in &game.world.chunks {
+                if loaded.num_indices == 0 {
+                    continue;
                 }
+                let min = Vec3::new(
+                    cx as f32 * CHUNK_SIZE as f32,
+                    0.0,
+                    cz as f32 * CHUNK_SIZE as f32,
+                );
+                let max =
+                    min + Vec3::new(CHUNK_SIZE as f32, CHUNK_HEIGHT as f32, CHUNK_SIZE as f32);
+                if !frustum.intersects_aabb(min, max) {
+                    continue;
+                }
+                render_pass.set_vertex_buffer(0, loaded.vertex_buffer.slice(..));
+                render_pass
+                    .set_index_buffer(loaded.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..loaded.num_indices, 0, 0..1);
+            }
+
+            let chest_indices = self.chest_num_indices.get();
+            if chest_indices > 0 {
+                render_pass.set_vertex_buffer(0, self.chest_vertex_buffer.slice(..));
+                render_pass
+                    .set_index_buffer(self.chest_index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..chest_indices, 0, 0..1);
             }
 
             if game.player.perspective != CameraPerspective::FirstPerson {
@@ -384,6 +644,16 @@ impl Renderer {
                     wgpu::IndexFormat::Uint32,
                 );
                 render_pass.draw_indexed(0..game.particles.num_indices, 0, 0..1);
+            }
+
+            let outline_indices = self.outline_num_indices.get();
+            if outline_indices > 0 {
+                render_pass.set_vertex_buffer(0, self.outline_vertex_buffer.slice(..));
+                render_pass.set_index_buffer(
+                    self.outline_index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                render_pass.draw_indexed(0..outline_indices, 0, 0..1);
             }
         }
 
@@ -428,6 +698,7 @@ impl Renderer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // параметры 3D-превью Стива в инвентаре
     pub fn render_steve_preview(
         &self,
         queue: &wgpu::Queue,
@@ -443,7 +714,8 @@ impl Renderer {
             return;
         }
 
-        game.steve_model.update_inventory_preview(queue, look_x, look_y);
+        game.steve_model
+            .update_inventory_preview(queue, look_x, look_y);
 
         let aspect = vw / vh;
         let half_h = 1.08;
@@ -455,12 +727,7 @@ impl Renderer {
             Vec3::Y,
         );
         let preview_proj = glam::camera::rh::proj::directx::orthographic(
-            -half_w,
-            half_w,
-            -half_h,
-            half_h,
-            0.1,
-            10.0,
+            -half_w, half_w, -half_h, half_h, 0.1, 10.0,
         );
 
         let preview_uniform = CameraUniform {
@@ -516,5 +783,79 @@ impl Renderer {
             wgpu::IndexFormat::Uint32,
         );
         preview_pass.draw_indexed(0..game.steve_model.num_indices.get(), 0, 0..1);
+    }
+}
+
+/// Габариты блока под прицелом (факел — его 3D-столбик 2×10×2 пикселя).
+fn target_outline_bounds(game: &GameState) -> Option<(Vec3, Vec3)> {
+    if game.game_mode == crate::player::GameMode::Spectator {
+        return None;
+    }
+    let eye = game.player.eye_position();
+    let dir = game.player.camera.forward();
+    let hit = game.world.raycast(eye, dir, REACH_DISTANCE)?;
+    let [bx, by, bz] = hit.block;
+    let block = game.world.get_block(bx, by, bz);
+    if block.is_torch() {
+        let min = Vec3::new(bx as f32 + 7.0 / 16.0, by as f32, bz as f32 + 7.0 / 16.0);
+        let max = Vec3::new(
+            bx as f32 + 9.0 / 16.0,
+            by as f32 + 10.0 / 16.0,
+            bz as f32 + 9.0 / 16.0,
+        );
+        Some((min, max))
+    } else if block.is_chest() {
+        // Ванильный сундук занимает 14×14×14 пикселей, а не весь блок.
+        let min = Vec3::new(bx as f32 + 1.0 / 16.0, by as f32, bz as f32 + 1.0 / 16.0);
+        let max = Vec3::new(
+            bx as f32 + 15.0 / 16.0,
+            by as f32 + 14.0 / 16.0,
+            bz as f32 + 15.0 / 16.0,
+        );
+        Some((min, max))
+    } else {
+        let min = Vec3::new(bx as f32, by as f32, bz as f32);
+        let max = min + Vec3::splat(1.0);
+        Some((min, max))
+    }
+}
+
+fn push_outline_box(vertices: &mut Vec<crate::cube::Vertex>, min: Vec3, max: Vec3) {
+    let center = (min + max) * 0.5;
+    let half = (max - min) * 0.5;
+    let start = vertices.len();
+    MeshBuilder::push_box(
+        vertices,
+        Mat4::from_translation(center),
+        half,
+        [[0.0; 4]; 6],
+        0,
+    );
+    for vertex in &mut vertices[start..] {
+        vertex.face_id = 6;
+        vertex.tex_coords = [0.0, 0.0];
+        vertex.tex_layer = 0;
+        vertex.uv_rect = [0.0, 0.0, 1.0, 1.0];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frustum_keeps_visible_chunks_and_culls_chunks_behind() {
+        // Камера в начале координат смотрит вдоль +X.
+        let camera = crate::camera::Camera::new(Vec3::ZERO, 0.0, 0.0, 800, 600);
+        let frustum = Frustum::from_matrix(camera.build_view_projection_matrix());
+
+        let in_front = (Vec3::new(20.0, -20.0, -20.0), Vec3::new(40.0, 20.0, 20.0));
+        assert!(frustum.intersects_aabb(in_front.0, in_front.1));
+
+        let behind = (Vec3::new(-40.0, -20.0, -20.0), Vec3::new(-20.0, 20.0, 20.0));
+        assert!(!frustum.intersects_aabb(behind.0, behind.1));
+
+        let around_camera = (Vec3::new(-4.0, -4.0, -4.0), Vec3::new(4.0, 4.0, 4.0));
+        assert!(frustum.intersects_aabb(around_camera.0, around_camera.1));
     }
 }

@@ -207,7 +207,11 @@ impl Player {
         }
 
         // 1. Ось X
-        let next_x = Vec3::new(self.position.x + self.velocity.x * dt, self.position.y, self.position.z);
+        let next_x = Vec3::new(
+            self.position.x + self.velocity.x * dt,
+            self.position.y,
+            self.position.z,
+        );
         if !Self::collides_with_world(next_x, world) {
             if !self.is_flying
                 && self.is_sneaking
@@ -224,7 +228,11 @@ impl Player {
         }
 
         // 2. Ось Z
-        let next_z = Vec3::new(self.position.x, self.position.y, self.position.z + self.velocity.z * dt);
+        let next_z = Vec3::new(
+            self.position.x,
+            self.position.y,
+            self.position.z + self.velocity.z * dt,
+        );
         if !Self::collides_with_world(next_z, world) {
             if !self.is_flying
                 && self.is_sneaking
@@ -240,7 +248,11 @@ impl Player {
             self.is_sprinting = false;
         }
         // 3. Ось Y
-        let next_y = Vec3::new(self.position.x, self.position.y + self.velocity.y * dt, self.position.z);
+        let next_y = Vec3::new(
+            self.position.x,
+            self.position.y + self.velocity.y * dt,
+            self.position.z,
+        );
         if !Self::collides_with_world(next_y, world) {
             self.position.y = next_y.y;
             self.on_ground = false;

@@ -47,6 +47,7 @@ impl FirstPersonHand {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // параметры анимации руки от первого лица
     pub fn update(
         &self,
         queue: &wgpu::Queue,
@@ -77,7 +78,7 @@ impl FirstPersonHand {
         let swing_t = (punch_progress * std::f32::consts::PI).sin();
 
         match held_block {
-            Some(block) if block.is_flat_item() => {
+            Some(block) if block.is_torch() || block.is_flat_item() || block.is_cross_plant() => {
                 let item_base = Mat4::from_translation(Vec3::new(
                     0.44 + bob_x + hand_sway.x - swing_t * 0.24,
                     -0.34 - bob_y + hand_sway.y - swing_t * 0.14,
@@ -144,8 +145,8 @@ impl FirstPersonHand {
                 };
 
                 let arm_uvs = [
-                    uv(48.0, 28.0, 4.0, 4.0),        // 0: Кончик кулака (кожа)
-                    uv(44.0, 16.0, 4.0, 4.0),        // 1: Основание (рукав)
+                    uv(48.0, 28.0, 4.0, 4.0),         // 0: Кончик кулака (кожа)
+                    uv(44.0, 16.0, 4.0, 4.0),         // 1: Основание (рукав)
                     uv_flip_v(52.0, 20.0, 4.0, 12.0), // 2: Зад (+Z)
                     uv_flip_v(44.0, 20.0, 4.0, 12.0), // 3: Перед (-Z)
                     uv_flip_v(48.0, 20.0, 4.0, 12.0), // 4: Внутренняя (+X)

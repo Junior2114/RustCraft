@@ -1,9 +1,5 @@
 use crate::{
-    assets::Assets,
-    block::BlockType,
-    cube::Vertex,
-    items::Hotbar,
-    mesh_builder::MeshBuilder,
+    assets::Assets, block::BlockType, cube::Vertex, items::Hotbar, mesh_builder::MeshBuilder,
     world::World,
 };
 use glam::{Mat4, Vec3};
@@ -12,6 +8,9 @@ use wgpu::util::DeviceExt;
 const MAX_DROPPED_ITEMS: usize = 256;
 const MAX_DROPPED_QUADS: usize = MAX_DROPPED_ITEMS * 64;
 const ITEM_HALF_EXTENT: f32 = 0.13;
+
+/// Грани куба брошенного предмета: 4 угла в мировом пространстве.
+type CubeFace = ([f32; 3], [f32; 3], [f32; 3], [f32; 3]);
 
 struct DroppedItem {
     block: BlockType,
@@ -239,7 +238,7 @@ impl DroppedItemSystem {
             let angle = item.age * 2.1;
             let center = item.pos + Vec3::new(0.0, bob, 0.0);
 
-            if item.block.is_flat_item() {
+            if item.block.is_torch() || item.block.is_flat_item() || item.block.is_cross_plant() {
                 let transform = Mat4::from_translation(center + Vec3::new(0.0, 0.04, 0.0))
                     * Mat4::from_rotation_y(angle);
                 let (tex_layer, uv_rect) = item.block.face_texture(2);
@@ -263,13 +262,28 @@ impl DroppedItemSystem {
                 [center.x + rx, center.y + ly, center.z + rz]
             };
 
-            let faces: [([f32; 3], [f32; 3], [f32; 3], [f32; 3]); 6] = [
+            let faces: [CubeFace; 6] = [
                 (rot(-h, h, -h), rot(-h, h, h), rot(h, h, h), rot(h, h, -h)),
-                (rot(-h, -h, h), rot(-h, -h, -h), rot(h, -h, -h), rot(h, -h, h)),
+                (
+                    rot(-h, -h, h),
+                    rot(-h, -h, -h),
+                    rot(h, -h, -h),
+                    rot(h, -h, h),
+                ),
                 (rot(-h, -h, h), rot(h, -h, h), rot(h, h, h), rot(-h, h, h)),
-                (rot(h, -h, -h), rot(-h, -h, -h), rot(-h, h, -h), rot(h, h, -h)),
+                (
+                    rot(h, -h, -h),
+                    rot(-h, -h, -h),
+                    rot(-h, h, -h),
+                    rot(h, h, -h),
+                ),
                 (rot(h, -h, h), rot(h, -h, -h), rot(h, h, -h), rot(h, h, h)),
-                (rot(-h, -h, -h), rot(-h, -h, h), rot(-h, h, h), rot(-h, h, -h)),
+                (
+                    rot(-h, -h, -h),
+                    rot(-h, -h, h),
+                    rot(-h, h, h),
+                    rot(-h, h, -h),
+                ),
             ];
 
             for (face_idx, (c0, c1, c2, c3)) in faces.iter().enumerate() {

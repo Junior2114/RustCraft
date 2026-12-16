@@ -1,4 +1,5 @@
 use crate::{
+    audio::SoundEvent,
     game::GameState,
     gameplay::game::interaction::InteractResult,
     pause_menu::{PauseAction, PauseMenu},
@@ -42,7 +43,7 @@ impl GpuState {
         }
     }
 
-    pub async fn new(window: Arc<Window>) -> Self {
+    pub async fn new(window: Arc<Window>, audio_disabled: bool) -> Self {
         let size = window.inner_size();
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -53,7 +54,9 @@ impl GpuState {
             display: None,
         });
 
-        let surface = instance.create_surface(window.clone()).unwrap();
+        let surface = instance
+            .create_surface(window.clone())
+            .expect("Не удалось создать поверхность wgpu");
 
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
@@ -80,7 +83,7 @@ impl GpuState {
         let width = size.width.max(1);
         let height = size.height.max(1);
         let assets = Arc::new(crate::assets::Assets::load());
-        let game = GameState::new(&device, assets.clone(), width, height);
+        let game = GameState::new(&device, assets.clone(), width, height, audio_disabled);
 
         let surface_caps = surface.get_capabilities(&adapter);
         let surface_format = surface_caps
@@ -188,7 +191,10 @@ impl GpuState {
             }
             self.renderer
                 .resize(&self.device, self.config.width, self.config.height);
-            self.game.player.camera.resize(new_size.width, new_size.height);
+            self.game
+                .player
+                .camera
+                .resize(new_size.width, new_size.height);
         }
     }
 
@@ -197,6 +203,7 @@ impl GpuState {
         self.renderer.sync_uniforms(&self.queue, &self.game);
     }
 
+    #[allow(clippy::too_many_arguments)] // параметры кадра и оверлеев (пауза/инвентарь/контейнеры)
     pub fn render(
         &mut self,
         window: &Arc<Window>,
@@ -204,6 +211,7 @@ impl GpuState {
         is_inventory_open: bool,
         is_crafting_table: bool,
         open_furnace: Option<[i32; 3]>,
+        open_chest: Option<[i32; 3]>,
         touch: Option<&TouchController>,
     ) -> PauseAction {
         let Some(surface) = &self.surface else {
@@ -256,7 +264,6 @@ impl GpuState {
                 self.config.width,
                 self.config.height,
                 true,
-
                 |ctx, _icons| {
                     action = pause_menu.draw(
                         ctx,
@@ -283,19 +290,27 @@ impl GpuState {
                 .set_shadow_resolution(&self.device, self.game.settings.shadow_resolution);
 
             self.game.player.camera.fovy = self.game.settings.fov.to_radians();
+            // Громкость из настроек применяется сразу (слайдер в паузе).
+            self.game.audio.set_volume(self.game.settings.volume);
             self.game.world.update(
                 &self.device,
                 self.game.player.position,
                 self.game.settings.render_distance,
             );
             self.renderer.sync_uniforms(&self.queue, &self.game);
-        } else if is_inventory_open || is_crafting_table || open_furnace.is_some() {
+        } else if is_inventory_open
+            || is_crafting_table
+            || open_furnace.is_some()
+            || open_chest.is_some()
+        {
             let hotbar = &mut self.game.hotbar;
             let game_mode = self.game.game_mode;
-            let mut furnace_ref =
-                open_furnace.and_then(|coord| self.game.furnaces.get_mut(&coord));
+            let mut furnace_ref = open_furnace.and_then(|coord| self.game.furnaces.get_mut(&coord));
+            let mut chest_ref = open_chest.and_then(|coord| self.game.chests.get_mut(&coord));
             let mut portrait_info: Option<(egui::Rect, f32, f32)> = None;
             let mut close_requested = false;
+            // Счётчик крафтов до отрисовки — для звука успешного крафта ниже.
+            let crafts_before = hotbar.crafts_total;
 
             self.ui.render(
                 &self.device,
@@ -306,17 +321,18 @@ impl GpuState {
                 self.config.width,
                 self.config.height,
                 true,
-
                 |ctx, icons| {
-                    portrait_info = crate::inventory_ui::draw_inventory(
+                    let result = crate::inventory_ui::draw_inventory(
                         ctx,
                         hotbar,
                         game_mode,
                         is_crafting_table,
                         furnace_ref.as_deref_mut(),
+                        chest_ref.as_deref_mut(),
                         icons,
                     );
-                    close_requested = ui::draw_overlay_close_button(ctx.ctx());
+                    portrait_info = result.portrait;
+                    close_requested = result.close_clicked;
                 },
             );
 
@@ -324,12 +340,20 @@ impl GpuState {
                 action = PauseAction::CloseOverlay;
             }
 
+            if hotbar.crafts_total > crafts_before {
+                self.game.audio.play(SoundEvent::Craft);
+            }
+
             if let Some((rect, look_x, look_y)) = portrait_info {
                 let ppp = window.scale_factor() as f32 * self.ui_zoom;
                 let vx = (rect.min.x * ppp).max(0.0);
                 let vy = (rect.min.y * ppp).max(0.0);
-                let vw = (rect.width() * ppp).min(self.config.width as f32 - vx).max(0.0);
-                let vh = (rect.height() * ppp).min(self.config.height as f32 - vy).max(0.0);
+                let vw = (rect.width() * ppp)
+                    .min(self.config.width as f32 - vx)
+                    .max(0.0);
+                let vh = (rect.height() * ppp)
+                    .min(self.config.height as f32 - vy)
+                    .max(0.0);
 
                 self.renderer.render_steve_preview(
                     &self.queue,
@@ -354,7 +378,6 @@ impl GpuState {
                 self.config.width,
                 self.config.height,
                 false,
-
                 |ctx, icons| {
                     if gamemode_open {
                         crate::hud::draw_gamemode_switcher(ctx, game_mode, hotbar, icons);

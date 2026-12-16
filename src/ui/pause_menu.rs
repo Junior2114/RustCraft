@@ -11,6 +11,8 @@ pub enum PauseAction {
     Quit,
     CycleGameMode,
     CloseOverlay,
+    /// Клик по интерфейсу паузы/настроек (звук `UiClick`, без смены экрана).
+    UiClick,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -19,6 +21,7 @@ enum SettingsTab {
     Graphics,
     Performance,
     Controls,
+    Sound,
 }
 
 #[derive(Default)]
@@ -65,7 +68,12 @@ impl PauseMenu {
         response.clicked()
     }
 
-    fn draw_graphics_tab(ui: &mut egui::Ui, settings: &mut GameSettings, col_size: egui::Vec2, gap: f32) {
+    fn draw_graphics_tab(
+        ui: &mut egui::Ui,
+        settings: &mut GameSettings,
+        col_size: egui::Vec2,
+        gap: f32,
+    ) {
         // 1-й ряд: Качество теней и Облака
         ui.horizontal(|ui| {
             let shadows_label = if !settings.shadows_enabled {
@@ -123,11 +131,24 @@ impl PauseMenu {
                 100 => "Яркость: Ярко".to_owned(),
                 v => format!("Яркость: {}%", v),
             };
-            mc_slider(ui, col_size, &mut bright_pct, 0.0, 100.0, 5.0, &bright_label);
+            mc_slider(
+                ui,
+                col_size,
+                &mut bright_pct,
+                0.0,
+                100.0,
+                5.0,
+                &bright_label,
+            );
             settings.brightness = bright_pct / 100.0;
         });
     }
-    fn draw_performance_tab(ui: &mut egui::Ui, settings: &mut GameSettings, col_size: egui::Vec2, gap: f32) {
+    fn draw_performance_tab(
+        ui: &mut egui::Ui,
+        settings: &mut GameSettings,
+        col_size: egui::Vec2,
+        gap: f32,
+    ) {
         // 1-й ряд: Дальность прорисовки и Частота кадров
         ui.horizontal(|ui| {
             let mut rd_f32 = settings.render_distance as f32;
@@ -162,7 +183,12 @@ impl PauseMenu {
         });
     }
 
-    fn draw_controls_tab(ui: &mut egui::Ui, settings: &mut GameSettings, col_size: egui::Vec2, gap: f32) {
+    fn draw_controls_tab(
+        ui: &mut egui::Ui,
+        settings: &mut GameSettings,
+        col_size: egui::Vec2,
+        gap: f32,
+    ) {
         // 1-й ряд: Поле зрения (FOV) и Чувствительность мыши
         ui.horizontal(|ui| {
             let fov_label = match settings.fov.round() as i32 {
@@ -170,7 +196,15 @@ impl PauseMenu {
                 110 => "Поле зрения: Quake Pro".to_owned(),
                 v => format!("Поле зрения: {}°", v),
             };
-            mc_slider(ui, col_size, &mut settings.fov, 50.0, 110.0, 1.0, &fov_label);
+            mc_slider(
+                ui,
+                col_size,
+                &mut settings.fov,
+                50.0,
+                110.0,
+                1.0,
+                &fov_label,
+            );
 
             ui.add_space(gap);
 
@@ -195,6 +229,20 @@ impl PauseMenu {
         });
     }
 
+    fn draw_sound_tab(ui: &mut egui::Ui, settings: &mut GameSettings, col_size: egui::Vec2) {
+        // Громкость синтезированных звуков (0..100%).
+        let mut vol_pct = settings.volume * 100.0;
+        let vol_label = if vol_pct.round() as i32 >= 100 {
+            "Звук: Максимум".to_owned()
+        } else if vol_pct.round() as i32 <= 0 {
+            "Звук: Отключён".to_owned()
+        } else {
+            format!("Звук: {}%", vol_pct.round() as i32)
+        };
+        mc_slider(ui, col_size, &mut vol_pct, 0.0, 100.0, 5.0, &vol_label);
+        settings.volume = (vol_pct / 100.0).clamp(0.0, 1.0);
+    }
+
     pub fn draw(
         &mut self,
         ctx: &egui::Context,
@@ -211,11 +259,8 @@ impl PauseMenu {
             .default_size(screen_rect.size())
             .order(egui::Order::Background)
             .show(ctx, |ui| {
-                ui.painter().rect_filled(
-                    screen_rect,
-                    0.0,
-                    egui::Color32::from_black_alpha(165),
-                );
+                ui.painter()
+                    .rect_filled(screen_rect, 0.0, egui::Color32::from_black_alpha(165));
             });
 
         egui::Area::new(egui::Id::unique("pause_center"))
@@ -224,7 +269,10 @@ impl PauseMenu {
             .show(ctx, |ui| {
                 egui::Frame::NONE
                     .fill(egui::Color32::from_rgba_unmultiplied(24, 24, 28, 215))
-                    .stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(135, 135, 145)))
+                    .stroke(egui::Stroke::new(
+                        2.0,
+                        egui::Color32::from_rgb(135, 135, 145),
+                    ))
                     .inner_margin(egui::Margin::symmetric(28, 22))
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
@@ -233,7 +281,13 @@ impl PauseMenu {
                                     egui::vec2(360.0, 32.0),
                                     egui::Sense::hover(),
                                 );
-                                mc_text(ui, title_rect.center(), "Меню игры", 24.0, egui::Color32::WHITE);
+                                mc_text(
+                                    ui,
+                                    title_rect.center(),
+                                    "Меню игры",
+                                    24.0,
+                                    egui::Color32::WHITE,
+                                );
 
                                 let (coords_rect, _) = ui.allocate_exact_size(
                                     egui::vec2(420.0, 24.0),
@@ -254,7 +308,8 @@ impl PauseMenu {
 
                                 let btn_size = egui::vec2(360.0, 42.0);
 
-                                if mc_button(ui, btn_size, "Вернуться в игру", false) {
+                                if mc_button(ui, btn_size, "Вернуться в игру", false)
+                                {
                                     action = PauseAction::Resume;
                                 }
 
@@ -280,7 +335,8 @@ impl PauseMenu {
 
                                 ui.add_space(10.0);
 
-                                if mc_button(ui, btn_size, "Сохранить и выйти из игры", true) {
+                                if mc_button(ui, btn_size, "Сохранить и выйти из игры", true)
+                                {
                                     action = PauseAction::Quit;
                                 }
                             } else {
@@ -288,7 +344,13 @@ impl PauseMenu {
                                     egui::vec2(620.0, 32.0),
                                     egui::Sense::hover(),
                                 );
-                                mc_text(ui, title_rect.center(), "Настройки", 24.0, egui::Color32::WHITE);
+                                mc_text(
+                                    ui,
+                                    title_rect.center(),
+                                    "Настройки",
+                                    24.0,
+                                    egui::Color32::WHITE,
+                                );
 
                                 ui.add_space(12.0);
 
@@ -323,6 +385,15 @@ impl PauseMenu {
                                     ) {
                                         self.active_tab = SettingsTab::Controls;
                                     }
+                                    ui.add_space(tab_gap);
+                                    if Self::draw_tab_button(
+                                        ui,
+                                        egui::vec2(tab_w, tab_h),
+                                        "Звук",
+                                        self.active_tab == SettingsTab::Sound,
+                                    ) {
+                                        self.active_tab = SettingsTab::Sound;
+                                    }
                                 });
 
                                 ui.add_space(16.0);
@@ -340,6 +411,9 @@ impl PauseMenu {
                                     SettingsTab::Controls => {
                                         Self::draw_controls_tab(ui, settings, col_size, gap);
                                     }
+                                    SettingsTab::Sound => {
+                                        Self::draw_sound_tab(ui, settings, col_size);
+                                    }
                                 }
 
                                 ui.add_space(22.0);
@@ -352,6 +426,14 @@ impl PauseMenu {
                         });
                     });
             });
+
+        // Звук клика интерфейса: завершённый клик ЛКМ, который не превратился
+        // в другое действие (Resume/Quit/CycleGameMode его поглощают выше).
+        if action == PauseAction::None
+            && ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary))
+        {
+            action = PauseAction::UiClick;
+        }
 
         action
     }

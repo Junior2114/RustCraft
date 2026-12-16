@@ -29,9 +29,7 @@ impl FurnaceState {
             BlockType::OakLog => Some(15.0),        // 1.5 предмета
             BlockType::CraftingTable => Some(15.0), // 1.5 предмета
             BlockType::Stick => Some(5.0),          // 0.5 предмета
-            BlockType::WoodenPickaxe
-            | BlockType::WoodenAxe
-            | BlockType::WoodenShovel => Some(10.0), // 1 предмет
+            BlockType::WoodenPickaxe | BlockType::WoodenAxe | BlockType::WoodenShovel => Some(10.0), // 1 предмет
             _ => None,
         }
     }
@@ -40,6 +38,7 @@ impl FurnaceState {
     pub fn smelting_result(block: BlockType) -> Option<BlockType> {
         match block {
             BlockType::RawIron | BlockType::IronOre => Some(BlockType::IronIngot),
+            BlockType::RawGold | BlockType::GoldOre => Some(BlockType::GoldIngot),
             BlockType::Cobblestone => Some(BlockType::Stone),
             BlockType::OakLog => Some(BlockType::Coal), // древесный уголь
             _ => None,
@@ -153,8 +152,7 @@ impl FurnaceState {
                     self.output = None;
                 }
                 Some(ref mut cur)
-                    if cur.block == out.block
-                        && cur.count < cur.block.max_stack_size() =>
+                    if cur.block == out.block && cur.count < cur.block.max_stack_size() =>
                 {
                     let add = (cur.block.max_stack_size() - cur.count).min(out.count);
                     cur.count += add;

@@ -71,15 +71,16 @@ impl PointLightSet {
 
     /// Готовые данные для `CameraUniform`.
     #[inline]
-    pub fn gpu_data(&self) -> ([[f32; 4]; MAX_POINT_LIGHTS], [[f32; 4]; MAX_POINT_LIGHTS], f32) {
+    pub fn gpu_data(
+        &self,
+    ) -> (
+        [[f32; 4]; MAX_POINT_LIGHTS],
+        [[f32; 4]; MAX_POINT_LIGHTS],
+        f32,
+    ) {
         let mut positions = [[0.0; 4]; MAX_POINT_LIGHTS];
         let mut colors = [[0.0; 4]; MAX_POINT_LIGHTS];
-        for (i, light) in self
-            .lights
-            .iter()
-            .take(self.count as usize)
-            .enumerate()
-        {
+        for (i, light) in self.lights.iter().take(self.count as usize).enumerate() {
             let (position, color) = light.to_uniform();
             positions[i] = position;
             colors[i] = color;

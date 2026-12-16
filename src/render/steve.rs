@@ -1,9 +1,4 @@
-use crate::{
-    assets::TextureId,
-    cube::Vertex,
-    mesh_builder::MeshBuilder,
-    player::Player,
-};
+use crate::{assets::TextureId, cube::Vertex, mesh_builder::MeshBuilder, player::Player};
 use glam::{Mat4, Vec3};
 use std::cell::Cell;
 
@@ -74,12 +69,12 @@ impl SteveModel {
 
         // В модели Стива взор направлен вдоль -Z (face 3 = лицо, face 2 = затылок)
         let head_uvs = [
-            uv(8.0, 0.0, 8.0, 8.0),   // 0: Верх (+Y)
-            uv(16.0, 0.0, 8.0, 8.0),  // 1: Низ (-Y)
-            uv(24.0, 8.0, 8.0, 8.0),  // 2: Затылок (+Z)
-            uv(8.0, 8.0, 8.0, 8.0),   // 3: Лицо (-Z)
-            uv(16.0, 8.0, 8.0, 8.0),  // 4: Левая щека (+X)
-            uv(0.0, 8.0, 8.0, 8.0),   // 5: Правая щека (-X)
+            uv(8.0, 0.0, 8.0, 8.0),  // 0: Верх (+Y)
+            uv(16.0, 0.0, 8.0, 8.0), // 1: Низ (-Y)
+            uv(24.0, 8.0, 8.0, 8.0), // 2: Затылок (+Z)
+            uv(8.0, 8.0, 8.0, 8.0),  // 3: Лицо (-Z)
+            uv(16.0, 8.0, 8.0, 8.0), // 4: Левая щека (+X)
+            uv(0.0, 8.0, 8.0, 8.0),  // 5: Правая щека (-X)
         ];
 
         let body_uvs = [
@@ -132,7 +127,8 @@ impl SteveModel {
         let root = Mat4::from_translation(base_pos + Vec3::new(0.0, sneak_offset_y, 0.0))
             * Mat4::from_rotation_y(body_yaw);
 
-        let torso_pivot = root * Mat4::from_translation(Vec3::new(0.0, 1.40, 0.0))
+        let torso_pivot = root
+            * Mat4::from_translation(Vec3::new(0.0, 1.40, 0.0))
             * Mat4::from_rotation_x(body_tilt);
         let torso_mat = torso_pivot * Mat4::from_translation(Vec3::new(0.0, -0.35, 0.0));
         MeshBuilder::push_box(

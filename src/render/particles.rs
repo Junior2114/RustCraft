@@ -1,4 +1,4 @@
-use crate::{block::BlockType, cube::Vertex, world::World};
+use crate::{assets::TextureId, block::BlockType, cube::Vertex, world::World};
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
@@ -12,6 +12,8 @@ struct BlockParticle {
     lifetime: f32,
     tex_layer: u32,
     uv_rect: [f32; 4],
+    /// Искра/уголёк: не подчиняется гравитации и не сталкивается с блоками.
+    glow: bool,
 }
 
 pub struct ParticleSystem {
@@ -132,6 +134,7 @@ impl ParticleSystem {
                 lifetime: 0.45 + Self::next_rand(&mut rng) * 0.35,
                 tex_layer,
                 uv_rect,
+                glow: false,
             });
         }
     }
@@ -178,9 +181,43 @@ impl ParticleSystem {
                 lifetime: 0.30 + Self::next_rand(&mut rng) * 0.25,
                 tex_layer,
                 uv_rect,
+                glow: false,
             });
         }
     }
+
+    /// Искра, поднимающаяся над факелом. Не сталкивается с миром и не падает —
+    /// это светящийся уголёк, а не осколок блока.
+    pub fn spawn_torch_glow(&mut self, block_coord: [i32; 3], seed: u32) {
+        if self.particles.len() >= MAX_PARTICLES {
+            self.particles.swap_remove(0);
+        }
+        let mut rng = seed | 1;
+        let ox = (Self::next_rand(&mut rng) - 0.5) * 0.16;
+        let oz = (Self::next_rand(&mut rng) - 0.5) * 0.16;
+        // Пламя факела — верхние 2/16 блока (спрайт занимает 10/16).
+        let oy = 0.53 + Self::next_rand(&mut rng) * 0.10;
+
+        self.particles.push(BlockParticle {
+            pos: Vec3::new(
+                block_coord[0] as f32 + 0.5 + ox,
+                block_coord[1] as f32 + oy,
+                block_coord[2] as f32 + 0.5 + oz,
+            ),
+            vel: Vec3::new(
+                (Self::next_rand(&mut rng) - 0.5) * 0.16,
+                0.22 + Self::next_rand(&mut rng) * 0.30,
+                (Self::next_rand(&mut rng) - 0.5) * 0.16,
+            ),
+            size: 0.022 + Self::next_rand(&mut rng) * 0.026,
+            age: 0.0,
+            lifetime: 0.65 + Self::next_rand(&mut rng) * 0.75,
+            tex_layer: TextureId::TorchFlame.layer(),
+            uv_rect: [0.16, 0.16, 0.84, 0.84],
+            glow: true,
+        });
+    }
+
     pub fn update(&mut self, queue: &wgpu::Queue, dt: f32, world: &World) {
         if self.particles.is_empty() {
             self.num_indices = 0;
@@ -197,6 +234,15 @@ impl ParticleSystem {
             }
 
             let half = p.size * 0.5;
+            if p.glow {
+                // Уголёк плавно поднимается вверх и слегка покачивается.
+                p.vel.y += 0.05 * dt;
+                p.vel.x *= (1.0 - 1.2 * dt).max(0.0);
+                p.vel.z *= (1.0 - 1.2 * dt).max(0.0);
+                p.pos += p.vel * dt;
+                i += 1;
+                continue;
+            }
             p.vel.y -= 16.0 * dt;
             p.vel.x *= (1.0 - 2.5 * dt).max(0.0);
             p.vel.z *= (1.0 - 2.5 * dt).max(0.0);

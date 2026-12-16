@@ -29,7 +29,7 @@ impl Chunk {
         {
             return false;
         }
-        self.blocks[Self::index(x as usize, y as usize, z as usize)] != BlockType::Air
+        self.blocks[Self::index(x as usize, y as usize, z as usize)].is_collision_solid()
     }
 
     #[inline(always)]

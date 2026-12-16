@@ -1,2 +1,16 @@
+# Сборка
 /target
 **/*.rs.bk
+
+# Игровые сохранения (генерируются при запуске, в репозиторий не нужны)
+/world.dat
+/world.dat.tmp
+/world.dat.bak
+/settings.dat
+/settings.dat.tmp
+/settings.cfg
+
+# Локальные кэши aider
+/.aider.chat.history.md
+/.aider.input.history
+/.aider.tags.cache.v4/

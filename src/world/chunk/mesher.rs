@@ -1,7 +1,8 @@
 use super::{Chunk, CHUNK_HEIGHT, CHUNK_SIZE};
-use crate::{block::BlockType, cube::Vertex};
+use crate::{assets::TextureId, block::BlockType, cube::Vertex, mesh_builder::MeshBuilder};
 
 impl Chunk {
+    #[allow(clippy::too_many_arguments)] // геометрия одного жадного квада
     fn emit_greedy_quad(
         vertices: &mut Vec<Vertex>,
         indices: &mut Vec<u32>,
@@ -44,7 +45,12 @@ impl Chunk {
         ]);
     }
 
-    pub fn build_mesh<F>(&self, chunk_x: i32, chunk_z: i32, is_world_solid: F) -> (Vec<Vertex>, Vec<u32>)
+    pub fn build_mesh<F>(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        is_world_solid: F,
+    ) -> (Vec<Vertex>, Vec<u32>)
     where
         F: Fn(i32, i32, i32) -> bool,
     {
@@ -85,6 +91,9 @@ impl Chunk {
                     for x in 0..CHUNK_SIZE {
                         let block = self.get_block(x, y, z);
                         if block != BlockType::Air
+                            && !block.is_torch()
+                            && !block.is_cross_plant()
+                            && !block.is_chest()
                             && !check_neighbor(x as i32, y as i32 + dy, z as i32)
                         {
                             mask[z * CHUNK_SIZE + x] = block;
@@ -179,6 +188,9 @@ impl Chunk {
                     for x in 0..CHUNK_SIZE {
                         let block = self.get_block(x, y, z);
                         if block != BlockType::Air
+                            && !block.is_torch()
+                            && !block.is_cross_plant()
+                            && !block.is_chest()
                             && !check_neighbor(x as i32, y as i32, z as i32 + dz)
                         {
                             mask[y * CHUNK_SIZE + x] = block;
@@ -274,6 +286,9 @@ impl Chunk {
                     for z in 0..CHUNK_SIZE {
                         let block = self.get_block(x, y, z);
                         if block != BlockType::Air
+                            && !block.is_torch()
+                            && !block.is_cross_plant()
+                            && !block.is_chest()
                             && !check_neighbor(x as i32 + dx, y as i32, z as i32)
                         {
                             mask[y * CHUNK_SIZE + z] = block;
@@ -358,6 +373,145 @@ impl Chunk {
             }
         }
 
+        // 4. РАСТЕНИЯ-КРЕСТ (короткая трава): две скрещённые плоскости
+        // с alpha-cutout и двусторонней видимостью.
+        for y in 0..max_y {
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    if self.get_block(x, y, z) == BlockType::ShortGrass {
+                        Self::emit_cross_plant(
+                            &mut vertices,
+                            &mut indices,
+                            base_wx + x as i32,
+                            y as i32,
+                            base_wz + z as i32,
+                        );
+                    }
+                }
+            }
+        }
+
+        // 5. ФАКЕЛЫ: объёмная 3D-геометрия (2×10×2 пикселя, как в Minecraft)
+        for y in 0..max_y {
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    if self.get_block(x, y, z) == BlockType::Torch {
+                        Self::emit_torch(
+                            &mut vertices,
+                            &mut indices,
+                            base_wx + x as i32,
+                            y as i32,
+                            base_wz + z as i32,
+                        );
+                    }
+                }
+            }
+        }
+
         (vertices, indices)
+    }
+
+    /// Короткая трава: две скрещённые плоскости 16×16 пикселей.
+    /// Каждая плоскость рисуется с обеих сторон, потому что основной
+    /// пайплайн отсекает задние грани.
+    fn emit_cross_plant(
+        vertices: &mut Vec<Vertex>,
+        indices: &mut Vec<u32>,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+    ) {
+        let layer = TextureId::ShortGrass.layer();
+        let uv_rect = [0.001, 0.001, 0.999, 0.999];
+        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+
+        let x0 = wx as f32 + 0.05;
+        let x1 = wx as f32 + 0.95;
+        let z0 = wz as f32 + 0.05;
+        let z1 = wz as f32 + 0.95;
+        let cx = wx as f32 + 0.5;
+        let cz = wz as f32 + 0.5;
+        let y0 = wy as f32;
+        let y1 = y0 + 1.0;
+
+        let mut emit_quad = |corners: [[f32; 3]; 4], coords: [[f32; 2]; 4]| {
+            let base = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(vertices, corners, coords, 0, layer, uv_rect);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
+        };
+
+        // Плоскость вдоль X (z = центр блока).
+        let plane_x = [[x0, y0, cz], [x1, y0, cz], [x1, y1, cz], [x0, y1, cz]];
+        emit_quad(plane_x, uvs);
+        emit_quad(
+            [plane_x[1], plane_x[0], plane_x[3], plane_x[2]],
+            [uvs[1], uvs[0], uvs[3], uvs[2]],
+        );
+
+        // Плоскость вдоль Z (x = центр блока).
+        let plane_z = [[cx, y0, z0], [cx, y0, z1], [cx, y1, z1], [cx, y1, z0]];
+        emit_quad(plane_z, uvs);
+        emit_quad(
+            [plane_z[1], plane_z[0], plane_z[3], plane_z[2]],
+            [uvs[1], uvs[0], uvs[3], uvs[2]],
+        );
+    }
+
+    /// Геометрия факела: объёмный столбик 2×10×2 пикселя (1/8 × 10/16 × 1/8 блока),
+    /// как у ванильной модели `template_torch` (3D-параллелепипед, а не крест).
+    ///
+    /// Боковые грани берут полосу `torch.png` 7..9 × 6..16, верх — пламя
+    /// 7..9 × 6..8, низ — торец палки 7..9 × 13..15.
+    fn emit_torch(vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>, wx: i32, wy: i32, wz: i32) {
+        let layer = TextureId::Torch.layer();
+        let side_uv = [7.0 / 16.0, 6.0 / 16.0, 9.0 / 16.0, 1.0];
+        let top_uv = [7.0 / 16.0, 6.0 / 16.0, 9.0 / 16.0, 8.0 / 16.0];
+        let bottom_uv = [7.0 / 16.0, 13.0 / 16.0, 9.0 / 16.0, 15.0 / 16.0];
+
+        let x0 = wx as f32 + 7.0 / 16.0;
+        let x1 = wx as f32 + 9.0 / 16.0;
+        let z0 = wz as f32 + 7.0 / 16.0;
+        let z1 = wz as f32 + 9.0 / 16.0;
+        let y0 = wy as f32;
+        let y1 = y0 + 10.0 / 16.0;
+
+        // [0,1] внизу слева, [1,1] внизу справа, [1,0] сверху справа, [0,0] сверху слева.
+        let side_coords = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        type Quad = [[f32; 3]; 4];
+        let side_faces: [(Quad, u32); 4] = [
+            // +Z (перед)
+            ([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 2),
+            // -Z (зад)
+            ([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 3),
+            // +X (право)
+            ([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 4),
+            // -X (лево)
+            ([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], 5),
+        ];
+
+        let mut emit = |quad: Quad, coords: [[f32; 2]; 4], face_id: u32, uv_rect: [f32; 4]| {
+            let base = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(vertices, quad, coords, face_id, layer, uv_rect);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
+        };
+
+        for (quad, face_id) in side_faces {
+            emit(quad, side_coords, face_id, side_uv);
+        }
+
+        // Верх (+Y): порядок вершин как у верхних граней куба.
+        emit(
+            [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
+            [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+            0,
+            top_uv,
+        );
+        // Низ (-Y).
+        emit(
+            [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]],
+            [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+            1,
+            bottom_uv,
+        );
     }
 }

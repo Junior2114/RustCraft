@@ -34,7 +34,7 @@ pub(crate) fn apply_left_click(cursor: &mut Option<ItemStack>, slot: &mut Option
 pub(crate) fn apply_right_click(cursor: &mut Option<ItemStack>, slot: &mut Option<ItemStack>) {
     match (*cursor, *slot) {
         (None, Some(mut slot_stack)) => {
-            let take = (slot_stack.count + 1) / 2;
+            let take = slot_stack.count.div_ceil(2);
             slot_stack.count -= take;
             *cursor = Some(ItemStack {
                 block: slot_stack.block,

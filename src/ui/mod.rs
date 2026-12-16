@@ -18,46 +18,6 @@ pub fn ui_zoom_for(logical_width: f32, logical_height: f32) -> f32 {
     by_width.min(by_height).min(1.0).clamp(0.45, 1.0)
 }
 
-/// Кнопка закрытия текущего экрана (инвентарь, верстак, печь).
-/// Возвращает true, если игрок на неё нажал.
-pub fn draw_overlay_close_button(ctx: &egui::Context) -> bool {
-    let mut clicked = false;
-
-    egui::Area::new(egui::Id::unique("overlay_close_button"))
-        .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-14.0, 14.0))
-        .order(egui::Order::Tooltip)
-        .show(ctx, |ui| {
-            let (rect, response) =
-                ui.allocate_exact_size(egui::vec2(44.0, 44.0), egui::Sense::click());
-            let fill = if response.is_pointer_button_down_on() {
-                egui::Color32::from_rgb(170, 55, 55)
-            } else if response.hovered() {
-                egui::Color32::from_rgb(140, 45, 45)
-            } else {
-                egui::Color32::from_rgba_unmultiplied(28, 28, 34, 215)
-            };
-
-            ui.painter().rect_filled(rect, 4.0, fill);
-            ui.painter().rect_stroke(
-                rect,
-                4.0,
-                egui::Stroke::new(2.0, egui::Color32::from_gray(225)),
-                egui::StrokeKind::Inside,
-            );
-            ui.painter().text(
-                rect.center(),
-                egui::Align2::CENTER_CENTER,
-                "X",
-                egui::FontId::proportional(22.0),
-                egui::Color32::WHITE,
-            );
-
-            clicked = response.clicked();
-        });
-
-    clicked
-}
-
 pub struct BlockIcons {
     pub textures: HashMap<BlockType, egui::TextureHandle>,
 }
@@ -153,6 +113,7 @@ impl UiContext {
         self.ctx.set_zoom_factor(zoom.clamp(0.45, 1.0));
     }
 
+    #[allow(clippy::too_many_arguments)] // параметры рендера egui (устройство, окно, экран)
     pub fn render<F>(
         &mut self,
         device: &wgpu::Device,

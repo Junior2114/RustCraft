@@ -17,6 +17,9 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 egui = "0.38"
 egui-winit = "0.38"
 egui-wgpu = "0.38"
+# Только playback: Ogg-файлы из sound/ декодируются lewton и проигрываются.
+rodio = { version = "0.22", default-features = false, features = ["playback"] }
+lewton = "0.10"
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { version = "0.30", features = ["android-native-activity"] }

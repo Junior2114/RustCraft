@@ -112,6 +112,7 @@ fn draw_progress_arrow(painter: &egui::Painter, left_center: egui::Pos2, ratio: 
     }
 }
 
+#[allow(clippy::too_many_arguments)] // параметры отрисовки egui
 pub(super) fn draw_furnace_panel(
     ui: &mut egui::Ui,
     inventory: &mut Inventory,
@@ -135,11 +136,16 @@ pub(super) fn draw_furnace_panel(
     );
 
     // 0. Верхний слот — Сырьё
-    let input_rect = egui::Rect::from_min_size(
-        egui::pos2(col_x, top_y),
-        egui::vec2(slot_size, slot_size),
+    let input_rect =
+        egui::Rect::from_min_size(egui::pos2(col_x, top_y), egui::vec2(slot_size, slot_size));
+    let inp_hov = draw_inventory_slot(
+        ui,
+        input_rect,
+        furnace.input,
+        false,
+        icons,
+        input.pointer_pos,
     );
-    let inp_hov = draw_inventory_slot(ui, input_rect, furnace.input, false, icons, input.pointer_pos);
     if inp_hov {
         *hovered_stack = furnace.input;
         if input.primary_pressed || input.secondary_pressed {
@@ -161,7 +167,8 @@ pub(super) fn draw_furnace_panel(
         egui::pos2(col_x, top_y + slot_size + 40.0),
         egui::vec2(slot_size, slot_size),
     );
-    let fuel_hov = draw_inventory_slot(ui, fuel_rect, furnace.fuel, false, icons, input.pointer_pos);
+    let fuel_hov =
+        draw_inventory_slot(ui, fuel_rect, furnace.fuel, false, icons, input.pointer_pos);
     if fuel_hov {
         *hovered_stack = furnace.fuel;
         if input.primary_pressed || input.secondary_pressed {
@@ -178,7 +185,14 @@ pub(super) fn draw_furnace_panel(
         egui::pos2(arrow_pos.x + 68.0, flame_center.y - slot_size * 0.5),
         egui::vec2(slot_size, slot_size),
     );
-    let out_hov = draw_inventory_slot(ui, out_rect, furnace.output, false, icons, input.pointer_pos);
+    let out_hov = draw_inventory_slot(
+        ui,
+        out_rect,
+        furnace.output,
+        false,
+        icons,
+        input.pointer_pos,
+    );
     if out_hov {
         *hovered_stack = furnace.output;
         if input.primary_pressed || input.secondary_pressed {

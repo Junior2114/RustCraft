@@ -4,6 +4,8 @@ mod loop_update;
 
 use crate::{
     assets::Assets,
+    audio::AudioEngine,
+    chest::ChestState,
     chunk::Chunk,
     dropped_items::DroppedItemSystem,
     first_person_hand::FirstPersonHand,
@@ -28,6 +30,11 @@ pub struct GameState {
     pub particles: ParticleSystem,
     pub hotbar: Hotbar,
     pub furnaces: HashMap<[i32; 3], FurnaceState>,
+    pub chests: HashMap<[i32; 3], ChestState>,
+    /// Сундук, интерфейс которого сейчас открыт (для анимации крышки).
+    pub open_chest: Option<[i32; 3]>,
+    /// Плавно изменяется от 0 (закрыт) до 1 (крышка поднята).
+    pub chest_open_amount: f32,
     pub game_mode: GameMode,
     pub gamemode_menu_open: bool,
     pub settings: GameSettings,
@@ -40,14 +47,28 @@ pub struct GameState {
     pub(super) grass_tick_timer: f32,
     pub(super) grass_tick_counter: u32,
     pub(super) dig_particle_timer: f32,
+    /// Таймер эмиссии искр от факелов и случайное состояние для неё.
+    pub(super) torch_glow_timer: f32,
+    pub(super) torch_glow_seed: u32,
+    /// Звуковой движок (синтез кодом, см. `audio`). Живёт здесь, чтобы
+    /// устройство вывода не закрывалось раньше игры.
+    pub audio: AudioEngine,
+    /// Шаг игрока: последняя фаза ходьбы, при которой был звук.
+    pub(super) last_step_phase: f32,
 }
 
 impl GameState {
-    pub fn new(device: &wgpu::Device, assets: Arc<Assets>, width: u32, height: u32) -> Self {
+    pub fn new(
+        device: &wgpu::Device,
+        assets: Arc<Assets>,
+        width: u32,
+        height: u32,
+        audio_disabled: bool,
+    ) -> Self {
         let settings = save::load_settings();
         let mut hotbar = Hotbar::default();
 
-        let (modified_blocks, furnaces, player_pos, yaw, pitch, time_of_day, game_mode) =
+        let (modified_blocks, furnaces, chests, player_pos, yaw, pitch, time_of_day, game_mode) =
             if let Some(saved) = save::load_world() {
                 hotbar.selected = saved.selected_slot;
                 hotbar.slots = saved.slots;
@@ -55,6 +76,7 @@ impl GameState {
                 (
                     saved.modified_blocks,
                     saved.furnaces,
+                    saved.chests,
                     saved.player_pos,
                     saved.yaw,
                     saved.pitch,
@@ -64,6 +86,7 @@ impl GameState {
             } else {
                 let spawn_y = (Chunk::terrain_height(0, 0) + 1) as f32;
                 (
+                    HashMap::new(),
                     HashMap::new(),
                     HashMap::new(),
                     Vec3::new(0.5, spawn_y, 0.5),
@@ -86,6 +109,12 @@ impl GameState {
             player.is_flying = true;
         }
 
+        let audio = if audio_disabled {
+            AudioEngine::new_disabled()
+        } else {
+            AudioEngine::new(settings.volume)
+        };
+
         let steve_model = SteveModel::new(device);
         let hand_model = FirstPersonHand::new(device);
         let dropped_items = DroppedItemSystem::new(device);
@@ -101,6 +130,9 @@ impl GameState {
             particles,
             hotbar,
             furnaces,
+            chests,
+            open_chest: None,
+            chest_open_amount: 0.0,
             game_mode,
             gamemode_menu_open: false,
             settings,
@@ -113,6 +145,10 @@ impl GameState {
             grass_tick_timer: 0.0,
             grass_tick_counter: 0,
             dig_particle_timer: 0.0,
+            torch_glow_timer: 0.0,
+            torch_glow_seed: 0x1234_5678,
+            audio,
+            last_step_phase: 0.0,
         }
     }
 
@@ -126,7 +162,21 @@ impl GameState {
             &self.hotbar,
             &self.world.modified_blocks,
             &self.furnaces,
+            &self.chests,
         );
         save::save_settings(&self.settings);
+    }
+
+    /// Синхронизирует анимируемый сундук с открытым интерфейсом.
+    #[inline]
+    pub fn set_open_chest(&mut self, coord: Option<[i32; 3]>) {
+        self.open_chest = coord;
+    }
+
+    /// Используется сенсорным управлением: продолжать ли добычу после
+    /// разрушения текущего блока, пока палец удерживается.
+    #[inline]
+    pub fn is_mining(&self) -> bool {
+        self.is_mining
     }
 }

@@ -45,8 +45,16 @@ pub struct Inventory {
     pub selected: usize,
     pub cursor_item: Option<ItemStack>,
     pub pickup_banner_timer: f32,
+    /// Монотонный счётчик успешных подборов из мира (для звука подбора;
+    /// в сохранение не пишется).
+    pub pickups_total: u32,
+    /// Монотонный счётчик успешных крафтов (для звука крафта; в сохранение
+    /// не пишется).
+    pub crafts_total: u32,
     pub craft_grid: [Option<ItemStack>; 9],
     pub drag_distribute: Option<DragDistribute>,
+    /// Выбранная вкладка творческого инвентаря.
+    pub creative_tab: usize,
 }
 
 pub type Hotbar = Inventory;
@@ -58,9 +66,12 @@ impl Default for Inventory {
             selected: 0,
             cursor_item: None,
             pickup_banner_timer: 0.0,
+            pickups_total: 0,
+            crafts_total: 0,
             craft_grid: [None; 9],
             drag_distribute: None,
             armor_slots: [None; 4],
+            creative_tab: 0,
         }
     }
 }

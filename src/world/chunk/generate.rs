@@ -93,12 +93,10 @@ impl Chunk {
                         if (tx as u32) < CHUNK_SIZE as u32
                             && (ty as u32) < CHUNK_HEIGHT as u32
                             && (tz as u32) < CHUNK_SIZE as u32
-                        {
-                            if self.get_block(tx as usize, ty as usize, tz as usize)
+                            && self.get_block(tx as usize, ty as usize, tz as usize)
                                 == BlockType::Stone
-                            {
-                                self.set_block(tx as usize, ty as usize, tz as usize, ore);
-                            }
+                        {
+                            self.set_block(tx as usize, ty as usize, tz as usize, ore);
                         }
                     }
                 }
@@ -134,9 +132,9 @@ impl Chunk {
                         continue;
                     }
 
-                    let block = if air_above > 0 && wy >= 34 && wy <= 68 {
+                    let block = if air_above > 0 && (34..=68).contains(&wy) {
                         BlockType::Grass
-                    } else if air_above > 0 && air_above <= 3 && wy >= 31 && wy <= 68 {
+                    } else if air_above > 0 && air_above <= 3 && (31..=68).contains(&wy) {
                         BlockType::Dirt
                     } else {
                         BlockType::Stone
@@ -149,8 +147,8 @@ impl Chunk {
         }
 
         // 2. Генерация рудных жил в толще камня (уголь и железо)
-        let chunk_seed = ((cx as u32).wrapping_mul(374761393))
-            ^ ((cz as u32).wrapping_mul(668265263));
+        let chunk_seed =
+            ((cx as u32).wrapping_mul(374761393)) ^ ((cz as u32).wrapping_mul(668265263));
         let mut rng = chunk_seed ^ 0x9E3779B9;
         let mut next_u32 = || -> u32 {
             rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -173,6 +171,24 @@ impl Chunk {
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
             chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::IronOre);
+        }
+
+        // Золотая руда: 8 жил на чанк, высота Y = 3..33 (глубоко под землёй)
+        for _ in 0..8 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = 3 + (next_u32() % 30) as i32;
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 5, BlockType::GoldOre);
+        }
+
+        // Алмазная руда: 5 жил на чанк, высота Y = 2..17 (самые глубокие слои)
+        for _ in 0..5 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = 2 + (next_u32() % 15) as i32;
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::DiamondOre);
         }
 
         // 3. Генерация дубов
@@ -229,5 +245,38 @@ impl Chunk {
         }
 
         chunk
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_chunks_contain_all_ore_types() {
+        let mut coal = false;
+        let mut iron = false;
+        let mut gold = false;
+        let mut diamond = false;
+
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                let chunk = Chunk::generate(cx, cz);
+                for block in &chunk.blocks {
+                    match block {
+                        BlockType::CoalOre => coal = true,
+                        BlockType::IronOre => iron = true,
+                        BlockType::GoldOre => gold = true,
+                        BlockType::DiamondOre => diamond = true,
+                        _ => {}
+                    }
+                }
+            }
+        }
+
+        assert!(coal, "coal ore was not generated");
+        assert!(iron, "iron ore was not generated");
+        assert!(gold, "gold ore was not generated");
+        assert!(diamond, "diamond ore was not generated");
     }
 }

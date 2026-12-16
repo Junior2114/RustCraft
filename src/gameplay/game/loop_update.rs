@@ -1,5 +1,8 @@
 use super::GameState;
-use crate::player::{CameraPerspective, GameMode};
+use crate::{
+    audio::{Material, SoundEvent},
+    player::{CameraPerspective, GameMode},
+};
 use glam::Vec3;
 
 const DAY_LENGTH_SECONDS: f32 = 1200.0;
@@ -8,6 +11,14 @@ impl GameState {
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
         self.elapsed_time += dt;
         self.time_of_day = (self.time_of_day + dt / DAY_LENGTH_SECONDS) % 1.0;
+
+        // Крышка открытого сундука плавно поднимается/опускается.
+        let chest_target = if self.open_chest.is_some() { 1.0 } else { 0.0 };
+        let chest_blend = (10.0 * dt).min(1.0);
+        self.chest_open_amount += (chest_target - self.chest_open_amount) * chest_blend;
+        if (chest_target - self.chest_open_amount).abs() < 0.002 {
+            self.chest_open_amount = chest_target;
+        }
 
         self.hotbar.update_timer(dt);
         self.player.update(
@@ -55,7 +66,24 @@ impl GameState {
             }
         }
 
+        // Шаги по фазе ходьбы, когда игрок на земле и не в полёте.
+        if self.player.on_ground && !self.player.is_flying && self.player.limb_swing > 0.05 {
+            let phase = self.player.walk_phase;
+            if (phase / std::f32::consts::PI).floor()
+                > (self.last_step_phase / std::f32::consts::PI).floor()
+            {
+                let ground = self.world.get_block(
+                    self.player.position.x.floor() as i32,
+                    (self.player.position.y - 0.05).floor() as i32,
+                    self.player.position.z.floor() as i32,
+                );
+                self.audio.play(SoundEvent::Step(Material::of(ground)));
+            }
+            self.last_step_phase = phase;
+        }
+
         let player_center = self.player.position + Vec3::new(0.0, 0.9, 0.0);
+        let pickups_before = self.hotbar.pickups_total;
         self.dropped_items.update(
             queue,
             &self.assets,
@@ -64,6 +92,10 @@ impl GameState {
             player_center,
             &mut self.hotbar,
         );
+        if self.hotbar.pickups_total > pickups_before {
+            self.audio.play(SoundEvent::Pickup);
+        }
+        self.spawn_torch_embers(dt);
         self.particles.update(queue, dt, &self.world);
 
         if self.player.perspective != CameraPerspective::FirstPerson {

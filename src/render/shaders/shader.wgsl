@@ -78,6 +78,11 @@ fn calc_shadow(shadow_pos: vec3<f32>) -> f32 {
 }
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
+    // Контур блока под прицелом (face_id = 6): яркая подсветка рёбер.
+    if (in.face_id == 6u) {
+        return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+
     let tiled_uv = mix(in.uv_rect.xy, in.uv_rect.zw, fract(in.tex_coords));
     let tex_color = textureSample(t_diffuse, s_diffuse, tiled_uv, i32(in.tex_layer));
     if (tex_color.a < 0.5) {
@@ -156,6 +161,16 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     // У горящей печи светится сама лицевая грань.
     if (in.tex_layer == 27u) {
         lit_rgb = max(lit_rgb, tex_color.rgb * 0.9);
+    }
+    // Пламя факела (layer 48) светится всегда.
+    if (in.tex_layer == 48u) {
+        lit_rgb = max(lit_rgb, tex_color.rgb * 1.35);
+    }
+    // Факел целиком (layer 46): светятся только жёлтые/белые пиксели пламени,
+    // палка остаётся обычной древесиной.
+    if (in.tex_layer == 46u) {
+        let flame = smoothstep(0.55, 0.75, tex_color.g);
+        lit_rgb = max(lit_rgb, tex_color.rgb * flame * 1.6);
     }
 
     if (uniforms.break_state.w > 0.001) {

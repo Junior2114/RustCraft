@@ -78,9 +78,12 @@ impl TerrainNoise {
         let v = Self::fade(zf);
 
         let aa = self.perm[(self.perm[(xi & 255) as usize] as usize + (zi & 255) as usize) & 255];
-        let ab = self.perm[(self.perm[(xi & 255) as usize] as usize + ((zi + 1) & 255) as usize) & 255];
-        let ba = self.perm[(self.perm[((xi + 1) & 255) as usize] as usize + (zi & 255) as usize) & 255];
-        let bb = self.perm[(self.perm[((xi + 1) & 255) as usize] as usize + ((zi + 1) & 255) as usize) & 255];
+        let ab =
+            self.perm[(self.perm[(xi & 255) as usize] as usize + ((zi + 1) & 255) as usize) & 255];
+        let ba =
+            self.perm[(self.perm[((xi + 1) & 255) as usize] as usize + (zi & 255) as usize) & 255];
+        let bb = self.perm
+            [(self.perm[((xi + 1) & 255) as usize] as usize + ((zi + 1) & 255) as usize) & 255];
 
         let x1 = Self::lerp(Self::grad2(aa, xf, zf), Self::grad2(ba, xf - 1.0, zf), u);
         let x2 = Self::lerp(
@@ -255,8 +258,11 @@ impl TerrainNoise {
             // Низкая частота (0.019) + увеличенный радиус (0.145) = широкие просторные галереи!
             let s1 = self.perlin3d(warp_x * 0.019 + 100.0, fy * 0.028, warp_z * 0.019 - 50.0)
                 + 0.25 * self.perlin3d(fx * 0.055, fy * 0.07, fz * 0.055);
-            let s2 = self.perlin3d(warp_x * 0.019 - 80.0, fy * 0.028 + 60.0, warp_z * 0.019 + 130.0)
-                + 0.25 * self.perlin3d(fx * 0.055 + 25.0, fy * 0.07 - 15.0, fz * 0.055);
+            let s2 = self.perlin3d(
+                warp_x * 0.019 - 80.0,
+                fy * 0.028 + 60.0,
+                warp_z * 0.019 + 130.0,
+            ) + 0.25 * self.perlin3d(fx * 0.055 + 25.0, fy * 0.07 - 15.0, fz * 0.055);
 
             // Плавное сужение у самого входа на поверхность, чтобы не было узких щелей
             let taper = ((depth_below_surface - 1.0) / 5.0).clamp(0.65, 1.0);
@@ -268,7 +274,7 @@ impl TerrainNoise {
         }
 
         // 3. Огромные подземные залы ("сырные" каверны) на глубине y = 5..36
-        if wy >= 5 && wy <= 36 && depth_below_surface > 6.5 {
+        if (5..=36).contains(&wy) && depth_below_surface > 6.5 {
             let cheese = self.perlin3d(fx * 0.020 - 210.0, fy * 0.032 + 40.0, fz * 0.020 + 95.0)
                 + 0.28 * self.perlin3d(fx * 0.055, fy * 0.07, fz * 0.055);
             let pillar = self.perlin2d(fx * 0.055 + 300.0, fz * 0.055 - 150.0).abs();

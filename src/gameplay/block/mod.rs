@@ -28,6 +28,18 @@ impl ToolTier {
         }
     }
 
+    /// Уровень добычи, как в Minecraft: дерево и золото — 0, камень — 1,
+    /// железо — 2, алмаз — 3. Золото быстрое, но не добывает руды железа и выше.
+    #[inline]
+    pub const fn harvest_level(self) -> u8 {
+        match self {
+            Self::Wood | Self::Gold => 0,
+            Self::Stone => 1,
+            Self::Iron => 2,
+            Self::Diamond => 3,
+        }
+    }
+
     #[inline]
     pub const fn max_durability(self) -> u16 {
         match self {
@@ -43,7 +55,6 @@ impl ToolTier {
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum BlockVisual {
     Empty,
-    GrassAtlas,
     CubeAll(TextureId),
     CubeTopBottom {
         top: TextureId,
@@ -58,6 +69,10 @@ pub enum BlockVisual {
         front_face: usize,
     },
     FlatItem(TextureId),
+    /// Факел: тонкая палка + крест-пламя (строится отдельно в медере).
+    Torch,
+    /// Растение-крест (короткая трава): две скрещённые плоскости с alpha-cutout.
+    CrossPlant(TextureId),
 }
 
 pub struct BlockDef {
@@ -108,10 +123,68 @@ pub enum BlockType {
     IronShovel = 30,
     IronPickaxe = 31,
     IronAxe = 32,
+    GoldOre = 33,
+    DiamondOre = 34,
+    RawGold = 35,
+    GoldIngot = 36,
+    Diamond = 37,
+    GoldShovel = 38,
+    GoldPickaxe = 39,
+    GoldAxe = 40,
+    DiamondShovel = 41,
+    DiamondPickaxe = 42,
+    DiamondAxe = 43,
+    Chest = 44,
+    ChestNorth = 45,
+    ChestEast = 46,
+    ChestWest = 47,
+    Torch = 48,
+    ShortGrass = 49,
+}
+
+/// Разделы творческого инвентаря, как вкладки в Minecraft.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CreativeCategory {
+    Blocks,
+    Natural,
+    Functional,
+    Tools,
+    Materials,
+}
+
+impl CreativeCategory {
+    pub const ALL: [Self; 5] = [
+        Self::Blocks,
+        Self::Natural,
+        Self::Functional,
+        Self::Tools,
+        Self::Materials,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Blocks => "Блоки",
+            Self::Natural => "Природа",
+            Self::Functional => "Функции",
+            Self::Tools => "Инструменты",
+            Self::Materials => "Материалы",
+        }
+    }
+
+    /// Короткие подписи для узких вкладок на телефоне.
+    pub const fn short_name(self) -> &'static str {
+        match self {
+            Self::Blocks => "Блоки",
+            Self::Natural => "Природа",
+            Self::Functional => "Функции",
+            Self::Tools => "Инструм.",
+            Self::Materials => "Матер.",
+        }
+    }
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 25] = [
+    pub const ALL: [BlockType; 39] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -136,7 +209,21 @@ impl BlockType {
         Self::IronShovel,
         Self::IronPickaxe,
         Self::IronAxe,
+        Self::GoldOre,
+        Self::DiamondOre,
+        Self::RawGold,
+        Self::GoldIngot,
+        Self::Diamond,
+        Self::GoldShovel,
+        Self::GoldPickaxe,
+        Self::GoldAxe,
+        Self::DiamondShovel,
+        Self::DiamondPickaxe,
+        Self::DiamondAxe,
         Self::Furnace,
+        Self::Chest,
+        Self::Torch,
+        Self::ShortGrass,
     ];
     pub const fn from_u8(id: u8) -> Option<Self> {
         match id {
@@ -173,10 +260,69 @@ impl BlockType {
             30 => Some(Self::IronShovel),
             31 => Some(Self::IronPickaxe),
             32 => Some(Self::IronAxe),
+            33 => Some(Self::GoldOre),
+            34 => Some(Self::DiamondOre),
+            35 => Some(Self::RawGold),
+            36 => Some(Self::GoldIngot),
+            37 => Some(Self::Diamond),
+            38 => Some(Self::GoldShovel),
+            39 => Some(Self::GoldPickaxe),
+            40 => Some(Self::GoldAxe),
+            41 => Some(Self::DiamondShovel),
+            42 => Some(Self::DiamondPickaxe),
+            43 => Some(Self::DiamondAxe),
+            44 => Some(Self::Chest),
+            45 => Some(Self::ChestNorth),
+            46 => Some(Self::ChestEast),
+            47 => Some(Self::ChestWest),
+            48 => Some(Self::Torch),
+            49 => Some(Self::ShortGrass),
             _ => None,
         }
     }
 
+    /// Раздел творческого инвентаря для предмета/блока.
+    pub const fn creative_category(self) -> Option<CreativeCategory> {
+        match self {
+            Self::Grass
+            | Self::Dirt
+            | Self::Stone
+            | Self::Cobblestone
+            | Self::CompactedDirt
+            | Self::OakPlanks
+            | Self::OakLog
+            | Self::Leaves => Some(CreativeCategory::Blocks),
+            Self::CoalOre | Self::IronOre | Self::GoldOre | Self::DiamondOre | Self::ShortGrass => {
+                Some(CreativeCategory::Natural)
+            }
+            Self::CraftingTable | Self::Furnace | Self::Chest | Self::Torch => {
+                Some(CreativeCategory::Functional)
+            }
+            Self::WoodenShovel
+            | Self::WoodenPickaxe
+            | Self::WoodenAxe
+            | Self::StoneShovel
+            | Self::StonePickaxe
+            | Self::StoneAxe
+            | Self::IronShovel
+            | Self::IronPickaxe
+            | Self::IronAxe
+            | Self::GoldShovel
+            | Self::GoldPickaxe
+            | Self::GoldAxe
+            | Self::DiamondShovel
+            | Self::DiamondPickaxe
+            | Self::DiamondAxe => Some(CreativeCategory::Tools),
+            Self::Stick
+            | Self::Coal
+            | Self::RawIron
+            | Self::IronIngot
+            | Self::RawGold
+            | Self::GoldIngot
+            | Self::Diamond => Some(CreativeCategory::Materials),
+            _ => None,
+        }
+    }
 }
 
 mod defs;
@@ -198,13 +344,33 @@ impl BlockType {
     }
 
     #[inline]
+    pub const fn is_chest(self) -> bool {
+        matches!(
+            self,
+            Self::Chest | Self::ChestNorth | Self::ChestEast | Self::ChestWest
+        )
+    }
+
+    #[inline]
+    pub fn chest_facing_player(look_x: f32, look_z: f32) -> Self {
+        if look_x.abs() > look_z.abs() {
+            if look_x > 0.0 {
+                Self::ChestWest
+            } else {
+                Self::ChestEast
+            }
+        } else if look_z > 0.0 {
+            Self::ChestNorth
+        } else {
+            Self::Chest
+        }
+    }
+
+    #[inline]
     pub const fn is_furnace_lit(self) -> bool {
         matches!(
             self,
-            Self::FurnaceLit
-                | Self::FurnaceLitNorth
-                | Self::FurnaceLitEast
-                | Self::FurnaceLitWest
+            Self::FurnaceLit | Self::FurnaceLitNorth | Self::FurnaceLitEast | Self::FurnaceLitWest
         )
     }
 
@@ -281,6 +447,28 @@ impl BlockType {
         )
     }
 
+    /// Блок имеет физические столкновения (коллизия игрока/предметов).
+    #[inline]
+    pub const fn is_collision_solid(self) -> bool {
+        !matches!(self, Self::Air | Self::Torch | Self::ShortGrass)
+    }
+
+    /// Блок выбирается прицелом/рейкастом (включая факел).
+    #[inline]
+    pub const fn is_selectable(self) -> bool {
+        !matches!(self, Self::Air)
+    }
+
+    #[inline]
+    pub const fn is_torch(self) -> bool {
+        matches!(self, Self::Torch)
+    }
+
+    #[inline]
+    pub const fn is_cross_plant(self) -> bool {
+        matches!(self, Self::ShortGrass)
+    }
+
     #[inline]
     pub const fn max_stack_size(self) -> u8 {
         if self.is_tool() {
@@ -306,66 +494,73 @@ impl BlockType {
         if self.is_furnace() {
             return TextureId::FurnaceFront;
         }
+        if self.is_chest() {
+            return TextureId::ChestFront;
+        }
+        if self.is_torch() {
+            return TextureId::Torch;
+        }
+        if self.is_cross_plant() {
+            return TextureId::ShortGrass;
+        }
         match self.def().visual {
-            BlockVisual::Empty | BlockVisual::GrassAtlas => TextureId::Grass,
+            BlockVisual::Empty => TextureId::GrassSide,
             BlockVisual::CubeAll(tex) => tex,
             BlockVisual::CubeTopBottom { side, .. } => side,
             BlockVisual::CubeDirectional { top, .. } => top,
             BlockVisual::FlatItem(tex) => tex,
+            BlockVisual::Torch => TextureId::Torch,
+            BlockVisual::CrossPlant(tex) => tex,
         }
     }
 
+    /// Может ли инструмент в руке добыть блок (учитывая тип и уровень, как в Minecraft)
+    pub fn can_harvest_with(self, held: Option<BlockType>) -> bool {
+        let def = self.def();
+        match def.min_tier {
+            None => true,
+            Some(min_tier) => match (def.preferred_tool, held.and_then(|b| b.tool_info())) {
+                (Some(req_kind), Some((held_kind, held_tier))) => {
+                    req_kind == held_kind && held_tier.harvest_level() >= min_tier.harvest_level()
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// Время добычи в секундах, округлённое до игрового тика (1/20 с), как в Minecraft.
     pub fn break_time_with_tool(self, held: Option<BlockType>) -> f32 {
-        let base_hardness = self.hardness();
-        if base_hardness <= 0.0 {
+        let hardness = self.hardness();
+        if hardness <= 0.0 {
             return 0.05;
         }
 
         let def = self.def();
         let tool = held.and_then(|b| b.tool_info());
 
-        let is_effective = match (def.preferred_tool, tool) {
-            (Some(req_kind), Some((held_kind, _))) => req_kind == held_kind,
-            _ => false,
+        let speed = match (def.preferred_tool, tool) {
+            (Some(req_kind), Some((held_kind, tool_info))) if req_kind == held_kind => {
+                tool_info.speed_multiplier()
+            }
+            _ => 1.0,
         };
 
-        let speed = if is_effective {
-            tool.unwrap().1.speed_multiplier()
+        // 30 — правильный инструмент, 100 — без подходящего инструмента/уровня.
+        let divisor = if self.can_harvest_with(held) {
+            30.0
         } else {
-            1.0
+            100.0
         };
-
-        let can_harvest = match def.min_tier {
-            None => true,
-            Some(min_t) => match (def.preferred_tool, tool) {
-                (Some(req_kind), Some((held_kind, held_tier))) => {
-                    req_kind == held_kind && (held_tier as u8) >= (min_t as u8)
-                }
-                _ => false,
-            },
-        };
-
-        let penalty = if can_harvest { 1.5 } else { 5.0 };
-        (base_hardness * penalty) / speed
+        let ticks = (hardness * divisor / speed).ceil();
+        ticks / 20.0
     }
 
     pub fn drop_item_with_tool(self, held: Option<BlockType>) -> Option<BlockType> {
-        let def = self.def();
-        let can_harvest = match def.min_tier {
-            None => true,
-            Some(min_t) => match (def.preferred_tool, held.and_then(|b| b.tool_info())) {
-                (Some(req_kind), Some((held_kind, held_tier))) => {
-                    req_kind == held_kind && (held_tier as u8) >= (min_t as u8)
-                }
-                _ => false,
-            },
-        };
-
-        if !can_harvest {
+        if !self.can_harvest_with(held) {
             return None;
         }
 
-        def.drop
+        self.def().drop
     }
 
     #[inline]
@@ -373,15 +568,6 @@ impl BlockType {
         const EPS: f32 = 0.002;
         match self.def().visual {
             BlockVisual::Empty => (0, [0.0, 0.0, 1.0, 1.0]),
-            BlockVisual::GrassAtlas => {
-                let u0 = 0.25 + EPS;
-                let u1 = 0.50 - EPS;
-                match face_idx {
-                    0 => (TextureId::Grass.layer(), [u0, 0.0 + EPS, u1, 1.0 / 3.0 - EPS]),
-                    1 => (TextureId::Grass.layer(), [u0, 2.0 / 3.0 + EPS, u1, 1.0 - EPS]),
-                    _ => (TextureId::Grass.layer(), [u0, 1.0 / 3.0 + EPS, u1, 2.0 / 3.0 - EPS]),
-                }
-            }
             BlockVisual::CubeAll(tex) => (tex.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
             BlockVisual::CubeTopBottom { top, bottom, side } => match face_idx {
                 0 => (top.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
@@ -406,6 +592,183 @@ impl BlockType {
                 }
             }
             BlockVisual::FlatItem(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
+            // Медер строит факел отдельно (TorchStick/TorchFlame). Здесь —
+            // плоский спрайт torch.png для руки/дропа.
+            BlockVisual::Torch => (TextureId::Torch.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+            BlockVisual::CrossPlant(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_time(block: BlockType, tool: Option<BlockType>, expected: f32) {
+        let actual = block.break_time_with_tool(tool);
+        assert!(
+            (actual - expected).abs() < 1e-4,
+            "{block:?} with {tool:?}: expected {expected}, got {actual}"
+        );
+    }
+
+    #[test]
+    fn creative_categories_cover_every_item() {
+        for block in BlockType::ALL {
+            if block.in_creative() {
+                assert!(
+                    block.creative_category().is_some(),
+                    "{block:?} отсутствует в разделах творческого инвентаря"
+                );
+            }
+        }
+        for category in CreativeCategory::ALL {
+            assert!(
+                BlockType::ALL
+                    .iter()
+                    .any(|b| { b.in_creative() && b.creative_category() == Some(category) }),
+                "раздел {category:?} пуст"
+            );
+        }
+    }
+
+    #[test]
+    fn chest_uses_chest_textures() {
+        assert_eq!(BlockType::Chest.icon_texture(), TextureId::ChestFront);
+        assert_eq!(BlockType::ChestNorth.icon_texture(), TextureId::ChestFront);
+        for face in 2..=5 {
+            let (layer, _) = BlockType::Chest.face_texture(face);
+            assert!(
+                layer == TextureId::ChestFront.layer() || layer == TextureId::ChestSide.layer()
+            );
+        }
+    }
+
+    #[test]
+    fn short_grass_is_cross_plant_without_collision() {
+        assert_eq!(BlockType::from_u8(49), Some(BlockType::ShortGrass));
+        assert!(BlockType::ShortGrass.is_cross_plant());
+        assert!(BlockType::ShortGrass.is_selectable());
+        assert!(BlockType::ShortGrass.is_placeable_block());
+        assert!(!BlockType::ShortGrass.is_collision_solid());
+        assert!(!BlockType::ShortGrass.is_opaque());
+        assert_eq!(BlockType::ShortGrass.icon_texture(), TextureId::ShortGrass);
+        assert_eq!(
+            BlockType::ShortGrass.face_texture(2).0,
+            TextureId::ShortGrass.layer()
+        );
+    }
+
+    #[test]
+    fn torch_is_selectable_not_collision_solid() {
+        assert!(BlockType::Torch.is_selectable());
+        assert!(!BlockType::Torch.is_collision_solid());
+        assert!(!BlockType::Torch.is_opaque());
+        assert!(BlockType::Torch.is_placeable_block());
+        assert_eq!(BlockType::Torch.icon_texture(), TextureId::Torch);
+        assert_eq!(BlockType::Torch.face_texture(2).0, TextureId::Torch.layer());
+    }
+
+    #[test]
+    fn tool_tier_values_match_minecraft() {
+        assert_eq!(ToolTier::Wood.speed_multiplier(), 2.0);
+        assert_eq!(ToolTier::Stone.speed_multiplier(), 4.0);
+        assert_eq!(ToolTier::Iron.speed_multiplier(), 6.0);
+        assert_eq!(ToolTier::Gold.speed_multiplier(), 12.0);
+        assert_eq!(ToolTier::Diamond.speed_multiplier(), 8.0);
+
+        assert_eq!(ToolTier::Wood.max_durability(), 59);
+        assert_eq!(ToolTier::Stone.max_durability(), 131);
+        assert_eq!(ToolTier::Iron.max_durability(), 250);
+        assert_eq!(ToolTier::Gold.max_durability(), 32);
+        assert_eq!(ToolTier::Diamond.max_durability(), 1561);
+
+        // Золото по уровню добычи равно дереву, а не железу.
+        assert_eq!(
+            ToolTier::Gold.harvest_level(),
+            ToolTier::Wood.harvest_level()
+        );
+        assert_eq!(ToolTier::Stone.harvest_level(), 1);
+        assert_eq!(ToolTier::Iron.harvest_level(), 2);
+        assert_eq!(ToolTier::Diamond.harvest_level(), 3);
+    }
+
+    #[test]
+    fn stone_break_times_match_minecraft() {
+        assert_time(BlockType::Stone, None, 7.5);
+        assert_time(BlockType::Stone, Some(BlockType::WoodenPickaxe), 1.15);
+        assert_time(BlockType::Stone, Some(BlockType::StonePickaxe), 0.6);
+        assert_time(BlockType::Stone, Some(BlockType::IronPickaxe), 0.4);
+        assert_time(BlockType::Stone, Some(BlockType::GoldPickaxe), 0.2);
+        assert_time(BlockType::Stone, Some(BlockType::DiamondPickaxe), 0.3);
+    }
+
+    #[test]
+    fn shovel_and_axe_break_times_match_minecraft() {
+        assert_time(BlockType::Dirt, None, 0.75);
+        assert_time(BlockType::Dirt, Some(BlockType::WoodenShovel), 0.4);
+        assert_time(BlockType::Dirt, Some(BlockType::StoneShovel), 0.2);
+        assert_time(BlockType::Dirt, Some(BlockType::IronShovel), 0.15);
+        assert_time(BlockType::Dirt, Some(BlockType::GoldShovel), 0.1);
+        assert_time(BlockType::Dirt, Some(BlockType::DiamondShovel), 0.1);
+
+        assert_time(BlockType::Grass, None, 0.9);
+        assert_time(BlockType::Grass, Some(BlockType::WoodenShovel), 0.45);
+        assert_time(BlockType::Grass, Some(BlockType::IronShovel), 0.15);
+
+        assert_time(BlockType::OakLog, None, 3.0);
+        assert_time(BlockType::OakLog, Some(BlockType::WoodenAxe), 1.5);
+        assert_time(BlockType::OakLog, Some(BlockType::StoneAxe), 0.75);
+        assert_time(BlockType::OakLog, Some(BlockType::IronAxe), 0.5);
+        assert_time(BlockType::OakLog, Some(BlockType::GoldAxe), 0.25);
+        assert_time(BlockType::OakLog, Some(BlockType::DiamondAxe), 0.4);
+    }
+
+    #[test]
+    fn ore_break_times_match_minecraft() {
+        assert_time(BlockType::IronOre, None, 15.0);
+        // Деревянная кирка ускоряет, но руду не добывает.
+        assert_time(BlockType::IronOre, Some(BlockType::WoodenPickaxe), 7.5);
+        assert_time(BlockType::IronOre, Some(BlockType::StonePickaxe), 1.15);
+        assert_time(BlockType::IronOre, Some(BlockType::IronPickaxe), 0.75);
+        assert_time(BlockType::IronOre, Some(BlockType::DiamondPickaxe), 0.6);
+
+        assert_time(BlockType::GoldOre, Some(BlockType::StonePickaxe), 3.75);
+        assert_time(BlockType::GoldOre, Some(BlockType::IronPickaxe), 0.75);
+        assert_time(BlockType::GoldOre, Some(BlockType::DiamondPickaxe), 0.6);
+        // Золотая кирка быстрая, но золотую руду не берёт.
+        assert_time(BlockType::GoldOre, Some(BlockType::GoldPickaxe), 1.25);
+
+        assert_time(BlockType::DiamondOre, Some(BlockType::StonePickaxe), 3.75);
+        assert_time(BlockType::DiamondOre, Some(BlockType::IronPickaxe), 0.75);
+        assert_time(BlockType::DiamondOre, Some(BlockType::DiamondPickaxe), 0.6);
+    }
+
+    #[test]
+    fn ore_drops_require_correct_tier() {
+        assert_eq!(
+            BlockType::IronOre.drop_item_with_tool(Some(BlockType::StonePickaxe)),
+            Some(BlockType::RawIron)
+        );
+        assert_eq!(
+            BlockType::IronOre.drop_item_with_tool(Some(BlockType::WoodenPickaxe)),
+            None
+        );
+        assert_eq!(
+            BlockType::GoldOre.drop_item_with_tool(Some(BlockType::IronPickaxe)),
+            Some(BlockType::RawGold)
+        );
+        assert_eq!(
+            BlockType::GoldOre.drop_item_with_tool(Some(BlockType::StonePickaxe)),
+            None
+        );
+        assert_eq!(
+            BlockType::DiamondOre.drop_item_with_tool(Some(BlockType::IronPickaxe)),
+            Some(BlockType::Diamond)
+        );
+        assert_eq!(
+            BlockType::DiamondOre.drop_item_with_tool(Some(BlockType::GoldPickaxe)),
+            None
+        );
     }
 }

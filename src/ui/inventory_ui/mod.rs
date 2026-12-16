@@ -1,18 +1,29 @@
+mod chest_panel;
 mod furnace_panel;
 mod panels;
 mod slots;
 
 use crate::{
+    chest::ChestState,
     furnace::FurnaceState,
     items::{Inventory, ItemStack, SlotTarget},
     player::GameMode,
     ui::BlockIcons,
 };
+use chest_panel::draw_chest_panel;
 use furnace_panel::draw_furnace_panel;
 use panels::{
     draw_crafting_table_panel, draw_creative_menu, draw_survival_top_panel, InputSnapshot,
 };
 use slots::{draw_cursor_item, draw_inventory_slot};
+
+/// Что вернул экран инвентаря/контейнера за текущий кадр.
+pub struct InventoryUiResult {
+    /// Прямоугольник 3D-портрета Стива и направление его взгляда.
+    pub portrait: Option<(egui::Rect, f32, f32)>,
+    /// Игрок нажал кнопку «X».
+    pub close_clicked: bool,
+}
 
 pub fn draw_inventory(
     ui: &mut egui::Ui,
@@ -20,8 +31,9 @@ pub fn draw_inventory(
     mode: GameMode,
     is_crafting_table: bool,
     open_furnace: Option<&mut FurnaceState>,
+    open_chest: Option<&mut ChestState>,
     icons: &BlockIcons,
-) -> Option<(egui::Rect, f32, f32)> {
+) -> InventoryUiResult {
     let screen_rect = ui.ctx().content_rect();
     let input = InputSnapshot {
         shift_held: ui.input(|i| i.modifiers.shift),
@@ -95,8 +107,11 @@ pub fn draw_inventory(
 
     let mut hovered_stack: Option<ItemStack> = None;
     let mut portrait_out: Option<(egui::Rect, f32, f32)> = None;
-    let is_creative_menu =
-        mode == GameMode::Creative && !is_crafting_table && open_furnace.is_none();
+    let mut close_clicked = false;
+    let is_creative_menu = mode == GameMode::Creative
+        && !is_crafting_table
+        && open_furnace.is_none()
+        && open_chest.is_none();
 
     egui::Area::new(egui::Id::unique("mc_inventory_window"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
@@ -105,9 +120,11 @@ pub fn draw_inventory(
             let slot_size = 52.0;
             let pad = 18.0;
             let (win_w, win_h) = if is_creative_menu {
-                (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 390.0)
+                (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 428.0)
             } else if open_furnace.is_some() {
                 (slot_size * 9.0 + pad * 2.0, 526.0)
+            } else if open_chest.is_some() {
+                (slot_size * 9.0 + pad * 2.0, 486.0)
             } else {
                 (slot_size * 9.0 + pad * 2.0, 494.0)
             };
@@ -140,6 +157,43 @@ pub fn draw_inventory(
                 [inner.right_top(), inner.right_bottom()],
                 egui::Stroke::new(3.5, egui::Color32::from_rgb(85, 85, 85)),
             );
+
+            // Кнопка закрытия живёт в том же слое, что и панель: так она
+            // надёжно получает касания и на телефоне, и мышью.
+            let close_rect = egui::Rect::from_min_size(
+                egui::pos2(win_rect.right() - 40.0, win_rect.top() + 8.0),
+                egui::vec2(30.0, 30.0),
+            );
+            let close_hovered = input
+                .pointer_pos
+                .map(|p| close_rect.contains(p))
+                .unwrap_or(false);
+            ui.painter().rect_filled(
+                close_rect,
+                4.0,
+                if close_hovered {
+                    egui::Color32::from_rgb(170, 55, 55)
+                } else {
+                    egui::Color32::from_rgb(64, 64, 64)
+                },
+            );
+            ui.painter().rect_stroke(
+                close_rect,
+                4.0,
+                egui::Stroke::new(2.0, egui::Color32::from_gray(225)),
+                egui::StrokeKind::Inside,
+            );
+            ui.painter().text(
+                close_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "X",
+                egui::FontId::proportional(18.0),
+                egui::Color32::WHITE,
+            );
+            if close_hovered && input.primary_pressed {
+                close_clicked = true;
+            }
+
             if is_creative_menu {
                 portrait_out = draw_creative_menu(
                     ui,
@@ -158,7 +212,19 @@ pub fn draw_inventory(
             let left_pad = win_rect.left() + pad;
             let top_pad = win_rect.top() + pad;
 
-            let inv_top = if let Some(furnace) = open_furnace {
+            let inv_top = if let Some(chest) = open_chest {
+                draw_chest_panel(
+                    ui,
+                    inventory,
+                    chest,
+                    icons,
+                    &input,
+                    left_pad,
+                    top_pad,
+                    slot_size,
+                    &mut hovered_stack,
+                )
+            } else if let Some(furnace) = open_furnace {
                 draw_furnace_panel(
                     ui,
                     inventory,
@@ -286,5 +352,8 @@ pub fn draw_inventory(
             });
     }
 
-    portrait_out
+    InventoryUiResult {
+        portrait: portrait_out,
+        close_clicked,
+    }
 }

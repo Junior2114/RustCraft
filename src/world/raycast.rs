@@ -18,13 +18,43 @@ impl World {
         let mut y = origin.y.floor() as i32;
         let mut z = origin.z.floor() as i32;
 
-        let step_x = if dir.x > 0.0 { 1 } else if dir.x < 0.0 { -1 } else { 0 };
-        let step_y = if dir.y > 0.0 { 1 } else if dir.y < 0.0 { -1 } else { 0 };
-        let step_z = if dir.z > 0.0 { 1 } else if dir.z < 0.0 { -1 } else { 0 };
+        let step_x = if dir.x > 0.0 {
+            1
+        } else if dir.x < 0.0 {
+            -1
+        } else {
+            0
+        };
+        let step_y = if dir.y > 0.0 {
+            1
+        } else if dir.y < 0.0 {
+            -1
+        } else {
+            0
+        };
+        let step_z = if dir.z > 0.0 {
+            1
+        } else if dir.z < 0.0 {
+            -1
+        } else {
+            0
+        };
 
-        let t_delta_x = if dir.x != 0.0 { (1.0 / dir.x).abs() } else { f32::INFINITY };
-        let t_delta_y = if dir.y != 0.0 { (1.0 / dir.y).abs() } else { f32::INFINITY };
-        let t_delta_z = if dir.z != 0.0 { (1.0 / dir.z).abs() } else { f32::INFINITY };
+        let t_delta_x = if dir.x != 0.0 {
+            (1.0 / dir.x).abs()
+        } else {
+            f32::INFINITY
+        };
+        let t_delta_y = if dir.y != 0.0 {
+            (1.0 / dir.y).abs()
+        } else {
+            f32::INFINITY
+        };
+        let t_delta_z = if dir.z != 0.0 {
+            (1.0 / dir.z).abs()
+        } else {
+            f32::INFINITY
+        };
 
         let mut t_max_x = if dir.x > 0.0 {
             ((x as f32 + 1.0) - origin.x) * t_delta_x
@@ -54,7 +84,7 @@ impl World {
         let mut dist = 0.0;
 
         while dist <= max_dist {
-            if self.is_solid(x, y, z) {
+            if self.get_block(x, y, z).is_selectable() {
                 return Some(RaycastHit {
                     block: [x, y, z],
                     normal,

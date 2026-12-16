@@ -1,11 +1,12 @@
-pub mod camera;
 pub mod assets;
+pub mod camera;
+pub mod chest_model;
 pub mod cube;
+pub mod first_person_hand;
 pub mod gpu;
+pub mod mesh_builder;
 pub mod particles;
 pub mod pipelines;
 pub mod renderer;
 pub mod steve;
 pub mod texture;
-pub mod first_person_hand;
-pub mod mesh_builder;

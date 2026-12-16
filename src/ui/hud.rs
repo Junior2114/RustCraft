@@ -48,7 +48,10 @@ pub fn draw_gamemode_switcher(
         .show(ui.ctx(), |ui| {
             egui::Frame::NONE
                 .fill(egui::Color32::from_rgba_unmultiplied(20, 20, 24, 225))
-                .stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(130, 130, 145)))
+                .stroke(egui::Stroke::new(
+                    2.0,
+                    egui::Color32::from_rgb(130, 130, 145),
+                ))
                 .inner_margin(egui::Margin::symmetric(20, 14))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
@@ -192,10 +195,8 @@ pub fn draw_hotbar(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons: &B
                 if mode == GameMode::Survival {
                     let armor_pts = hotbar.total_armor_points();
                     if armor_pts > 0 {
-                        let (armor_rect, _) = ui.allocate_exact_size(
-                            egui::vec2(total_w, 16.0),
-                            egui::Sense::hover(),
-                        );
+                        let (armor_rect, _) =
+                            ui.allocate_exact_size(egui::vec2(total_w, 16.0), egui::Sense::hover());
                         let p = ui.painter();
                         for i in 0..10u8 {
                             let icon_x = armor_rect.left() + i as f32 * 18.0;

@@ -1,4 +1,5 @@
 pub mod block;
+pub mod chest;
 pub mod crafting;
 pub mod dropped_items;
 pub mod furnace;

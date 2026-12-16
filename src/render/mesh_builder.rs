@@ -86,6 +86,27 @@ impl MeshBuilder {
         }
     }
 
+    /// Квад в локальном пространстве transform (без трансформации вершин,
+    /// позиции уже в нужной системе координат вызывающего кода).
+    pub fn push_quad_raw(
+        vertices: &mut Vec<Vertex>,
+        corners: [[f32; 3]; 4],
+        tex_coords: [[f32; 2]; 4],
+        face_id: u32,
+        tex_layer: u32,
+        uv_rect: [f32; 4],
+    ) {
+        for k in 0..4 {
+            vertices.push(Vertex {
+                position: corners[k],
+                tex_coords: tex_coords[k],
+                face_id,
+                tex_layer,
+                uv_rect,
+            });
+        }
+    }
+
     /// Строит объёмную 3D-модель плоского предмета по контуру непрозрачных пикселей 16x16
     pub fn push_extruded_item(
         vertices: &mut Vec<Vertex>,
@@ -97,7 +118,7 @@ impl MeshBuilder {
     ) {
         let (w, h) = img.dimensions();
         let is_opaque = |px: i32, py: i32| -> bool {
-            if px < 0 || px >= 16 || py < 0 || py >= 16 || w == 0 || h == 0 {
+            if !(0..16).contains(&px) || !(0..16).contains(&py) || w == 0 || h == 0 {
                 return false;
             }
             let sx = ((px as u32 * w) / 16).min(w - 1);

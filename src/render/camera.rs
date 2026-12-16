@@ -6,14 +6,14 @@ use glam::{Mat4, Vec3};
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub light_view_proj: [[f32; 4]; 4],
-    pub camera_pos: [f32; 4],      // xyz: позиция камеры, w: brightness (0.0 .. 1.0)
-    pub fog_params: [f32; 4],      // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
-    pub sun_dir: [f32; 4],         // xyz: sun_dir, w: daylight (0.0 .. 1.0)
+    pub camera_pos: [f32; 4], // xyz: позиция камеры, w: brightness (0.0 .. 1.0)
+    pub fog_params: [f32; 4], // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
+    pub sun_dir: [f32; 4],    // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     pub break_state: [f32; 4],
     pub lighting_params: [f32; 4], // x: sky_exposure (0.0 в пещере .. 1.0 под небом)
     pub light_positions: [[f32; 4]; MAX_POINT_LIGHTS], // xyz: позиция, w: радиус
-    pub light_colors: [[f32; 4]; MAX_POINT_LIGHTS],    // rgb: цвет * яркость
-    pub light_params: [f32; 4],                        // x: количество источников
+    pub light_colors: [[f32; 4]; MAX_POINT_LIGHTS], // rgb: цвет * яркость
+    pub light_params: [f32; 4],    // x: количество источников
 }
 
 #[repr(C)]
@@ -72,7 +72,8 @@ impl Camera {
         } else {
             self.forward()
         };
-        let view = glam::camera::rh::view::look_at_mat4(self.position, self.position + dir, Vec3::Y);
+        let view =
+            glam::camera::rh::view::look_at_mat4(self.position, self.position + dir, Vec3::Y);
         let proj = glam::camera::rh::proj::directx::perspective_infinite(
             self.fovy,
             self.aspect,
@@ -105,6 +106,7 @@ impl Camera {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // параметры юниформа камеры; группировка в структуру — отдельный рефакторинг
     pub fn build_uniform(
         &self,
         render_distance: i32,
@@ -160,7 +162,12 @@ impl Camera {
         CameraUniform {
             view_proj: self.build_view_projection_matrix().to_cols_array_2d(),
             light_view_proj,
-            camera_pos: [self.position.x, self.position.y, self.position.z, brightness],
+            camera_pos: [
+                self.position.x,
+                self.position.y,
+                self.position.z,
+                brightness,
+            ],
             fog_params: [
                 fog_start,
                 fog_end,
