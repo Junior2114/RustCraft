@@ -27,6 +27,30 @@ impl Player {
         false
     }
 
+    /// Блок лестницы, в который упирается игрок (с запасом ниже ног,
+    /// чтобы можно было удержаться у верхнего края и перелезть на стену).
+    fn ladder_at(pos: Vec3, world: &World) -> Option<crate::block::BlockType> {
+        let eps = 0.001;
+        let min_x = (pos.x - PLAYER_HALF_WIDTH + eps).floor() as i32;
+        let max_x = (pos.x + PLAYER_HALF_WIDTH - eps).floor() as i32;
+        let min_y = (pos.y - 0.25 + eps).floor() as i32;
+        let max_y = (pos.y + PLAYER_HEIGHT - eps).floor() as i32;
+        let min_z = (pos.z - PLAYER_HALF_WIDTH + eps).floor() as i32;
+        let max_z = (pos.z + PLAYER_HALF_WIDTH - eps).floor() as i32;
+
+        for bx in min_x..=max_x {
+            for by in min_y..=max_y {
+                for bz in min_z..=max_z {
+                    let block = world.get_block(bx, by, bz);
+                    if block.is_ladder() {
+                        return Some(block);
+                    }
+                }
+            }
+        }
+        None
+    }
+
     // Проверка опоры под ногами (защита от падения с края на Shift)
     fn has_ground_support(pos: Vec3, world: &World) -> bool {
         let eps = 0.001;
@@ -204,6 +228,22 @@ impl Player {
                 }
             }
             self.velocity.y -= GRAVITY * dt;
+        }
+
+        // Лазание по лестнице: прыжок или движение в стену поднимают игрока,
+        // без ввода он медленно соскальзывает вниз.
+        if !self.is_flying {
+            if let Some(ladder) = Self::ladder_at(self.position, world) {
+                let facing = ladder.ladder_facing().unwrap_or((0, 1));
+                let wall = Vec3::new(-facing.0 as f32, 0.0, -facing.1 as f32);
+                let pressing_into_wall = move_dir.dot(wall) > 0.35;
+                if jump_held || (forward_input > 0.0 && pressing_into_wall) {
+                    self.velocity.y = 2.6;
+                    self.on_ground = false;
+                } else if self.velocity.y < -1.8 {
+                    self.velocity.y = -1.8;
+                }
+            }
         }
 
         // 1. Ось X

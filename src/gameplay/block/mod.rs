@@ -73,6 +73,8 @@ pub enum BlockVisual {
     Torch,
     /// Растение-крест (короткая трава): две скрещённые плоскости с alpha-cutout.
     CrossPlant(TextureId),
+    /// Лестница: плоская панель на стене (строится отдельно в медере).
+    Ladder,
 }
 
 pub struct BlockDef {
@@ -140,6 +142,10 @@ pub enum BlockType {
     ChestWest = 47,
     Torch = 48,
     ShortGrass = 49,
+    Ladder = 50,
+    LadderNorth = 51,
+    LadderEast = 52,
+    LadderWest = 53,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -184,7 +190,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 39] = [
+    pub const ALL: [BlockType; 40] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -224,6 +230,7 @@ impl BlockType {
         Self::Chest,
         Self::Torch,
         Self::ShortGrass,
+        Self::Ladder,
     ];
     pub const fn from_u8(id: u8) -> Option<Self> {
         match id {
@@ -277,6 +284,10 @@ impl BlockType {
             47 => Some(Self::ChestWest),
             48 => Some(Self::Torch),
             49 => Some(Self::ShortGrass),
+            50 => Some(Self::Ladder),
+            51 => Some(Self::LadderNorth),
+            52 => Some(Self::LadderEast),
+            53 => Some(Self::LadderWest),
             _ => None,
         }
     }
@@ -295,7 +306,7 @@ impl BlockType {
             Self::CoalOre | Self::IronOre | Self::GoldOre | Self::DiamondOre | Self::ShortGrass => {
                 Some(CreativeCategory::Natural)
             }
-            Self::CraftingTable | Self::Furnace | Self::Chest | Self::Torch => {
+            Self::CraftingTable | Self::Furnace | Self::Chest | Self::Torch | Self::Ladder => {
                 Some(CreativeCategory::Functional)
             }
             Self::WoodenShovel
@@ -327,6 +338,16 @@ impl BlockType {
 
 mod defs;
 
+/// Поворот горизонтального направления на 90° по часовой стрелке (вид сверху).
+pub const fn rotate_cw(dir: (i32, i32)) -> (i32, i32) {
+    (-dir.1, dir.0)
+}
+
+/// Поворот горизонтального направления на 90° против часовой стрелки.
+pub const fn rotate_ccw(dir: (i32, i32)) -> (i32, i32) {
+    (dir.1, -dir.0)
+}
+
 impl BlockType {
     #[inline]
     pub const fn is_furnace(self) -> bool {
@@ -349,6 +370,50 @@ impl BlockType {
             self,
             Self::Chest | Self::ChestNorth | Self::ChestEast | Self::ChestWest
         )
+    }
+
+    /// Направление, в которое смотрит передняя грань сундука.
+    #[inline]
+    pub const fn chest_facing(self) -> Option<(i32, i32)> {
+        match self {
+            Self::Chest => Some((0, 1)),
+            Self::ChestNorth => Some((0, -1)),
+            Self::ChestEast => Some((1, 0)),
+            Self::ChestWest => Some((-1, 0)),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_ladder(self) -> bool {
+        matches!(
+            self,
+            Self::Ladder | Self::LadderNorth | Self::LadderEast | Self::LadderWest
+        )
+    }
+
+    /// Направление от опоры к лестнице (сторона, с которой на неё заходят).
+    #[inline]
+    pub const fn ladder_facing(self) -> Option<(i32, i32)> {
+        match self {
+            Self::Ladder => Some((0, 1)),
+            Self::LadderNorth => Some((0, -1)),
+            Self::LadderEast => Some((1, 0)),
+            Self::LadderWest => Some((-1, 0)),
+            _ => None,
+        }
+    }
+
+    /// Вариант лестницы для установки на грань с нормалью `normal`.
+    #[inline]
+    pub const fn ladder_for_normal(normal: [i32; 3]) -> Option<Self> {
+        match normal {
+            [0, 0, 1] => Some(Self::Ladder),
+            [0, 0, -1] => Some(Self::LadderNorth),
+            [1, 0, 0] => Some(Self::LadderEast),
+            [-1, 0, 0] => Some(Self::LadderWest),
+            _ => None,
+        }
     }
 
     #[inline]
@@ -450,7 +515,16 @@ impl BlockType {
     /// Блок имеет физические столкновения (коллизия игрока/предметов).
     #[inline]
     pub const fn is_collision_solid(self) -> bool {
-        !matches!(self, Self::Air | Self::Torch | Self::ShortGrass)
+        !matches!(
+            self,
+            Self::Air
+                | Self::Torch
+                | Self::ShortGrass
+                | Self::Ladder
+                | Self::LadderNorth
+                | Self::LadderEast
+                | Self::LadderWest
+        )
     }
 
     /// Блок выбирается прицелом/рейкастом (включая факел).
@@ -500,6 +574,9 @@ impl BlockType {
         if self.is_torch() {
             return TextureId::Torch;
         }
+        if self.is_ladder() {
+            return TextureId::Ladder;
+        }
         if self.is_cross_plant() {
             return TextureId::ShortGrass;
         }
@@ -511,6 +588,7 @@ impl BlockType {
             BlockVisual::FlatItem(tex) => tex,
             BlockVisual::Torch => TextureId::Torch,
             BlockVisual::CrossPlant(tex) => tex,
+            BlockVisual::Ladder => TextureId::Ladder,
         }
     }
 
@@ -596,6 +674,7 @@ impl BlockType {
             // плоский спрайт torch.png для руки/дропа.
             BlockVisual::Torch => (TextureId::Torch.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
             BlockVisual::CrossPlant(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
+            BlockVisual::Ladder => (TextureId::Ladder.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
         }
     }
 }

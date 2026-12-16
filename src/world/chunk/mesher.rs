@@ -94,6 +94,7 @@ impl Chunk {
                             && !block.is_torch()
                             && !block.is_cross_plant()
                             && !block.is_chest()
+                            && !block.is_ladder()
                             && !check_neighbor(x as i32, y as i32 + dy, z as i32)
                         {
                             mask[z * CHUNK_SIZE + x] = block;
@@ -191,6 +192,7 @@ impl Chunk {
                             && !block.is_torch()
                             && !block.is_cross_plant()
                             && !block.is_chest()
+                            && !block.is_ladder()
                             && !check_neighbor(x as i32, y as i32, z as i32 + dz)
                         {
                             mask[y * CHUNK_SIZE + x] = block;
@@ -289,6 +291,7 @@ impl Chunk {
                             && !block.is_torch()
                             && !block.is_cross_plant()
                             && !block.is_chest()
+                            && !block.is_ladder()
                             && !check_neighbor(x as i32 + dx, y as i32, z as i32)
                         {
                             mask[y * CHUNK_SIZE + z] = block;
@@ -378,7 +381,8 @@ impl Chunk {
         for y in 0..max_y {
             for z in 0..CHUNK_SIZE {
                 for x in 0..CHUNK_SIZE {
-                    if self.get_block(x, y, z) == BlockType::ShortGrass {
+                    let block = self.get_block(x, y, z);
+                    if block.is_cross_plant() {
                         Self::emit_cross_plant(
                             &mut vertices,
                             &mut indices,
@@ -408,7 +412,114 @@ impl Chunk {
             }
         }
 
+        // 6. ЛЕСТНИЦЫ: плоская панель у стены, видимая с обеих сторон.
+        for y in 0..max_y {
+            for z in 0..CHUNK_SIZE {
+                for x in 0..CHUNK_SIZE {
+                    let block = self.get_block(x, y, z);
+                    if block.is_ladder() {
+                        Self::emit_ladder(
+                            &mut vertices,
+                            &mut indices,
+                            base_wx + x as i32,
+                            y as i32,
+                            base_wz + z as i32,
+                            block,
+                        );
+                    }
+                }
+            }
+        }
+
         (vertices, indices)
+    }
+
+    /// Детерминированная высота растения (9..16 пикселей) по координатам.
+    fn plant_height_px(wx: i32, wy: i32, wz: i32) -> f32 {
+        let mut h = (wx as u32).wrapping_mul(374761393)
+            ^ (wy as u32).wrapping_mul(668265263)
+            ^ (wz as u32).wrapping_mul(2246822519);
+        h = (h ^ (h >> 13)).wrapping_mul(1274126177);
+        h ^= h >> 16;
+        9.0 + (h % 8) as f32
+    }
+
+    /// Лестница: плоский квад 16×16 пикселей в 0.5 px от стены.
+    ///
+    /// Рисуется с обеих сторон, потому что пайплайн отсекает задние грани,
+    /// а смотреть на лестницу можно и снизу, и сбоку.
+    fn emit_ladder(
+        vertices: &mut Vec<Vertex>,
+        indices: &mut Vec<u32>,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        block: BlockType,
+    ) {
+        let layer = TextureId::Ladder.layer();
+        let uv_rect = [0.001, 0.001, 0.999, 0.999];
+        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        let facing = block.ladder_facing().unwrap_or((0, 1));
+        let y0 = wy as f32;
+        let y1 = y0 + 1.0;
+        const OFF: f32 = 0.5 / 16.0;
+
+        let (corners, face_id) = if facing.1 > 0 {
+            let z = wz as f32 + OFF;
+            (
+                [
+                    [wx as f32, y0, z],
+                    [wx as f32 + 1.0, y0, z],
+                    [wx as f32 + 1.0, y1, z],
+                    [wx as f32, y1, z],
+                ],
+                2,
+            )
+        } else if facing.1 < 0 {
+            let z = wz as f32 + 1.0 - OFF;
+            (
+                [
+                    [wx as f32 + 1.0, y0, z],
+                    [wx as f32, y0, z],
+                    [wx as f32, y1, z],
+                    [wx as f32 + 1.0, y1, z],
+                ],
+                3,
+            )
+        } else if facing.0 > 0 {
+            let x = wx as f32 + OFF;
+            (
+                [
+                    [x, y0, wz as f32 + 1.0],
+                    [x, y0, wz as f32],
+                    [x, y1, wz as f32],
+                    [x, y1, wz as f32 + 1.0],
+                ],
+                4,
+            )
+        } else {
+            let x = wx as f32 + 1.0 - OFF;
+            (
+                [
+                    [x, y0, wz as f32],
+                    [x, y0, wz as f32 + 1.0],
+                    [x, y1, wz as f32 + 1.0],
+                    [x, y1, wz as f32],
+                ],
+                5,
+            )
+        };
+
+        let mut emit_quad = |corners: [[f32; 3]; 4], coords: [[f32; 2]; 4]| {
+            let base = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(vertices, corners, coords, face_id, layer, uv_rect);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
+        };
+        emit_quad(corners, uvs);
+        emit_quad(
+            [corners[1], corners[0], corners[3], corners[2]],
+            [uvs[1], uvs[0], uvs[3], uvs[2]],
+        );
     }
 
     /// Короткая трава: две скрещённые плоскости 16×16 пикселей.
@@ -423,7 +534,11 @@ impl Chunk {
     ) {
         let layer = TextureId::ShortGrass.layer();
         let uv_rect = [0.001, 0.001, 0.999, 0.999];
-        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        // Высота 9..16 пикселей; текстура обрезается снизу, а не сжимается,
+        // поэтому травинки сохраняют естественные пропорции.
+        let height = Self::plant_height_px(wx, wy, wz) / 16.0;
+        let top_v = 1.0 - height;
+        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, top_v], [0.0, top_v]];
 
         let x0 = wx as f32 + 0.05;
         let x1 = wx as f32 + 0.95;
@@ -432,7 +547,7 @@ impl Chunk {
         let cx = wx as f32 + 0.5;
         let cz = wz as f32 + 0.5;
         let y0 = wy as f32;
-        let y1 = y0 + 1.0;
+        let y1 = y0 + height;
 
         let mut emit_quad = |corners: [[f32; 3]; 4], coords: [[f32; 2]; 4]| {
             let base = vertices.len() as u32;
@@ -513,5 +628,41 @@ impl Chunk {
             1,
             bottom_uv,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plant_heights_vary_and_stay_in_range() {
+        let mut seen = std::collections::HashSet::new();
+        for x in -3..=3 {
+            for y in 0..10 {
+                for z in -3..=3 {
+                    let h = Chunk::plant_height_px(x, y, z);
+                    assert!((9.0..=16.0).contains(&h), "height {h}");
+                    seen.insert(h as u32);
+                }
+            }
+        }
+        assert!(seen.len() > 1, "heights are all equal: {seen:?}");
+    }
+
+    #[test]
+    fn short_grass_is_generated_on_grass_surfaces() {
+        let mut found = false;
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                let chunk = Chunk::generate(cx, cz);
+                for block in &chunk.blocks {
+                    if *block == BlockType::ShortGrass {
+                        found = true;
+                    }
+                }
+            }
+        }
+        assert!(found, "natural short grass was not generated");
     }
 }

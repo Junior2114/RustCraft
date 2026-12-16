@@ -4,7 +4,7 @@ mod panels;
 mod slots;
 
 use crate::{
-    chest::ChestState,
+    chest::ChestView,
     furnace::FurnaceState,
     items::{Inventory, ItemStack, SlotTarget},
     player::GameMode,
@@ -31,7 +31,7 @@ pub fn draw_inventory(
     mode: GameMode,
     is_crafting_table: bool,
     open_furnace: Option<&mut FurnaceState>,
-    open_chest: Option<&mut ChestState>,
+    open_chest: Option<&mut ChestView>,
     icons: &BlockIcons,
 ) -> InventoryUiResult {
     let screen_rect = ui.ctx().content_rect();
@@ -123,8 +123,11 @@ pub fn draw_inventory(
                 (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 428.0)
             } else if open_furnace.is_some() {
                 (slot_size * 9.0 + pad * 2.0, 526.0)
-            } else if open_chest.is_some() {
-                (slot_size * 9.0 + pad * 2.0, 486.0)
+            } else if let Some(chest) = open_chest.as_ref() {
+                // Каждый дополнительный ряд сундука (большой сундук) добавляет
+                // высоту, чтобы панель не наезжала на инвентарь игрока.
+                let extra_rows = chest.rows.saturating_sub(3) as f32;
+                (slot_size * 9.0 + pad * 2.0, 486.0 + extra_rows * slot_size)
             } else {
                 (slot_size * 9.0 + pad * 2.0, 494.0)
             };

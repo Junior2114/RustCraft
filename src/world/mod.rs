@@ -21,6 +21,50 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
+/// Вторая половина большого сундука.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ChestPair {
+    pub partner: [i32; 3],
+    /// `true`, если текущий блок — левая половина (шов с восточной стороны).
+    pub self_is_left: bool,
+}
+
+/// Решает пару половин большого сундука по расположению блоков.
+///
+/// Ванильные правила: сундук соединяется только с соседом того же
+/// ориентации; левая половина (`self_is_left`) стоит на
+/// стороне, противоположной `clockwise` (см. `ChestBlock.getChestType`).
+pub fn chest_pair_with(
+    block_at: impl Fn([i32; 3]) -> BlockType,
+    pos: [i32; 3],
+    block: BlockType,
+) -> Option<ChestPair> {
+    let facing = block.chest_facing()?;
+    let cw = crate::block::rotate_cw(facing);
+    let ccw = crate::block::rotate_ccw(facing);
+    let is_partner = |dir: (i32, i32)| {
+        let neighbor = block_at([pos[0] + dir.0, pos[1], pos[2] + dir.1]);
+        neighbor.is_chest() && neighbor.chest_facing() == Some(facing)
+    };
+
+    let left = is_partner(cw);
+    let right = is_partner(ccw);
+    if left == right {
+        return None;
+    }
+
+    let (dir, self_is_left) = if left { (cw, true) } else { (ccw, false) };
+    // Третий сундук в цепочке не даёт соединиться первым двум.
+    if block_at([pos[0] + dir.0 * 2, pos[1], pos[2] + dir.1 * 2]).is_chest() {
+        return None;
+    }
+
+    Some(ChestPair {
+        partner: [pos[0] + dir.0, pos[1], pos[2] + dir.1],
+        self_is_left,
+    })
+}
+
 pub struct LoadedChunk {
     pub chunk: Chunk,
     pub vertex_buffer: wgpu::Buffer,
@@ -158,6 +202,16 @@ impl World {
         } else {
             Chunk::is_solid_world(wx, wy, wz)
         }
+    }
+
+    /// Вторая половина большого сундука (если сундук стоит вплотную
+    /// к другому сундуку с той же ориентацией).
+    ///
+    /// Сундук не может быть частью цепочки из трёх: если с обеих сторон
+    /// стоят сундуки, половины не соединяются.
+    pub fn chest_pair(&self, pos: [i32; 3], block: BlockType) -> Option<ChestPair> {
+        let lookup = |p: [i32; 3]| self.get_block(p[0], p[1], p[2]);
+        chest_pair_with(lookup, pos, block)
     }
 
     pub fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockType {
@@ -480,5 +534,55 @@ impl World {
                 modified_snapshot: Arc::clone(&snapshot),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::BlockType;
+
+    fn block_at(
+        blocks: &std::collections::HashMap<[i32; 3], BlockType>,
+    ) -> impl Fn([i32; 3]) -> BlockType + use<'_> {
+        move |p: [i32; 3]| *blocks.get(&p).unwrap_or(&BlockType::Air)
+    }
+
+    #[test]
+    fn two_adjacent_chests_form_a_pair() {
+        // Сундук на западной стороне (0,0,0) и восточный сосед (1,0,0).
+        // Для сундука (0,0,0) восточный сосед существует, западного нет,
+        // значит по правилам правая половина — сам блок.
+        let mut blocks = std::collections::HashMap::new();
+        blocks.insert([1, 0, 0], BlockType::Chest);
+        blocks.insert([0, 0, 0], BlockType::Chest);
+
+        // Для (0,0,0): сосед на востоке, dir = ccw, self_is_left = false.
+        let pair = chest_pair_with(block_at(&blocks), [0, 0, 0], BlockType::Chest).unwrap();
+        assert_eq!(pair.partner, [1, 0, 0]);
+        assert!(!pair.self_is_left);
+        // Для (1,0,0): сосед на западе, dir = cw, self_is_left = true.
+        let pair = chest_pair_with(block_at(&blocks), [1, 0, 0], BlockType::Chest).unwrap();
+        assert_eq!(pair.partner, [0, 0, 0]);
+        assert!(pair.self_is_left);
+    }
+
+    #[test]
+    fn three_chests_do_not_pair() {
+        let mut blocks = std::collections::HashMap::new();
+        blocks.insert([1, 0, 0], BlockType::Chest);
+        blocks.insert([0, 0, 0], BlockType::Chest);
+        blocks.insert([2, 0, 0], BlockType::Chest);
+        for pos in [[0, 0, 0], [1, 0, 0], [2, 0, 0]] {
+            assert!(chest_pair_with(block_at(&blocks), pos, BlockType::Chest).is_none());
+        }
+    }
+
+    #[test]
+    fn chests_with_different_orientation_do_not_pair() {
+        let mut blocks = std::collections::HashMap::new();
+        blocks.insert([1, 0, 0], BlockType::ChestNorth);
+        blocks.insert([0, 0, 0], BlockType::Chest);
+        assert!(chest_pair_with(block_at(&blocks), [0, 0, 0], BlockType::Chest).is_none());
     }
 }

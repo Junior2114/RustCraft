@@ -18,6 +18,11 @@ pub enum InteractResult {
 
 impl GameState {
     fn on_block_removed(&mut self, device: &wgpu::Device, coord: [i32; 3], seed: u32) {
+        // Разрушенная лестница выпадает предметом.
+        let removed_block = self.world.get_block(coord[0], coord[1], coord[2]);
+        if removed_block.is_ladder() {
+            self.dropped_items.spawn(removed_block, coord, seed);
+        }
         // Факел или трава на разрушенном блоке опоры выпадают предметом.
         let above = [coord[0], coord[1] + 1, coord[2]];
         let above_block = self.world.get_block(above[0], above[1], above[2]);
@@ -25,6 +30,16 @@ impl GameState {
             self.world
                 .set_block(device, above[0], above[1], above[2], BlockType::Air);
             self.dropped_items.spawn(above_block, above, seed);
+        }
+        // Лестницы, прикреплённые к разрушенному блоку, падают предметом.
+        for normal in [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]] {
+            let p = [coord[0] + normal[0], coord[1], coord[2] + normal[2]];
+            let ladder = self.world.get_block(p[0], p[1], p[2]);
+            if ladder.ladder_facing() == Some((normal[0], normal[2])) {
+                self.world
+                    .set_block(device, p[0], p[1], p[2], BlockType::Air);
+                self.dropped_items.spawn(ladder, p, seed);
+            }
         }
         if let Some(furnace) = self.furnaces.remove(&coord) {
             for stack in [furnace.input, furnace.fuel, furnace.output]
@@ -201,13 +216,24 @@ impl GameState {
         }
 
         let look_flat = self.player.camera.forward_flat();
-        let placed_block = if selected_block == BlockType::Furnace {
+        let mut placed_block = if selected_block == BlockType::Furnace {
             BlockType::furnace_facing_player(look_flat.x, look_flat.z)
         } else if selected_block == BlockType::Chest {
             BlockType::chest_facing_player(look_flat.x, look_flat.z)
         } else {
             selected_block
         };
+
+        // Как в ванильном Minecraft: если присесть и кликнуть по боку
+        // сундука, новый сундук принимает его ориентацию и может
+        // соединиться в большой.
+        if selected_block == BlockType::Chest
+            && self.player.is_sneaking
+            && hit.normal[1] == 0
+            && target_block.is_chest()
+        {
+            placed_block = target_block;
+        }
 
         // Факел и трава ставятся только на верхнюю грань твёрдой опоры.
         if selected_block.is_torch() || selected_block.is_cross_plant() {
@@ -219,11 +245,33 @@ impl GameState {
             }
         }
 
+        // Лестница крепится к горизонтальной грани твёрдого блока.
+        if selected_block.is_ladder() {
+            if hit.normal[1] != 0 || !target_block.is_collision_solid() {
+                return InteractResult::None;
+            }
+            let Some(ladder) = BlockType::ladder_for_normal(hit.normal) else {
+                return InteractResult::None;
+            };
+            placed_block = ladder;
+        }
+
         let tx = hit.block[0] + hit.normal[0];
         let ty = hit.block[1] + hit.normal[1];
         let tz = hit.block[2] + hit.normal[2];
 
         if !self.world.is_solid(tx, ty, tz) {
+            // Лестница не имеет коллизии, поэтому её можно ставить даже
+            // вплотную к себе (как в ванильном Minecraft).
+            if placed_block.is_ladder() {
+                self.player.trigger_punch();
+                self.audio
+                    .play(SoundEvent::BlockPlace(Material::of(placed_block)));
+                self.world.set_block(device, tx, ty, tz, placed_block);
+                self.hotbar.consume_selected(self.game_mode);
+                return InteractResult::None;
+            }
+
             let block_top = ty as f32 + 1.0;
             let feet_overlap = block_top - self.player.position.y;
 

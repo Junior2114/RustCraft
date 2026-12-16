@@ -58,10 +58,15 @@ pub enum TextureId {
     /// Полный атлас `normal.png` (64×64): из него собирается объёмная
     /// модель сундука с отдельной крышкой и 3D-замком.
     ChestNormal = 52,
+    /// Ванильная текстура лестницы 16×16 с прозрачными промежутками.
+    Ladder = 53,
+    /// Атласы половин большого сундука (`normal_left.png`/`normal_right.png`).
+    ChestLeft = 54,
+    ChestRight = 55,
 }
 
 impl TextureId {
-    pub const ALL: [TextureId; 53] = [
+    pub const ALL: [TextureId; 56] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -115,6 +120,9 @@ impl TextureId {
         Self::GrassSide,
         Self::ShortGrass,
         Self::ChestNormal,
+        Self::Ladder,
+        Self::ChestLeft,
+        Self::ChestRight,
     ];
 
     #[inline]
@@ -271,6 +279,20 @@ impl Assets {
                     .to_rgba8();
                 image::imageops::resize(&atlas, 256, 256, FilterType::Nearest)
             }
+            TextureId::ChestLeft => {
+                let atlas =
+                    image::load_from_memory(include_bytes!("../../textures/normal_left.png"))
+                        .expect("normal_left.png")
+                        .to_rgba8();
+                image::imageops::resize(&atlas, 256, 256, FilterType::Nearest)
+            }
+            TextureId::ChestRight => {
+                let atlas =
+                    image::load_from_memory(include_bytes!("../../textures/normal_right.png"))
+                        .expect("normal_right.png")
+                        .to_rgba8();
+                image::imageops::resize(&atlas, 256, 256, FilterType::Nearest)
+            }
             TextureId::Torch => load_raw(include_bytes!("../../textures/torch.png"), false, false),
             TextureId::TorchStick => load_raw(
                 include_bytes!("../../textures/torch_stick.png"),
@@ -282,6 +304,9 @@ impl Assets {
                 false,
                 false,
             ),
+            TextureId::Ladder => {
+                load_raw(include_bytes!("../../textures/ladder.png"), false, false)
+            }
             other => {
                 let small = Self::build_small_icon(other);
                 image::imageops::resize(&small, 256, 256, FilterType::Nearest)
@@ -551,12 +576,30 @@ impl Assets {
                 );
                 Self::render_iso_cube(&top, &front, &side)
             }
+            TextureId::ChestLeft | TextureId::ChestRight => {
+                let top =
+                    Self::load_tile(include_bytes!("../../textures/chest_top.png"), false, false);
+                let front = Self::load_tile(
+                    include_bytes!("../../textures/chest_front.png"),
+                    false,
+                    false,
+                );
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/chest_side.png"),
+                    false,
+                    false,
+                );
+                Self::render_iso_cube(&top, &front, &side)
+            }
             TextureId::Torch => Self::load_clean_sprite(include_bytes!("../../textures/torch.png")),
             TextureId::TorchStick => {
                 Self::load_clean_sprite(include_bytes!("../../textures/torch_stick.png"))
             }
             TextureId::TorchFlame => {
                 Self::load_clean_sprite(include_bytes!("../../textures/torch_flame.png"))
+            }
+            TextureId::Ladder => {
+                Self::load_clean_sprite(include_bytes!("../../textures/ladder.png"))
             }
         }
     }

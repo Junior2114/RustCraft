@@ -7,7 +7,7 @@ use crate::{
     mesh_builder::MeshBuilder,
     pipelines,
     player::CameraPerspective,
-    render::chest_model::{append_chest, INDICES_PER_CHEST, VERTICES_PER_CHEST},
+    render::chest_model::{append_chest, ChestHalf, INDICES_PER_CHEST, VERTICES_PER_CHEST},
     texture::Texture,
 };
 use glam::{Mat4, Vec3};
@@ -431,15 +431,31 @@ impl Renderer {
         visible.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
         visible.truncate(MAX_RENDERED_CHESTS);
 
+        let opened_block = game
+            .open_chest
+            .map(|coord| (coord, game.world.get_block(coord[0], coord[1], coord[2])));
+        let opened_pair = opened_block.and_then(|(coord, block)| {
+            game.world.chest_pair(coord, block).map(|pair| pair.partner)
+        });
+
         let mut count = 0usize;
         for &(pos, _) in &visible {
             let block = game.world.get_block(pos[0], pos[1], pos[2]);
-            let open = if game.open_chest == Some(pos) {
+            let pair = game.world.chest_pair(pos, block);
+            let half = pair.map(|pair| {
+                if pair.self_is_left {
+                    ChestHalf::Left
+                } else {
+                    ChestHalf::Right
+                }
+            });
+            // Крышка открывается у обеих половин большого сундука.
+            let open = if game.open_chest == Some(pos) || opened_pair == Some(pos) {
                 game.chest_open_amount
             } else {
                 0.0
             };
-            append_chest(&mut vertices, pos, block, open);
+            append_chest(&mut vertices, pos, block, open, half);
             count += 1;
         }
 
@@ -805,19 +821,83 @@ fn target_outline_bounds(game: &GameState) -> Option<(Vec3, Vec3)> {
         );
         Some((min, max))
     } else if block.is_chest() {
-        // Ванильный сундук занимает 14×14×14 пикселей, а не весь блок.
-        let min = Vec3::new(bx as f32 + 1.0 / 16.0, by as f32, bz as f32 + 1.0 / 16.0);
-        let max = Vec3::new(
-            bx as f32 + 15.0 / 16.0,
-            by as f32 + 14.0 / 16.0,
-            bz as f32 + 15.0 / 16.0,
-        );
+        // Ванильный сундук занимает 14×14×14 пикселей; у большого сундука
+        // внутренние стороны половин доходят до границы блока.
+        let pair = game.world.chest_pair([bx, by, bz], block);
+        let bounds = match pair {
+            Some(pair) => {
+                let (min_a, max_a) =
+                    chest_half_bounds([bx, by, bz], block, Some(pair.self_is_left));
+                let partner_block =
+                    game.world
+                        .get_block(pair.partner[0], pair.partner[1], pair.partner[2]);
+                let (min_b, max_b) =
+                    chest_half_bounds(pair.partner, partner_block, Some(!pair.self_is_left));
+                (min_a.min(min_b), max_a.max(max_b))
+            }
+            None => chest_half_bounds([bx, by, bz], block, None),
+        };
+        Some(bounds)
+    } else if block.is_ladder() {
+        // Ванильная лестница — плоская панель 2 пикселя у стены.
+        let facing = block.ladder_facing().unwrap_or((0, 1));
+        let mut min = Vec3::new(bx as f32, by as f32, bz as f32);
+        let mut max = min + Vec3::splat(1.0);
+        const THICK: f32 = 2.0 / 16.0;
+        if facing.1 > 0 {
+            max.z = bz as f32 + THICK;
+        } else if facing.1 < 0 {
+            min.z = bz as f32 + 1.0 - THICK;
+        } else if facing.0 > 0 {
+            max.x = bx as f32 + THICK;
+        } else {
+            min.x = bx as f32 + 1.0 - THICK;
+        }
         Some((min, max))
     } else {
         let min = Vec3::new(bx as f32, by as f32, bz as f32);
         let max = min + Vec3::splat(1.0);
         Some((min, max))
     }
+}
+
+/// Габариты одной половины сундука в мировых координатах.
+///
+/// `self_is_left = None` — одиночный сундук 14×14 пикселей. У половины
+/// сторона шва доходит до границы блока, остальные стороны врезаны на 1 px.
+fn chest_half_bounds(
+    pos: [i32; 3],
+    block: crate::block::BlockType,
+    self_is_left: Option<bool>,
+) -> (Vec3, Vec3) {
+    let mut min = Vec3::new(
+        pos[0] as f32 + 1.0 / 16.0,
+        pos[1] as f32,
+        pos[2] as f32 + 1.0 / 16.0,
+    );
+    let mut max = Vec3::new(
+        pos[0] as f32 + 15.0 / 16.0,
+        pos[1] as f32 + 14.0 / 16.0,
+        pos[2] as f32 + 15.0 / 16.0,
+    );
+    if let (Some(facing), Some(is_left)) = (block.chest_facing(), self_is_left) {
+        let seam = if is_left {
+            crate::block::rotate_cw(facing)
+        } else {
+            crate::block::rotate_ccw(facing)
+        };
+        if seam.0 > 0 {
+            max.x = pos[0] as f32 + 1.0;
+        } else if seam.0 < 0 {
+            min.x = pos[0] as f32;
+        }
+        if seam.1 > 0 {
+            max.z = pos[2] as f32 + 1.0;
+        } else if seam.1 < 0 {
+            min.z = pos[2] as f32;
+        }
+    }
+    (min, max)
 }
 
 fn push_outline_box(vertices: &mut Vec<crate::cube::Vertex>, min: Vec3, max: Vec3) {

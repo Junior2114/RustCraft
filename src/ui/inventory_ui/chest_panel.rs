@@ -1,17 +1,17 @@
 use super::{panels::InputSnapshot, slots::draw_inventory_slot};
 use crate::{
-    chest::ChestState,
+    chest::ChestView,
     items::{Inventory, ItemStack},
     ui::BlockIcons,
 };
 
-/// Панель сундука: 3 ряда по 9 слотов сверху, ниже — инвентарь игрока.
+/// Панель сундука: 3 ряда по 9 слотов (у большого — 6 рядов), ниже — инвентарь.
 /// Возвращает Y, с которого начинается сетка инвентаря игрока.
 #[allow(clippy::too_many_arguments)] // параметры отрисовки egui
 pub(super) fn draw_chest_panel(
     ui: &mut egui::Ui,
     inventory: &mut Inventory,
-    chest: &mut ChestState,
+    chest: &mut ChestView,
     icons: &BlockIcons,
     input: &InputSnapshot,
     left_pad: f32,
@@ -28,7 +28,7 @@ pub(super) fn draw_chest_panel(
     );
 
     let grid_top = top_pad + 28.0;
-    for row in 0..3 {
+    for row in 0..chest.rows {
         for col in 0..9 {
             let idx = row * 9 + col;
             let s_min = egui::pos2(
@@ -52,5 +52,5 @@ pub(super) fn draw_chest_panel(
         }
     }
 
-    grid_top + slot_size * 3.0 + 34.0
+    grid_top + slot_size * chest.rows as f32 + 34.0
 }

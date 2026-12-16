@@ -306,7 +306,48 @@ impl GpuState {
             let hotbar = &mut self.game.hotbar;
             let game_mode = self.game.game_mode;
             let mut furnace_ref = open_furnace.and_then(|coord| self.game.furnaces.get_mut(&coord));
-            let mut chest_ref = open_chest.and_then(|coord| self.game.chests.get_mut(&coord));
+
+            // Открытый сундук: если рядом стоит вторая половина, показываем
+            // единый контейнер на 54 слота. Слоты копируются сюда, а после
+            // отрисовки записываются обратно в половины.
+            let mut chest_data: Option<(crate::chest::ChestView, [i32; 3], Option<[i32; 3]>)> =
+                open_chest.and_then(|coord| {
+                    let block = self.game.world.get_block(coord[0], coord[1], coord[2]);
+                    if !block.is_chest() {
+                        return None;
+                    }
+                    let own = self.game.chests.get(&coord).cloned().unwrap_or_default();
+                    match self.game.world.chest_pair(coord, block) {
+                        Some(pair) if pair.self_is_left => {
+                            let primary = self
+                                .game
+                                .chests
+                                .get(&pair.partner)
+                                .cloned()
+                                .unwrap_or_default();
+                            Some((
+                                crate::chest::ChestView::double(&primary, &own),
+                                pair.partner,
+                                Some(coord),
+                            ))
+                        }
+                        Some(pair) => {
+                            let secondary = self
+                                .game
+                                .chests
+                                .get(&pair.partner)
+                                .cloned()
+                                .unwrap_or_default();
+                            Some((
+                                crate::chest::ChestView::double(&own, &secondary),
+                                coord,
+                                Some(pair.partner),
+                            ))
+                        }
+                        None => Some((crate::chest::ChestView::single(&own), coord, None)),
+                    }
+                });
+            let mut chest_ref = chest_data.as_mut().map(|data| &mut data.0);
             let mut portrait_info: Option<(egui::Rect, f32, f32)> = None;
             let mut close_requested = false;
             // Счётчик крафтов до отрисовки — для звука успешного крафта ниже.
@@ -335,6 +376,42 @@ impl GpuState {
                     close_requested = result.close_clicked;
                 },
             );
+
+            // Сохраняем изменения слотов обратно в половины сундука.
+            if let Some((view, primary, secondary)) = chest_data.take() {
+                let mut primary_state = crate::chest::ChestState::default();
+                if let Some(second) = secondary {
+                    let mut secondary_state = crate::chest::ChestState::default();
+                    view.write_double(&mut primary_state, &mut secondary_state);
+                    // Если половина уже разрушена, её состояние не восстанавливаем.
+                    if self
+                        .game
+                        .world
+                        .get_block(primary[0], primary[1], primary[2])
+                        .is_chest()
+                    {
+                        self.game.chests.insert(primary, primary_state);
+                    }
+                    if self
+                        .game
+                        .world
+                        .get_block(second[0], second[1], second[2])
+                        .is_chest()
+                    {
+                        self.game.chests.insert(second, secondary_state);
+                    }
+                } else {
+                    view.write_single(&mut primary_state);
+                    if self
+                        .game
+                        .world
+                        .get_block(primary[0], primary[1], primary[2])
+                        .is_chest()
+                    {
+                        self.game.chests.insert(primary, primary_state);
+                    }
+                }
+            }
 
             if close_requested {
                 action = PauseAction::CloseOverlay;

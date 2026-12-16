@@ -29,6 +29,24 @@ impl Chunk {
         h ^ (h >> 16)
     }
 
+    fn grass_hash(wx: i32, wz: i32) -> u32 {
+        let mut h = (wx as u32).wrapping_mul(2246822519) ^ (wz as u32).wrapping_mul(3266489917);
+        h = (h ^ (h >> 15)).wrapping_mul(668265263);
+        h ^ (h >> 13)
+    }
+
+    /// Плотность короткой травы: луга гуще, открытые каменистые участки реже.
+    fn short_grass_chance(wx: i32, wz: i32) -> u32 {
+        let meadow = WORLD_NOISE.perlin2d(wx as f32 * 0.045 + 13.7, wz as f32 * 0.045 - 4.1);
+        if meadow > 0.18 {
+            480
+        } else if meadow < -0.22 {
+            60
+        } else {
+            210
+        }
+    }
+
     fn is_tree_candidate(wx: i32, wz: i32) -> bool {
         if wx.abs() <= 2 && wz.abs() <= 2 {
             return false;
@@ -240,6 +258,29 @@ impl Chunk {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // 4. Короткая трава: заменяет траву на тех же поверхностях,
+        // где её плотность (из шума мира) выбирает генератор.
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                let Some(top_y) = (0..CHUNK_HEIGHT)
+                    .rev()
+                    .find(|&y| chunk.get_block(x, y, z) != BlockType::Air)
+                else {
+                    continue;
+                };
+                if top_y + 1 >= CHUNK_HEIGHT || chunk.get_block(x, top_y, z) != BlockType::Grass {
+                    continue;
+                }
+                let wx = base_wx + x as i32;
+                let wz = base_wz + z as i32;
+                if Self::grass_hash(wx, wz) % 1000 < Self::short_grass_chance(wx, wz) {
+                    // Трава заменяется короткой травой в той же ячейке:
+                    // высота у неё настраивается в медере (9..16 px).
+                    chunk.set_block(x, top_y, z, BlockType::ShortGrass);
                 }
             }
         }

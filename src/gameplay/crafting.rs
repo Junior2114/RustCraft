@@ -165,6 +165,13 @@ const SHAPED_RECIPES: &[ShapedRecipe] = &[
         result: (BlockType::Torch, 4),
         mirror: false,
     },
+    // Лестница: 7 палок (как в ванильном Minecraft) -> 3 лестницы
+    ShapedRecipe {
+        pattern: &["S S", "SSS", "S S"],
+        keys: &[('S', BlockType::Stick)],
+        result: (BlockType::Ladder, 3),
+        mirror: true,
+    },
 ];
 
 fn lookup_key(keys: &[(char, BlockType)], ch: char) -> Option<BlockType> {
@@ -422,5 +429,24 @@ mod tests {
         for block in BlockType::ALL {
             assert_eq!(BlockType::from_u8(block as u8), Some(block));
         }
+    }
+}
+
+#[cfg(test)]
+mod ladder_tests {
+    use super::*;
+
+    #[test]
+    fn crafts_ladder_from_seven_sticks() {
+        // Сетка 3x3: "S S", "SSS", "S S".
+        let mut grid = [None; 9];
+        for idx in [0, 2, 3, 4, 5, 6, 8] {
+            grid[idx] = Some(ItemStack::new(BlockType::Stick, 1));
+        }
+        let result = find_recipe_output(&grid);
+        assert_eq!(
+            result.map(|s| (s.block, s.count)),
+            Some((BlockType::Ladder, 3))
+        );
     }
 }
