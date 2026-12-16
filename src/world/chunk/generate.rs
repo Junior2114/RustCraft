@@ -262,7 +262,7 @@ impl Chunk {
             }
         }
 
-        // 4. Короткая трава: заменяет траву на тех же поверхностях,
+        // 4. Короткая трава: только на тех же поверхностях, где трава,
         // где её плотность (из шума мира) выбирает генератор.
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
@@ -275,12 +275,12 @@ impl Chunk {
                 if top_y + 1 >= CHUNK_HEIGHT || chunk.get_block(x, top_y, z) != BlockType::Grass {
                     continue;
                 }
+                // Блок травы остаётся, короткая трава растёт на него
+                // (в ячейку над поверхностью).
                 let wx = base_wx + x as i32;
                 let wz = base_wz + z as i32;
                 if Self::grass_hash(wx, wz) % 1000 < Self::short_grass_chance(wx, wz) {
-                    // Трава заменяется короткой травой в той же ячейке:
-                    // высота у неё настраивается в медере (9..16 px).
-                    chunk.set_block(x, top_y, z, BlockType::ShortGrass);
+                    chunk.set_block(x, top_y + 1, z, BlockType::ShortGrass);
                 }
             }
         }
@@ -319,5 +319,37 @@ mod tests {
         assert!(iron, "iron ore was not generated");
         assert!(gold, "gold ore was not generated");
         assert!(diamond, "diamond ore was not generated");
+    }
+
+    #[test]
+    fn short_grass_grows_on_top_of_grass_blocks() {
+        // Короткая трава должна появляться только на ячейках, где сверху
+        // блок травы, и сам блок травы должен остаться.
+        let mut found = false;
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                let chunk = Chunk::generate(cx, cz);
+                for x in 0..CHUNK_SIZE {
+                    for z in 0..CHUNK_SIZE {
+                        // Верхняя непустая ячейка.
+                        let top_y = (0..CHUNK_HEIGHT)
+                            .rev()
+                            .find(|&y| chunk.get_block(x, y, z) != BlockType::Air);
+                        if let Some(top_y) = top_y {
+                            if chunk.get_block(x, top_y, z) == BlockType::ShortGrass {
+                                found = true;
+                                // Блок под ShortGrass в той же ячейке x,z должен быть Grass.
+                                assert_eq!(
+                                    chunk.get_block(x, top_y - 1, z),
+                                    BlockType::Grass,
+                                    "ShortGrass at ({x},{top_y},{z}) without Grass below"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found, "natural short grass was not generated");
     }
 }

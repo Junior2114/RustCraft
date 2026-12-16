@@ -2,7 +2,9 @@ use crate::{assets::TextureId, block::BlockType, cube::Vertex, mesh_builder::Mes
 use glam::{Mat4, Vec3};
 
 /// Один сундук: корпус, крышка и 3D-замок — по 6 квадов каждый.
-pub const QUADS_PER_CHEST: usize = 18;
+/// Каждый квад продублирован копией с обратным порядком вершин,
+/// чтобы изнутри сундука (при открытой крышке) были видны стены.
+pub const QUADS_PER_CHEST: usize = 36;
 pub const VERTICES_PER_CHEST: usize = QUADS_PER_CHEST * 4;
 pub const INDICES_PER_CHEST: usize = QUADS_PER_CHEST * 6;
 
@@ -54,6 +56,9 @@ fn chest_yaw(block: BlockType) -> f32 {
 /// Регионы взяты из ванильной развёртки `ModelPartBuilder` с `uv(0,19)`/`uv(0,0)`;
 /// порядок граней совпадает с `MeshBuilder::push_box`: +Y, -Y, +Z, -Z, +X, -X.
 fn large_chest_uvs() -> ([[f32; 4]; 6], [[f32; 4]; 6]) {
+    // Коробка половинки: 15×10×14 (корпус), uv(0,19).
+    // Разделение полос боковых граней: -Z: 0..15, +X: 15..29,
+    // -X: 29..43, +Z: 43..58; верх/низ: 15..29 (как у одиночного сундука).
     let body = [
         rect(15.0, 19.0, 29.0, 33.0),      // +Y
         rect(15.0, 19.0, 29.0, 33.0),      // -Y
@@ -62,6 +67,7 @@ fn large_chest_uvs() -> ([[f32; 4]; 6], [[f32; 4]; 6]) {
         side_rect(15.0, 29.0, 33.0, 43.0), // +X
         side_rect(29.0, 43.0, 33.0, 43.0), // -X
     ];
+    // Крышка: 15×4×14, uv(0,0); её верх состоит из двух частей.
     let lid = [
         rect(15.0, 0.0, 29.0, 14.0),       // +Y (первая часть)
         rect(29.0, 0.0, 43.0, 14.0),       // +Y (вторая часть)
@@ -83,6 +89,35 @@ fn half_latch_uvs() -> [[f32; 4]; 6] {
         rect(0.0, 1.0, 1.0, 5.0), // +X
         rect(2.0, 1.0, 3.0, 5.0), // -X
     ]
+}
+
+/// Добавляет объёмный бокс с двусторонней отрисовкой: каждый квад
+/// (`push_box` даёт по 4 вершины на грань) продублирован копией из
+/// вершин в порядке [v1, v0, v3, v2] — это противоположный угол,
+/// поэтому пайплайн, отсекающий задние грани, всё равно отрисует
+/// и внутреннюю сторону граней (необходимо, когда крышка открыта).
+fn push_box_double(
+    vertices: &mut Vec<Vertex>,
+    transform: Mat4,
+    half: Vec3,
+    face_uvs: [[f32; 4]; 6],
+    tex_layer: u32,
+) {
+    let before = vertices.len();
+    MeshBuilder::push_box(vertices, transform, half, face_uvs, tex_layer);
+    let added = vertices.len() - before;
+    for i in (0..added).step_by(4) {
+        for &k in &[1usize, 0, 3, 2] {
+            let v = vertices[before + i + k];
+            vertices.push(Vertex {
+                position: v.position,
+                tex_coords: v.tex_coords,
+                face_id: v.face_id,
+                tex_layer: v.tex_layer,
+                uv_rect: v.uv_rect,
+            });
+        }
+    }
 }
 
 /// Добавляет объёмную модель сундука в мировых координатах.
@@ -175,7 +210,7 @@ pub fn append_chest(
         };
 
     // Корпус: 14 (или 15) ×10×14 пикселей, стоит на земле.
-    MeshBuilder::push_box(
+    push_box_double(
         vertices,
         model * Mat4::from_translation(Vec3::new(body_center_x, 5.0 / 16.0, 0.0)),
         Vec3::new(body_half_w, 5.0 / 16.0, 7.0 / 16.0),
@@ -189,7 +224,7 @@ pub fn append_chest(
     let lid_rotation = Mat4::from_translation(pivot)
         * Mat4::from_rotation_x(angle)
         * Mat4::from_translation(-pivot);
-    MeshBuilder::push_box(
+    push_box_double(
         vertices,
         model * lid_rotation * Mat4::from_translation(Vec3::new(body_center_x, 12.0 / 16.0, 0.0)),
         Vec3::new(body_half_w, 2.0 / 16.0, 7.0 / 16.0),
@@ -203,7 +238,7 @@ pub fn append_chest(
     } else {
         1.0 / 16.0
     };
-    MeshBuilder::push_box(
+    push_box_double(
         vertices,
         model
             * lid_rotation
@@ -297,7 +332,7 @@ mod tests {
 
         // Замок — последние 6 квадов; у двух половинок он сходится на шве
         // в один общий замок шириной 2 пикселя.
-        let latch = |v: &[Vertex]| bounds(&v[VERTICES_PER_CHEST - 24..]);
+        let latch = |v: &[Vertex]| bounds(&v[VERTICES_PER_CHEST - 48..]);
         let (west_latch_min, _) = latch(&west);
         let (_, east_latch_max) = latch(&east);
         assert!((west_latch_min.x - (1.0 - 1.0 / 16.0)).abs() < 1e-4);
