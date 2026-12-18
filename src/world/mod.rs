@@ -12,12 +12,13 @@ use crate::{
 };
 use glam::Vec3;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{
         mpsc::{self, Receiver, Sender},
         Arc, Mutex,
     },
     thread,
+    time::{Duration, Instant},
 };
 use wgpu::util::DeviceExt;
 
@@ -84,6 +85,52 @@ const MAX_CHUNK_WORKERS: usize = if cfg!(target_os = "android") { 4 } else { 6 }
 const MAX_IN_FLIGHT_CHUNKS: usize = if cfg!(target_os = "android") { 8 } else { 16 };
 const MAX_CHUNK_RESULTS_PER_FRAME: usize = if cfg!(target_os = "android") { 2 } else { 3 };
 const INITIAL_SYNC_CHUNKS: usize = if cfg!(target_os = "android") { 5 } else { 9 };
+/// Бюджет времени на обработку загрузок чанков и отложенных мешей за кадр.
+/// Ограничивает пики времени кадра при быстром движении по миру.
+const WORLD_UPDATE_BUDGET: Duration = if cfg!(target_os = "android") {
+    Duration::from_micros(3500)
+} else {
+    Duration::from_micros(6000)
+};
+
+/// Очередь отложенного перестроения мешей без дубликатов.
+///
+/// Позволяет размазать перестроение соседних чанков по нескольким кадрам
+/// вместо синхронного рывка при загрузке чанка или установке блока.
+#[derive(Default)]
+struct MeshRebuildQueue {
+    order: VecDeque<(i32, i32)>,
+    queued: HashSet<(i32, i32)>,
+}
+
+impl MeshRebuildQueue {
+    /// Добавляет координаты в очередь; `false`, если они уже там.
+    fn push(&mut self, cx: i32, cz: i32) -> bool {
+        if self.queued.insert((cx, cz)) {
+            self.order.push_back((cx, cz));
+            true
+        } else {
+            false
+        }
+    }
+
+    fn pop(&mut self) -> Option<(i32, i32)> {
+        let coord = self.order.pop_front()?;
+        self.queued.remove(&coord);
+        Some(coord)
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.order.is_empty()
+    }
+
+    #[cfg(test)]
+    fn clear(&mut self) {
+        self.order.clear();
+        self.queued.clear();
+    }
+}
 
 struct ChunkGenResult {
     cx: i32,
@@ -93,11 +140,46 @@ struct ChunkGenResult {
     indices: Vec<u32>,
 }
 
+/// Перебирает факелы внутри чанка в мировых координатах.
+///
+/// Индекс факелов в `World` избавляет от ежекадрового сканирования 9 чанков
+/// (почти 300 тысяч блоков) при сборе источников света и искр.
+fn for_each_chunk_torch(chunk: &Chunk, cx: i32, cz: i32, mut f: impl FnMut([i32; 3])) {
+    let base_x = cx * CHUNK_SIZE as i32;
+    let base_z = cz * CHUNK_SIZE as i32;
+    let max_y = chunk.max_surface_y.min(CHUNK_HEIGHT);
+    for y in 0..max_y {
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                if chunk.get_block(x, y, z) == BlockType::Torch {
+                    f([base_x + x as i32, y as i32, base_z + z as i32]);
+                }
+            }
+        }
+    }
+}
+
+fn add_chunk_torches(chunk: &Chunk, cx: i32, cz: i32, out: &mut HashSet<[i32; 3]>) {
+    for_each_chunk_torch(chunk, cx, cz, |pos| {
+        out.insert(pos);
+    });
+}
+
+#[cfg(test)]
+fn remove_chunk_torches(chunk: &Chunk, cx: i32, cz: i32, out: &mut HashSet<[i32; 3]>) {
+    for_each_chunk_torch(chunk, cx, cz, |pos| {
+        out.remove(&pos);
+    });
+}
+
 pub struct World {
     pub chunks: HashMap<(i32, i32), LoadedChunk>,
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
     /// Позиции сундуков для динамического рендера (их нет в мешах чанков).
     pub chest_positions: HashSet<[i32; 3]>,
+    /// Позиции факелов в загруженных чанках: используются для света и искр
+    /// без сканирования объёма чанков каждый кадр.
+    pub torch_positions: HashSet<[i32; 3]>,
     pub(super) decaying_grass: HashMap<[i32; 3], f32>,
     pub total_blocks: u32,
     last_player_chunk: Option<(i32, i32)>,
@@ -106,6 +188,7 @@ pub struct World {
     task_tx: Sender<ChunkGenTask>,
     result_rx: Receiver<ChunkGenResult>,
     in_flight: HashSet<(i32, i32)>,
+    pending_mesh_rebuilds: MeshRebuildQueue,
 }
 
 impl World {
@@ -174,6 +257,7 @@ impl World {
             chunks: HashMap::new(),
             modified_blocks,
             chest_positions,
+            torch_positions: HashSet::new(),
             decaying_grass: HashMap::new(),
             total_blocks: 0,
             last_player_chunk: None,
@@ -181,6 +265,7 @@ impl World {
             task_tx,
             result_rx,
             in_flight: HashSet::new(),
+            pending_mesh_rebuilds: MeshRebuildQueue::default(),
         }
     }
 
@@ -315,7 +400,7 @@ impl World {
 
     pub(super) fn apply_single_block(
         &mut self,
-        device: &wgpu::Device,
+        _device: &wgpu::Device,
         wx: i32,
         wy: i32,
         wz: i32,
@@ -328,6 +413,7 @@ impl World {
 
         let changed = if let Some(loaded) = self.chunks.get_mut(&(cx, cz)) {
             let old_count = loaded.chunk.solid_count;
+            let old_block = loaded.chunk.get_block(lx, wy as usize, lz);
             let ok = loaded.chunk.set_block(lx, wy as usize, lz, block);
             if ok {
                 self.total_blocks = self.total_blocks - old_count + loaded.chunk.solid_count;
@@ -337,6 +423,12 @@ impl World {
                 } else {
                     self.chest_positions.remove(&[wx, wy, wz]);
                 }
+                if old_block == BlockType::Torch {
+                    self.torch_positions.remove(&[wx, wy, wz]);
+                }
+                if block == BlockType::Torch {
+                    self.torch_positions.insert([wx, wy, wz]);
+                }
             }
             ok
         } else {
@@ -344,16 +436,17 @@ impl World {
         };
 
         if changed {
-            self.rebuild_chunk_mesh(device, cx, cz);
+            // Текущий чанк перестраиваем первым, соседей — по бюджету в update.
+            self.pending_mesh_rebuilds.push(cx, cz);
             if lx == 0 {
-                self.rebuild_chunk_mesh(device, cx - 1, cz);
+                self.pending_mesh_rebuilds.push(cx - 1, cz);
             } else if lx == CHUNK_SIZE - 1 {
-                self.rebuild_chunk_mesh(device, cx + 1, cz);
+                self.pending_mesh_rebuilds.push(cx + 1, cz);
             }
             if lz == 0 {
-                self.rebuild_chunk_mesh(device, cx, cz - 1);
+                self.pending_mesh_rebuilds.push(cx, cz - 1);
             } else if lz == CHUNK_SIZE - 1 {
-                self.rebuild_chunk_mesh(device, cx, cz + 1);
+                self.pending_mesh_rebuilds.push(cx, cz + 1);
             }
         }
     }
@@ -384,26 +477,56 @@ impl World {
         }
     }
 
+    /// Перестраивает отложенные меши, не превышая бюджет времени кадра.
+    /// Хотя бы один меш обрабатывается за вызов, чтобы очередь не застряла.
+    fn process_pending_meshes(&mut self, device: &wgpu::Device, deadline: Instant) {
+        let mut rebuilt = 0usize;
+        while let Some((cx, cz)) = self.pending_mesh_rebuilds.pop() {
+            if rebuilt > 0 && Instant::now() >= deadline {
+                // Ещё один кадр подождёт; возвращаем координаты в очередь.
+                let _ = self.pending_mesh_rebuilds.push(cx, cz);
+                break;
+            }
+            self.rebuild_chunk_mesh(device, cx, cz);
+            rebuilt += 1;
+        }
+    }
+
     pub fn update(&mut self, device: &wgpu::Device, player_pos: Vec3, render_distance: i32) {
+        let frame_start = Instant::now();
+        let budget_deadline = frame_start + WORLD_UPDATE_BUDGET;
         let center @ (pcx, pcz) = Self::world_to_chunk_coords(player_pos);
+
+        // Сначала обновляем то, что игрок только что изменил/поставил.
+        self.process_pending_meshes(device, budget_deadline);
 
         if self.last_player_chunk != Some(center) || self.last_render_distance != render_distance {
             self.last_player_chunk = Some(center);
             self.last_render_distance = render_distance;
             let mut removed_blocks = 0u32;
+            let mut removed_torches = Vec::new();
             self.chunks.retain(|&(cx, cz), loaded| {
                 let keep =
                     (cx - pcx).abs() <= render_distance && (cz - pcz).abs() <= render_distance;
                 if !keep {
                     removed_blocks += loaded.chunk.solid_count;
+                    for_each_chunk_torch(&loaded.chunk, cx, cz, |pos| {
+                        removed_torches.push(pos);
+                    });
                 }
                 keep
             });
+            for pos in removed_torches {
+                self.torch_positions.remove(&pos);
+            }
             self.total_blocks = self.total_blocks.saturating_sub(removed_blocks);
         }
 
         let mut newly_inserted = Vec::new();
-        for _ in 0..MAX_CHUNK_RESULTS_PER_FRAME {
+        for processed in 0..MAX_CHUNK_RESULTS_PER_FRAME {
+            if processed > 0 && Instant::now() >= budget_deadline {
+                break;
+            }
             let Ok(mut res) = self.result_rx.try_recv() else {
                 break;
             };
@@ -447,6 +570,7 @@ impl World {
             };
 
             self.total_blocks += res.chunk.solid_count;
+            add_chunk_torches(&res.chunk, res.cx, res.cz, &mut self.torch_positions);
             self.chunks.insert(
                 (res.cx, res.cz),
                 LoadedChunk {
@@ -468,10 +592,17 @@ impl World {
                     }
                 }
             }
-            for (ncx, ncz) in neighbors_to_rebuild {
-                self.rebuild_chunk_mesh(device, ncx, ncz);
+            // Соседние меши ставим в очередь: они перестроятся по бюджету
+            // в ближайших кадрах, без длинного рывка в текущем.
+            let mut neighbors: Vec<(i32, i32)> = neighbors_to_rebuild.into_iter().collect();
+            neighbors.sort_unstable_by_key(|&(cx, cz)| {
+                (cx - pcx) * (cx - pcx) + (cz - pcz) * (cz - pcz)
+            });
+            for (ncx, ncz) in neighbors {
+                self.pending_mesh_rebuilds.push(ncx, ncz);
             }
         }
+        self.process_pending_meshes(device, budget_deadline);
 
         // Очередь уже заполнена — не сканируем и не сортируем квадрат чанков
         // каждый кадр (на телефоне это заметная лишняя работа).
@@ -497,7 +628,10 @@ impl World {
         missing.sort_unstable_by_key(|&(dist_sq, _)| dist_sq);
 
         if self.chunks.is_empty() {
-            for (_, (cx, cz)) in missing.iter().take(INITIAL_SYNC_CHUNKS) {
+            for (generated, (_, (cx, cz))) in missing.iter().take(INITIAL_SYNC_CHUNKS).enumerate() {
+                if generated > 0 && Instant::now() >= budget_deadline {
+                    break;
+                }
                 let mut chunk = Chunk::generate(*cx, *cz);
                 let base_wx = *cx * CHUNK_SIZE as i32;
                 let base_wz = *cz * CHUNK_SIZE as i32;
@@ -520,6 +654,7 @@ impl World {
                     &self.modified_blocks,
                 );
                 self.total_blocks += chunk.solid_count;
+                add_chunk_torches(&chunk, *cx, *cz, &mut self.torch_positions);
                 self.chunks.insert(
                     (*cx, *cz),
                     LoadedChunk {
@@ -558,6 +693,41 @@ mod tests {
         blocks: &std::collections::HashMap<[i32; 3], BlockType>,
     ) -> impl Fn([i32; 3]) -> BlockType + use<'_> {
         move |p: [i32; 3]| *blocks.get(&p).unwrap_or(&BlockType::Air)
+    }
+
+    #[test]
+    fn torch_index_finds_only_torches_in_chunk() {
+        let cx = -2;
+        let cz = 3;
+        let mut chunk = Chunk::generate(cx, cz);
+        chunk.set_block(4, 90, 7, BlockType::Torch);
+        chunk.set_block(5, 90, 7, BlockType::Torch);
+        chunk.set_block(5, 90, 7, BlockType::Air);
+        let mut found = HashSet::new();
+        add_chunk_torches(&chunk, cx, cz, &mut found);
+        let expected = [cx * CHUNK_SIZE as i32 + 4, 90, cz * CHUNK_SIZE as i32 + 7];
+        assert_eq!(found.len(), 1);
+        assert!(found.contains(&expected));
+        remove_chunk_torches(&chunk, cx, cz, &mut found);
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn mesh_rebuild_queue_deduplicates_and_keeps_order() {
+        let mut queue = MeshRebuildQueue::default();
+        assert!(queue.is_empty());
+        assert!(queue.push(1, 2));
+        assert!(!queue.push(1, 2));
+        assert!(queue.push(3, 4));
+        assert_eq!(queue.pop(), Some((1, 2)));
+        assert!(queue.push(1, 2));
+        assert_eq!(queue.pop(), Some((3, 4)));
+        assert_eq!(queue.pop(), Some((1, 2)));
+        assert_eq!(queue.pop(), None);
+        assert!(queue.is_empty());
+        queue.push(5, 6);
+        queue.clear();
+        assert!(queue.is_empty());
     }
 
     #[test]

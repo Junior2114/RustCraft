@@ -165,6 +165,44 @@ impl Camera {
         (sun_dir, daylight)
     }
 
+    /// Матрица теневого прохода вокруг игрока.
+    ///
+    /// На Android ортопроекция уже (48 блоков вместо 64), поэтому теневой
+    /// растр занимает меньше чанков и не тратит бумагу на дальние углы.
+    pub fn build_light_view_proj(&self, time_of_day: f32, shadow_resolution: u32) -> Mat4 {
+        let (sun_dir, _) = Self::sun_direction_and_daylight(time_of_day);
+        let active_light_dir = if sun_dir.y > -0.1 {
+            sun_dir
+        } else {
+            let mut moon_dir = -sun_dir;
+            moon_dir.y = moon_dir.y.max(0.25);
+            moon_dir.normalize()
+        };
+        let shadow_radius = if cfg!(target_os = "android") {
+            48.0_f32
+        } else {
+            64.0_f32
+        };
+        let res = shadow_resolution.max(512) as f32;
+        let texel_size = (shadow_radius * 2.0) / res;
+
+        let center_x = (self.position.x / texel_size).floor() * texel_size;
+        let center_z = (self.position.z / texel_size).floor() * texel_size;
+        let shadow_target = Vec3::new(center_x, 20.0, center_z);
+
+        let light_pos = shadow_target + active_light_dir * 120.0;
+        let light_view = glam::camera::rh::view::look_at_mat4(light_pos, shadow_target, Vec3::Y);
+        let light_proj = glam::camera::rh::proj::directx::orthographic(
+            -shadow_radius,
+            shadow_radius,
+            -shadow_radius,
+            shadow_radius,
+            1.0,
+            260.0,
+        );
+        light_proj * light_view
+    }
+
     pub fn build_sky_uniform(
         &self,
         elapsed_time: f32,
@@ -197,35 +235,10 @@ impl Camera {
         let fog_start = (fog_end * 0.65).max(12.0);
 
         let (sun_dir, daylight) = Self::sun_direction_and_daylight(time_of_day);
-        let active_light_dir = if sun_dir.y > -0.1 {
-            sun_dir
-        } else {
-            let mut moon_dir = -sun_dir;
-            moon_dir.y = moon_dir.y.max(0.25);
-            moon_dir.normalize()
-        };
 
         let light_view_proj = if shadows_enabled {
-            let shadow_radius = 64.0f32;
-            let res = shadow_resolution.max(512) as f32;
-            let texel_size = (shadow_radius * 2.0) / res;
-
-            let center_x = (self.position.x / texel_size).floor() * texel_size;
-            let center_z = (self.position.z / texel_size).floor() * texel_size;
-            let shadow_target = Vec3::new(center_x, 20.0, center_z);
-
-            let light_pos = shadow_target + active_light_dir * 120.0;
-            let light_view =
-                glam::camera::rh::view::look_at_mat4(light_pos, shadow_target, Vec3::Y);
-            let light_proj = glam::camera::rh::proj::directx::orthographic(
-                -shadow_radius,
-                shadow_radius,
-                -shadow_radius,
-                shadow_radius,
-                1.0,
-                260.0,
-            );
-            (light_proj * light_view).to_cols_array_2d()
+            self.build_light_view_proj(time_of_day, shadow_resolution)
+                .to_cols_array_2d()
         } else {
             Mat4::IDENTITY.to_cols_array_2d()
         };

@@ -64,6 +64,13 @@ impl Chunk {
         let base_wx = chunk_x * CHUNK_SIZE as i32;
         let base_wz = chunk_z * CHUNK_SIZE as i32;
         let max_y = self.max_surface_y.min(CHUNK_HEIGHT);
+        // Один буфер маски на все шесть проходов вместо шести аллокаций.
+        let mut mask = vec![BlockType::Air; (CHUNK_SIZE * max_y).max(CHUNK_SIZE * CHUNK_SIZE)];
+        // Растения, факелы и лестницы собираются во время первого прохода,
+        // чтобы не сканировать объём чанка ещё три раза.
+        let mut cross_blocks: Vec<(i32, i32, i32)> = Vec::new();
+        let mut torch_blocks: Vec<(i32, i32, i32)> = Vec::new();
+        let mut ladder_blocks: Vec<(i32, i32, i32)> = Vec::new();
 
         let check_neighbor = |lx: i32, ly: i32, lz: i32| -> bool {
             if (lx as u32) < CHUNK_SIZE as u32
@@ -83,13 +90,21 @@ impl Chunk {
         // 1. ВЕРХ (+Y, face_idx = 0) и НИЗ (-Y, face_idx = 1)
         for face_idx in 0..=1 {
             let dy = if face_idx == 0 { 1 } else { -1 };
-            let mut mask = [BlockType::Air; CHUNK_SIZE * CHUNK_SIZE];
 
             for y in 0..max_y {
                 let mut has_any = false;
                 for z in 0..CHUNK_SIZE {
                     for x in 0..CHUNK_SIZE {
                         let block = self.get_block(x, y, z);
+                        if face_idx == 0 {
+                            if block.is_cross_plant() {
+                                cross_blocks.push((x as i32, y as i32, z as i32));
+                            } else if block == BlockType::Torch {
+                                torch_blocks.push((x as i32, y as i32, z as i32));
+                            } else if block.is_ladder() {
+                                ladder_blocks.push((x as i32, y as i32, z as i32));
+                            }
+                        }
                         if block != BlockType::Air
                             && !block.is_torch()
                             && !block.is_cross_plant()
@@ -181,7 +196,6 @@ impl Chunk {
         // 2. ПЕРЕД (+Z, face_idx = 2) и ЗАД (-Z, face_idx = 3)
         for face_idx in 2..=3 {
             let dz = if face_idx == 2 { 1 } else { -1 };
-            let mut mask = vec![BlockType::Air; CHUNK_SIZE * max_y];
 
             for z in 0..CHUNK_SIZE {
                 let mut has_any = false;
@@ -280,7 +294,6 @@ impl Chunk {
         // 3. ПРАВО (+X, face_idx = 4) и ЛЕВО (-X, face_idx = 5)
         for face_idx in 4..=5 {
             let dx = if face_idx == 4 { 1 } else { -1 };
-            let mut mask = vec![BlockType::Air; CHUNK_SIZE * max_y];
 
             for x in 0..CHUNK_SIZE {
                 let mut has_any = false;
@@ -378,57 +391,26 @@ impl Chunk {
 
         // 4. РАСТЕНИЯ-КРЕСТ (короткая трава): две скрещённые плоскости
         // с alpha-cutout и двусторонней видимостью.
-        for y in 0..max_y {
-            for z in 0..CHUNK_SIZE {
-                for x in 0..CHUNK_SIZE {
-                    let block = self.get_block(x, y, z);
-                    if block.is_cross_plant() {
-                        Self::emit_cross_plant(
-                            &mut vertices,
-                            &mut indices,
-                            base_wx + x as i32,
-                            y as i32,
-                            base_wz + z as i32,
-                        );
-                    }
-                }
-            }
+        for (x, y, z) in cross_blocks {
+            Self::emit_cross_plant(&mut vertices, &mut indices, base_wx + x, y, base_wz + z);
         }
 
         // 5. ФАКЕЛЫ: объёмная 3D-геометрия (2×10×2 пикселя, как в Minecraft)
-        for y in 0..max_y {
-            for z in 0..CHUNK_SIZE {
-                for x in 0..CHUNK_SIZE {
-                    if self.get_block(x, y, z) == BlockType::Torch {
-                        Self::emit_torch(
-                            &mut vertices,
-                            &mut indices,
-                            base_wx + x as i32,
-                            y as i32,
-                            base_wz + z as i32,
-                        );
-                    }
-                }
-            }
+        for (x, y, z) in torch_blocks {
+            Self::emit_torch(&mut vertices, &mut indices, base_wx + x, y, base_wz + z);
         }
 
         // 6. ЛЕСТНИЦЫ: плоская панель у стены, видимая с обеих сторон.
-        for y in 0..max_y {
-            for z in 0..CHUNK_SIZE {
-                for x in 0..CHUNK_SIZE {
-                    let block = self.get_block(x, y, z);
-                    if block.is_ladder() {
-                        Self::emit_ladder(
-                            &mut vertices,
-                            &mut indices,
-                            base_wx + x as i32,
-                            y as i32,
-                            base_wz + z as i32,
-                            block,
-                        );
-                    }
-                }
-            }
+        for (x, y, z) in ladder_blocks {
+            let block = self.get_block(x as usize, y as usize, z as usize);
+            Self::emit_ladder(
+                &mut vertices,
+                &mut indices,
+                base_wx + x,
+                y,
+                base_wz + z,
+                block,
+            );
         }
 
         (vertices, indices)

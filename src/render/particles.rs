@@ -2,7 +2,13 @@ use crate::{assets::TextureId, block::BlockType, cube::Vertex, world::World};
 use glam::Vec3;
 use wgpu::util::DeviceExt;
 
-const MAX_PARTICLES: usize = 512;
+/// На Android меньше частиц: вдвое меньше вершин пишется в буфер и
+/// обрабатывается на CPU/GPU каждый кадр.
+const MAX_PARTICLES: usize = if cfg!(target_os = "android") {
+    256
+} else {
+    512
+};
 
 struct BlockParticle {
     pos: Vec3,
@@ -21,6 +27,8 @@ pub struct ParticleSystem {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub num_indices: u32,
+    /// Переиспользуемый буфер вершин кадра (без аллокаций в `update`).
+    scratch_vertices: Vec<Vertex>,
 }
 
 impl ParticleSystem {
@@ -51,6 +59,7 @@ impl ParticleSystem {
             vertex_buffer,
             index_buffer,
             num_indices: 0,
+            scratch_vertices: Vec::with_capacity(MAX_PARTICLES * 24),
         }
     }
 
@@ -282,7 +291,8 @@ impl ParticleSystem {
             i += 1;
         }
 
-        let mut vertices = Vec::with_capacity(self.particles.len() * 24);
+        let mut vertices = std::mem::take(&mut self.scratch_vertices);
+        vertices.clear();
         let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
 
         for p in &self.particles {
@@ -364,5 +374,6 @@ impl ParticleSystem {
         if !vertices.is_empty() {
             queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
         }
+        self.scratch_vertices = vertices;
     }
 }

@@ -153,9 +153,13 @@ impl Chunk {
                 let wz = base_wz + z as i32;
                 let (target_h, squash) = WORLD_NOISE.column_terrain_params(wx, wz);
 
+                // Выше этой границы шум гарантированно даёт воздух (та же
+                // оценка используется в `terrain_height`), поэтому не крутим
+                // десятки пустых слоёв с шумом на каждый столбец чанка.
+                let max_y = (target_h as i32 + 18).min(CHUNK_HEIGHT as i32 - 2);
                 let mut air_above = 10u32;
-                for y in (0..CHUNK_HEIGHT).rev() {
-                    let wy = y as i32;
+                for y in (0..=max_y).rev() {
+                    let wy = y;
                     if !WORLD_NOISE.is_solid_3d(wx, wy, wz, target_h, squash) {
                         air_above += 1;
                         continue;
@@ -169,7 +173,7 @@ impl Chunk {
                         BlockType::Stone
                     };
 
-                    chunk.set_block(x, y, z, block);
+                    chunk.set_block(x, y as usize, z, block);
                     air_above = 0;
                 }
             }

@@ -120,6 +120,11 @@ pub struct Renderer {
     chest_vertex_buffer: wgpu::Buffer,
     chest_index_buffer: wgpu::Buffer,
     chest_num_indices: Cell<u32>,
+
+    // Переиспользуемые буферы кадра: не выделяют память каждый кадр.
+    outline_scratch: Vec<crate::cube::Vertex>,
+    chest_scratch: Vec<crate::cube::Vertex>,
+    visible_chests_scratch: Vec<([i32; 3], f32)>,
 }
 
 impl Renderer {
@@ -351,6 +356,9 @@ impl Renderer {
             chest_vertex_buffer,
             chest_index_buffer,
             chest_num_indices: Cell::new(0),
+            outline_scratch: Vec::with_capacity(MAX_OUTLINE_VERTICES),
+            chest_scratch: Vec::with_capacity(MAX_RENDERED_CHESTS * VERTICES_PER_CHEST),
+            visible_chests_scratch: Vec::with_capacity(MAX_RENDERED_CHESTS),
         }
     }
 
@@ -381,7 +389,7 @@ impl Renderer {
         });
     }
 
-    pub fn sync_uniforms(&self, queue: &wgpu::Queue, game: &GameState) {
+    pub fn sync_uniforms(&mut self, queue: &wgpu::Queue, game: &GameState) {
         let sky_uniform = game.player.camera.build_sky_uniform(
             game.elapsed_time,
             game.time_of_day,
@@ -406,34 +414,34 @@ impl Renderer {
 
     /// Собирает меши всех сундуков рядом с игроком. Крышка открытого
     /// сундука поворачивается вокруг заднего ребра, замок движется с ней.
-    fn update_chests(&self, queue: &wgpu::Queue, game: &GameState) {
-        let mut vertices = Vec::with_capacity(MAX_RENDERED_CHESTS * VERTICES_PER_CHEST);
+    fn update_chests(&mut self, queue: &wgpu::Queue, game: &GameState) {
+        if game.world.chest_positions.is_empty() {
+            self.chest_num_indices.set(0);
+            return;
+        }
         let player = game.player.position;
         let max_distance = game.settings.render_distance as f32 * CHUNK_SIZE as f32 + 24.0;
         let max_distance_sq = max_distance * max_distance;
 
+        let mut visible = std::mem::take(&mut self.visible_chests_scratch);
+        visible.clear();
         // Ближайшие сундуки важнее: при переполнении буфера отбрасываем дальние,
         // а не случайные (порядок HashSet не определён).
-        let mut visible: Vec<([i32; 3], f32)> = game
-            .world
-            .chest_positions
-            .iter()
-            .filter_map(|&pos| {
-                let center = Vec3::new(pos[0] as f32 + 0.5, pos[1] as f32, pos[2] as f32 + 0.5);
-                let dist_sq = center.distance_squared(player);
-                if dist_sq > max_distance_sq {
-                    return None;
-                }
-                let (cx, cz) = crate::world::World::world_to_chunk_coords(center);
-                if !game.world.chunks.contains_key(&(cx, cz)) {
-                    return None;
-                }
-                game.world
-                    .get_block(pos[0], pos[1], pos[2])
-                    .is_chest()
-                    .then_some((pos, dist_sq))
-            })
-            .collect();
+        visible.extend(game.world.chest_positions.iter().filter_map(|&pos| {
+            let center = Vec3::new(pos[0] as f32 + 0.5, pos[1] as f32, pos[2] as f32 + 0.5);
+            let dist_sq = center.distance_squared(player);
+            if dist_sq > max_distance_sq {
+                return None;
+            }
+            let (cx, cz) = crate::world::World::world_to_chunk_coords(center);
+            if !game.world.chunks.contains_key(&(cx, cz)) {
+                return None;
+            }
+            game.world
+                .get_block(pos[0], pos[1], pos[2])
+                .is_chest()
+                .then_some((pos, dist_sq))
+        }));
         visible.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
         visible.truncate(MAX_RENDERED_CHESTS);
 
@@ -446,6 +454,8 @@ impl Renderer {
             game.world.chest_pair(coord, block).map(|pair| pair.partner)
         });
 
+        let mut vertices = std::mem::take(&mut self.chest_scratch);
+        vertices.clear();
         let mut count = 0usize;
         for &(pos, _) in &visible {
             let block = game.world.get_block(pos[0], pos[1], pos[2]);
@@ -476,12 +486,15 @@ impl Renderer {
                 bytemuck::cast_slice(&vertices),
             );
         }
+        self.chest_scratch = vertices;
+        self.visible_chests_scratch = visible;
     }
 
     /// Строит подсвеченный контур блока под прицелом (у факела — по его
     /// 3D-габаритам, у остальных блоков — по кубу 1×1×1).
-    fn update_target_outline(&self, queue: &wgpu::Queue, game: &GameState) {
-        let mut vertices: Vec<crate::cube::Vertex> = Vec::with_capacity(MAX_OUTLINE_VERTICES);
+    fn update_target_outline(&mut self, queue: &wgpu::Queue, game: &GameState) {
+        let mut vertices = std::mem::take(&mut self.outline_scratch);
+        vertices.clear();
         if let Some((min, max)) = target_outline_bounds(game) {
             let lo = min - Vec3::splat(OUTLINE_PADDING);
             let hi = max + Vec3::splat(OUTLINE_PADDING);
@@ -514,6 +527,7 @@ impl Renderer {
                 bytemuck::cast_slice(&vertices),
             );
         }
+        self.outline_scratch = vertices;
     }
 
     pub fn render_world(
@@ -545,17 +559,35 @@ impl Renderer {
             shadow_pass.set_pipeline(&self.shadow_pipeline);
             shadow_pass.set_bind_group(0, &self.shadow_light_bind_group, &[]);
 
+            // Отсекаем чанки по пирамиде видимости источника света: в теневой
+            // проход попадают только те, что реально отбрасывают тень.
+            let shadow_matrix = game
+                .player
+                .camera
+                .build_light_view_proj(game.time_of_day, game.settings.shadow_resolution);
+            let shadow_frustum = Frustum::from_matrix(shadow_matrix);
             let (pcx, pcz) = crate::world::World::world_to_chunk_coords(game.player.position);
             for (&(cx, cz), loaded) in &game.world.chunks {
                 if (cx - pcx).abs() > 4 || (cz - pcz).abs() > 4 {
                     continue;
                 }
-                if loaded.num_indices > 0 {
-                    shadow_pass.set_vertex_buffer(0, loaded.vertex_buffer.slice(..));
-                    shadow_pass
-                        .set_index_buffer(loaded.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    shadow_pass.draw_indexed(0..loaded.num_indices, 0, 0..1);
+                if loaded.num_indices == 0 {
+                    continue;
                 }
+                let min = Vec3::new(
+                    cx as f32 * CHUNK_SIZE as f32,
+                    0.0,
+                    cz as f32 * CHUNK_SIZE as f32,
+                );
+                let max =
+                    min + Vec3::new(CHUNK_SIZE as f32, CHUNK_HEIGHT as f32, CHUNK_SIZE as f32);
+                if !shadow_frustum.intersects_aabb(min, max) {
+                    continue;
+                }
+                shadow_pass.set_vertex_buffer(0, loaded.vertex_buffer.slice(..));
+                shadow_pass
+                    .set_index_buffer(loaded.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                shadow_pass.draw_indexed(0..loaded.num_indices, 0, 0..1);
             }
 
             let chest_indices = self.chest_num_indices.get();

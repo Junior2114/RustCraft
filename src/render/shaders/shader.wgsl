@@ -84,8 +84,20 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 
-    let tiled_uv = mix(in.uv_rect.xy, in.uv_rect.zw, fract(in.tex_coords));
-    let tex_color = textureSample(t_diffuse, s_diffuse, tiled_uv, i32(in.tex_layer));
+    // Градиенты считаем от целых `tex_coords`, а не от `fract()`: иначе на
+    // швах жадных квадов производная скачет и мип выбирается неверно.
+    let uv_span = in.uv_rect.zw - in.uv_rect.xy;
+    let tiled_uv = in.uv_rect.xy + fract(in.tex_coords) * uv_span;
+    let ddx = dpdx(in.tex_coords) * uv_span;
+    let ddy = dpdy(in.tex_coords) * uv_span;
+    let tex_color = textureSampleGrad(
+        t_diffuse,
+        s_diffuse,
+        tiled_uv,
+        i32(in.tex_layer),
+        ddx,
+        ddy,
+    );
     if (tex_color.a < 0.5) {
         discard;
     }

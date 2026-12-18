@@ -1,5 +1,101 @@
 use crate::assets::Assets;
 
+/// Размер стороны тайла в массиве текстур блоков.
+const BLOCK_TEXTURE_SIZE: u32 = 256;
+/// 256 → 128 → … → 1: полная цепочка мип-уровней для одного тайла.
+const BLOCK_MIP_LEVELS: u32 = 9;
+
+/// Усредняет 2×2 пикселя в один (box-фильтр) для следующего мип-уровня.
+fn downsample_mip(src: &[u8], src_size: u32) -> Vec<u8> {
+    let dst_size = (src_size / 2).max(1);
+    let src_size_usize = src_size as usize;
+    let mut out = vec![0u8; (dst_size * dst_size * 4) as usize];
+    for y in 0..dst_size {
+        for x in 0..dst_size {
+            let mut acc = [0u32; 4];
+            for dy in 0..2 {
+                for dx in 0..2 {
+                    let sx = ((x * 2 + dx).min(src_size - 1)) as usize;
+                    let sy = ((y * 2 + dy).min(src_size - 1)) as usize;
+                    let idx = (sy * src_size_usize + sx) * 4;
+                    for c in 0..4 {
+                        acc[c] += src[idx + c] as u32;
+                    }
+                }
+            }
+            let o = ((y * dst_size + x) * 4) as usize;
+            for c in 0..4 {
+                out[o + c] = (acc[c] / 4) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Загружает один мип-уровень одного слоя, выравнивая строки под wgpu.
+fn write_mip_layer(
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    layer: u32,
+    mip_level: u32,
+    size: u32,
+    rgba: &[u8],
+) {
+    let row_bytes = (size * 4) as usize;
+    let padded_row = row_bytes.div_ceil(256) * 256;
+    let extent = wgpu::Extent3d {
+        width: size,
+        height: size,
+        depth_or_array_layers: 1,
+    };
+    if padded_row == row_bytes {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row_bytes as u32),
+                rows_per_image: Some(size),
+            },
+            extent,
+        );
+    } else {
+        let mut padded = vec![0u8; padded_row * size as usize];
+        for y in 0..size as usize {
+            padded[y * padded_row..y * padded_row + row_bytes]
+                .copy_from_slice(&rgba[y * row_bytes..(y + 1) * row_bytes]);
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level,
+                origin: wgpu::Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: layer,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &padded,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_row as u32),
+                rows_per_image: Some(size),
+            },
+            extent,
+        );
+    }
+}
+
 pub struct Texture {
     pub bind_group: wgpu::BindGroup,
 }
@@ -38,8 +134,8 @@ impl Texture {
         layout: &wgpu::BindGroupLayout,
         label: &str,
     ) -> Self {
-        let target_w = 256u32;
-        let target_h = 256u32;
+        let target_w = BLOCK_TEXTURE_SIZE;
+        let target_h = BLOCK_TEXTURE_SIZE;
         let layer_count = assets.gpu_layers.len() as u32;
 
         let size = wgpu::Extent3d {
@@ -51,7 +147,7 @@ impl Texture {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size,
-            mip_level_count: 1,
+            mip_level_count: BLOCK_MIP_LEVELS,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -59,30 +155,43 @@ impl Texture {
             view_formats: &[],
         });
 
+        // Уровень 0 — исходные тайлы; остальные мипы строим box-фильтром,
+        // чтобы дальние блоки брали готовый уменьшенный уровень и не грузили
+        // кэш текстур полным 256×256 каждым фрагментом.
         for (layer_idx, rgba) in assets.gpu_layers.iter().enumerate() {
-            queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d {
-                        x: 0,
-                        y: 0,
-                        z: layer_idx as u32,
-                    },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(4 * target_w),
-                    rows_per_image: Some(target_h),
-                },
-                wgpu::Extent3d {
-                    width: target_w,
-                    height: target_h,
-                    depth_or_array_layers: 1,
-                },
+            write_mip_layer(
+                queue,
+                &texture,
+                layer_idx as u32,
+                0,
+                target_w,
+                rgba.as_raw(),
             );
+        }
+        let mut prev_level: Vec<Vec<u8>> = Vec::new();
+        let mut prev_size = target_w;
+        for mip_level in 1..BLOCK_MIP_LEVELS {
+            let next_size = (prev_size / 2).max(1);
+            let mut next_level = Vec::with_capacity(assets.gpu_layers.len());
+            for (layer_idx, rgba) in assets.gpu_layers.iter().enumerate() {
+                let source: &[u8] = if mip_level == 1 {
+                    rgba.as_raw()
+                } else {
+                    &prev_level[layer_idx]
+                };
+                let data = downsample_mip(source, prev_size);
+                write_mip_layer(
+                    queue,
+                    &texture,
+                    layer_idx as u32,
+                    mip_level,
+                    next_size,
+                    &data,
+                );
+                next_level.push(data);
+            }
+            prev_level = next_level;
+            prev_size = next_size;
         }
 
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -141,5 +250,21 @@ impl Texture {
         };
         let texture = device.create_texture(&desc);
         texture.create_view(&wgpu::TextureViewDescriptor::default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mip_downsample_averages_pixels_and_halves_size() {
+        let src = vec![
+            0, 0, 0, 0, 100, 0, 0, 0, // верхний ряд: два пикселя
+            0, 200, 0, 0, 0, 0, 255, 0, // нижний ряд
+        ];
+        let dst = downsample_mip(&src, 2);
+        assert_eq!(dst.len(), 4);
+        assert_eq!(dst, vec![25, 50, 63, 0]);
     }
 }

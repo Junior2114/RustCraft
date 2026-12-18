@@ -1029,6 +1029,19 @@ mod tests {
     }
 
     #[test]
+    fn shader_compiles_and_validates() {
+        let shader = include_str!("shaders/shader.wgsl");
+        let module = wgpu::naga::front::wgsl::parse_str(shader).expect("WGSL-шейдер не парсится");
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("WGSL-шейдер не проходит валидацию");
+    }
+
+    #[test]
     fn leaves_with_apple_icon_is_a_nonempty_iso_block() {
         let icon = Assets::build_small_icon(TextureId::LeavesApple);
         assert_eq!(icon.dimensions(), (32, 32));

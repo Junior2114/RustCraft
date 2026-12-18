@@ -5,10 +5,7 @@
 //! достаточно добавить функцию-кандидат и вызвать её из `collect_point_lights`.
 
 use super::game::GameState;
-use crate::{
-    block::BlockType,
-    lighting::{PointLight, PointLightSet, MAX_POINT_LIGHTS},
-};
+use crate::lighting::{PointLight, PointLightSet, MAX_POINT_LIGHTS};
 use glam::Vec3;
 
 /// Радиус, в котором заметен свет печи.
@@ -23,62 +20,73 @@ fn furnace_center([x, y, z]: [i32; 3]) -> Vec3 {
     Vec3::new(x as f32 + 0.5, y as f32 + 0.55, z as f32 + 0.5)
 }
 
+#[derive(Clone, Copy)]
+enum LightKind {
+    Furnace([i32; 3]),
+    Torch([i32; 3]),
+}
+
+/// Держит `MAX_POINT_LIGHTS` ближайших кандидатов в отсортированном массиве
+/// без выделения памяти в куче каждый кадр.
+fn consider_nearest(
+    best: &mut [(f32, LightKind); MAX_POINT_LIGHTS],
+    count: &mut usize,
+    d2: f32,
+    kind: LightKind,
+) {
+    let mut insert_at = if *count < MAX_POINT_LIGHTS {
+        let idx = *count;
+        *count += 1;
+        idx
+    } else if d2 < best[MAX_POINT_LIGHTS - 1].0 {
+        MAX_POINT_LIGHTS - 1
+    } else {
+        return;
+    };
+    best[insert_at] = (d2, kind);
+    while insert_at > 0 && best[insert_at].0 < best[insert_at - 1].0 {
+        best.swap(insert_at, insert_at - 1);
+        insert_at -= 1;
+    }
+}
+
 impl GameState {
     /// Собирает активные источники света вокруг игрока.
     ///
-    /// Печи сортируются по расстоянию, поэтому при большом количестве
-    /// источников в кадр попадают самые близкие. Небольшая пульсация
-    /// интенсивности имитирует живое пламя.
+    /// Печи и факелы выбираются по расстоянию из пространственного индекса
+    /// факелов, поэтому в кадр попадают самые близкие источники. Небольшая
+    /// пульсация интенсивности имитирует живое пламя.
     pub fn collect_point_lights(&self) -> PointLightSet {
         let eye = self.player.eye_position();
         let max_dist_sq = MAX_FURNACE_DISTANCE * MAX_FURNACE_DISTANCE;
-        #[derive(Clone, Copy)]
-        enum LightKind {
-            Furnace([i32; 3]),
-            Torch([i32; 3]),
-        }
-        let mut candidates: Vec<(f32, LightKind)> = Vec::new();
+        let empty_candidate = (f32::INFINITY, LightKind::Furnace([0, 0, 0]));
+        let mut best = [empty_candidate; MAX_POINT_LIGHTS];
+        let mut count = 0usize;
+
         for (&coord, furnace) in self.furnaces.iter() {
             if !furnace.is_burning() {
                 continue;
             }
             let d2 = eye.distance_squared(furnace_center(coord));
             if d2 <= max_dist_sq {
-                candidates.push((d2, LightKind::Furnace(coord)));
+                consider_nearest(&mut best, &mut count, d2, LightKind::Furnace(coord));
             }
         }
-        let pcx = (self.player.position.x.floor() as i32).div_euclid(16);
-        let pcz = (self.player.position.z.floor() as i32).div_euclid(16);
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let Some(loaded) = self.world.chunks.get(&(pcx + dx, pcz + dz)) else {
-                    continue;
-                };
-                let base_x = (pcx + dx) * 16;
-                let base_z = (pcz + dz) * 16;
-                for y in 0..crate::chunk::CHUNK_HEIGHT {
-                    for z in 0..16usize {
-                        for x in 0..16usize {
-                            if loaded.chunk.get_block(x, y, z) == BlockType::Torch {
-                                let coord = [base_x + x as i32, y as i32, base_z + z as i32];
-                                let c = Vec3::new(
-                                    coord[0] as f32 + 0.5,
-                                    coord[1] as f32 + 0.85,
-                                    coord[2] as f32 + 0.5,
-                                );
-                                let d2 = eye.distance_squared(c);
-                                if d2 <= max_dist_sq {
-                                    candidates.push((d2, LightKind::Torch(coord)));
-                                }
-                            }
-                        }
-                    }
-                }
+        for &coord in self.world.torch_positions.iter() {
+            let center = Vec3::new(
+                coord[0] as f32 + 0.5,
+                coord[1] as f32 + 0.85,
+                coord[2] as f32 + 0.5,
+            );
+            let d2 = eye.distance_squared(center);
+            if d2 <= max_dist_sq {
+                consider_nearest(&mut best, &mut count, d2, LightKind::Torch(coord));
             }
         }
-        candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+
         let mut set = PointLightSet::EMPTY;
-        for (index, (_, kind)) in candidates.into_iter().take(MAX_POINT_LIGHTS).enumerate() {
+        for (_, kind) in best.iter().take(count) {
+            let kind = *kind;
             let (position, radius, intensity) = match kind {
                 LightKind::Furnace(coord) => {
                     let phase = coord[0] as f32 * 1.7
@@ -113,7 +121,6 @@ impl GameState {
                 radius,
                 intensity,
             });
-            let _ = index;
         }
         set
     }
@@ -130,44 +137,29 @@ impl GameState {
         self.torch_glow_timer = 0.10;
 
         let eye = self.player.eye_position();
-        let pcx = (self.player.position.x.floor() as i32).div_euclid(16);
-        let pcz = (self.player.position.z.floor() as i32).div_euclid(16);
         let eye_y = eye.y.floor() as i32;
-        let y_lo = (eye_y - 20).max(0) as usize;
-        let y_hi = (eye_y + 20).min(crate::chunk::CHUNK_HEIGHT as i32 - 1) as usize;
+        let y_lo = (eye_y - 20).max(0);
+        let y_hi = (eye_y + 20).min(crate::chunk::CHUNK_HEIGHT as i32 - 1);
 
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let Some(loaded) = self.world.chunks.get(&(pcx + dx, pcz + dz)) else {
-                    continue;
-                };
-                let base_x = (pcx + dx) * 16;
-                let base_z = (pcz + dz) * 16;
-                for y in y_lo..=y_hi {
-                    for z in 0..16usize {
-                        for x in 0..16usize {
-                            if loaded.chunk.get_block(x, y, z) == BlockType::Torch {
-                                let coord = [base_x + x as i32, y as i32, base_z + z as i32];
-                                let center = Vec3::new(
-                                    coord[0] as f32 + 0.5,
-                                    coord[1] as f32 + 0.5,
-                                    coord[2] as f32 + 0.5,
-                                );
-                                if eye.distance_squared(center) > 28.0 * 28.0 {
-                                    continue;
-                                }
-                                self.torch_glow_seed = self
-                                    .torch_glow_seed
-                                    .wrapping_mul(1_664_525)
-                                    .wrapping_add(1_013_904_223);
-                                // Не каждый тик: искры редкие, как в Minecraft.
-                                if self.torch_glow_seed.is_multiple_of(5) {
-                                    self.particles.spawn_torch_glow(coord, self.torch_glow_seed);
-                                }
-                            }
-                        }
-                    }
-                }
+        let positions = &self.world.torch_positions;
+        let seed = &mut self.torch_glow_seed;
+        let particles = &mut self.particles;
+        for &coord in positions {
+            if coord[1] < y_lo || coord[1] > y_hi {
+                continue;
+            }
+            let center = Vec3::new(
+                coord[0] as f32 + 0.5,
+                coord[1] as f32 + 0.5,
+                coord[2] as f32 + 0.5,
+            );
+            if eye.distance_squared(center) > 28.0 * 28.0 {
+                continue;
+            }
+            *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // Не каждый тик: искры редкие, как в Minecraft.
+            if seed.is_multiple_of(5) {
+                particles.spawn_torch_glow(coord, *seed);
             }
         }
     }

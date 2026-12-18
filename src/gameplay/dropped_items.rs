@@ -5,7 +5,12 @@ use crate::{
 use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
-const MAX_DROPPED_ITEMS: usize = 256;
+/// На Android меньше одновременно живых предметов и вершин в буфере.
+const MAX_DROPPED_ITEMS: usize = if cfg!(target_os = "android") {
+    128
+} else {
+    256
+};
 const MAX_DROPPED_QUADS: usize = MAX_DROPPED_ITEMS * 64;
 const ITEM_HALF_EXTENT: f32 = 0.13;
 
@@ -26,6 +31,8 @@ pub struct DroppedItemSystem {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub num_indices: u32,
+    /// Переиспользуемый буфер вершин кадра (без аллокаций в `update`).
+    scratch_vertices: Vec<Vertex>,
 }
 
 impl DroppedItemSystem {
@@ -54,6 +61,7 @@ impl DroppedItemSystem {
             vertex_buffer,
             index_buffer,
             num_indices: 0,
+            scratch_vertices: Vec::with_capacity(64 * 48),
         }
     }
 
@@ -242,7 +250,8 @@ impl DroppedItemSystem {
             return;
         }
 
-        let mut vertices = Vec::with_capacity(self.items.len() * 48);
+        let mut vertices = std::mem::take(&mut self.scratch_vertices);
+        vertices.clear();
         let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
 
         for item in &self.items {
@@ -342,5 +351,6 @@ impl DroppedItemSystem {
         if !vertices.is_empty() {
             queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
         }
+        self.scratch_vertices = vertices;
     }
 }
