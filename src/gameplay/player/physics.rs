@@ -84,6 +84,8 @@ impl Player {
         if self.eat_timer > 0.0 {
             self.eat_timer = (self.eat_timer - dt).max(0.0);
         }
+        self.fall_impact = None;
+        self.update_hurt_camera(game_mode);
 
         if game_mode == GameMode::Survival && self.health > 0 {
             // Голод медленно тратится, пока игрок жив.
@@ -348,10 +350,16 @@ impl Player {
             }
         } else {
             if self.velocity.y < 0.0 {
+                let fall = self.fall_distance;
                 self.on_ground = true;
-                if !was_on_ground && !self.is_flying && self.fall_distance > 3.0 {
-                    let dmg = (self.fall_distance - 3.0).floor() as u8;
-                    self.damage(dmg, game_mode);
+                if !was_on_ground && !self.is_flying && fall > 0.0 {
+                    self.fall_impact = Some(fall);
+                }
+                if !was_on_ground && !self.is_flying && fall > 3.0 {
+                    let dmg = (fall - 3.0).floor() as u8;
+                    if self.damage(dmg, game_mode) {
+                        self.update_hurt_camera(game_mode);
+                    }
                 }
                 self.fall_distance = 0.0;
                 if self.is_flying {

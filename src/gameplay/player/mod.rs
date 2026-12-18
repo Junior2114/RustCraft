@@ -27,6 +27,11 @@ const STARVATION_DAMAGE_SECONDS: f32 = 4.0;
 const REGEN_SECONDS: f32 = 4.0;
 const REGEN_MIN_HUNGER: u8 = 18;
 const EAT_ANIMATION_SECONDS: f32 = 0.65;
+const HURT_INVULNERABILITY_SECONDS: f32 = 0.5;
+/// Минимальное падение, при котором слышен звук приземления.
+pub const FALL_SOUND_MIN_DISTANCE: f32 = 1.5;
+/// Падение выше этого значения играет «тяжёлый» звук (`fallbig`).
+pub const FALL_BIG_SOUND_DISTANCE: f32 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraPerspective {
@@ -81,6 +86,10 @@ pub struct Player {
     pub touch_jump: bool,
     pub touch_sprint: bool,
     pub(super) fall_distance: f32,
+    /// Дистанция приземления в текущем кадре (сбрасывается в `take_fall_impact`).
+    pub(super) fall_impact: Option<f32>,
+    /// Направление крена hurt-камеры (чередуется между ударами).
+    pub(super) hurt_roll_dir: f32,
     pub(super) current_eye_height: f32,
     pub(super) forward_pressed: bool,
     pub(super) backward_pressed: bool,
@@ -119,6 +128,8 @@ impl Player {
             limb_swing: 0.0,
             punch_timer: 0.0,
             fall_distance: 0.0,
+            fall_impact: None,
+            hurt_roll_dir: 1.0,
             current_eye_height: EYE_HEIGHT_NORMAL,
             forward_pressed: false,
             backward_pressed: false,
@@ -163,9 +174,33 @@ impl Player {
             return false;
         }
         self.health = self.health.saturating_sub(amount);
-        self.hurt_timer = 0.5;
+        self.hurt_timer = HURT_INVULNERABILITY_SECONDS;
+        // Крен камеры чередуется влево/вправо, как при разных ударах.
+        self.hurt_roll_dir = if self.hurt_roll_dir >= 0.0 { -1.0 } else { 1.0 };
         self.regen_timer = 0.0;
         true
+    }
+
+    /// Забирает дистанцию приземления, если игрок коснулся земли в этом кадре.
+    pub fn take_fall_impact(&mut self) -> Option<f32> {
+        self.fall_impact.take()
+    }
+
+    /// Обновляет hurtcam: быстрый крен и короткую дрожь, затухающие за 0.5 с.
+    pub(super) fn update_hurt_camera(&mut self, game_mode: GameMode) {
+        if game_mode != GameMode::Survival || self.hurt_timer <= 0.0 {
+            self.camera.clear_hurt_shake();
+            return;
+        }
+        let remaining = (self.hurt_timer / HURT_INVULNERABILITY_SECONDS).clamp(0.0, 1.0);
+        // Резкий вход (remaining^4 у потолка) и плавное затухание к нулю:
+        // визуально повторяет hurtcam из Minecraft.
+        let tilt = (remaining.powi(4) * std::f32::consts::PI).sin();
+        let shiver = tilt * (remaining * std::f32::consts::TAU * 2.5).sin();
+        self.camera.hurt_roll = tilt * 14.0_f32.to_radians() * self.hurt_roll_dir;
+        self.camera.hurt_pitch = shiver * 1.2_f32.to_radians();
+        self.camera.hurt_yaw =
+            tilt * (remaining * std::f32::consts::TAU * 1.8).cos() * 1.0_f32.to_radians();
     }
 
     pub fn heal(&mut self, amount: u8) {
@@ -207,6 +242,9 @@ impl Player {
         self.starvation_timer = 0.0;
         self.eat_timer = 0.0;
         self.fall_distance = 0.0;
+        self.fall_impact = None;
+        self.hurt_roll_dir = 1.0;
+        self.camera.clear_hurt_shake();
         self.is_flying = false;
         self.is_sprinting = false;
         self.is_sneaking = false;
@@ -338,6 +376,25 @@ mod tests {
             "падение с высоты должно наносить урон, здоровье {}",
             player.health
         );
+        let fall = player
+            .take_fall_impact()
+            .expect("приземление должно вернуть дистанцию падения");
+        assert!(fall > 3.0, "дистанция падения {fall}");
+        player.update(0.05, &world, 75.0, false, GameMode::Survival);
+        assert!(
+            player.camera.hurt_roll.abs() > 0.1,
+            "после урона камера должна накреняться: {}",
+            player.camera.hurt_roll
+        );
+        assert!(
+            player.camera.hurt_pitch.abs() > 0.0 || player.camera.hurt_yaw.abs() > 0.0,
+            "камера должна коротко дрожать"
+        );
+        for _ in 0..20 {
+            player.update(0.05, &world, 75.0, false, GameMode::Survival);
+        }
+        assert_eq!(player.camera.hurt_roll, 0.0);
+        assert_eq!(player.camera.hurt_pitch, 0.0);
 
         player.respawn(Vec3::new(1.5, 20.0, 2.5));
         assert_eq!(player.position, Vec3::new(1.5, 20.0, 2.5));
@@ -345,5 +402,32 @@ mod tests {
         assert_eq!(player.hunger, DEFAULT_MAX_HUNGER);
         assert_eq!(player.velocity, Vec3::ZERO);
         assert_eq!(player.eat_timer, 0.0);
+        assert_eq!(player.camera.hurt_roll, 0.0);
+    }
+
+    #[test]
+    fn hurt_camera_rolls_quickly_and_returns_to_level() {
+        let world = World::new(HashMap::new());
+        let mut player = Player::new(Vec3::ZERO, 800, 600);
+        assert!(player.damage(2, GameMode::Survival));
+        player.update(0.05, &world, 75.0, false, GameMode::Survival);
+        assert!(
+            player.camera.hurt_roll.abs() > 8.0_f32.to_radians(),
+            "крен после удара: {}",
+            player.camera.hurt_roll
+        );
+        let first_dir = player.camera.hurt_roll.signum();
+        player.hurt_timer = 0.0;
+        assert!(player.damage(2, GameMode::Survival));
+        player.update(0.05, &world, 75.0, false, GameMode::Survival);
+        assert_ne!(
+            player.camera.hurt_roll.signum(),
+            first_dir,
+            "удары должны наклонять камеру в разные стороны"
+        );
+        for _ in 0..15 {
+            player.update(0.05, &world, 75.0, false, GameMode::Survival);
+        }
+        assert_eq!(player.camera.hurt_roll, 0.0);
     }
 }

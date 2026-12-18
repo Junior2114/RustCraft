@@ -556,32 +556,36 @@ impl ApplicationHandler for App {
 
                     let elapsed = (now - self.fps_timer).as_secs_f32();
                     if elapsed >= 0.25 {
-                        let fps = (self.frame_count as f32 / elapsed).round() as u32;
-                        let blocks = gpu.game.block_count();
-                        let status = if self.paused {
-                            " [ПАУЗА]"
-                        } else if gpu.game.player.is_dead(gpu.game.game_mode) {
-                            " [ПОГИБ]"
-                        } else if self.open_chest.is_some() {
-                            " [СУНДУК]"
-                        } else if self.open_furnace.is_some() {
-                            " [ПЕЧЬ]"
-                        } else if self.crafting_table_open {
-                            " [ВЕРСТАК]"
-                        } else if self.inventory_open {
-                            " [ИНВЕНТАРЬ]"
-                        } else {
-                            ""
-                        };
-                        window.set_title(&format!(
-                            "RustCraft{} | {} | Время: {} | FPS: {} | Блоков: {} | В руке: {}",
-                            status,
-                            gpu.game.game_mode_name(),
-                            gpu.game.formatted_time(),
-                            fps,
-                            blocks,
-                            gpu.game.selected_block_name()
-                        ));
+                        // На Android заголовка окна нет: не тратим кадр на
+                        // подсчёт статистики и вызов set_title.
+                        if !cfg!(target_os = "android") {
+                            let fps = (self.frame_count as f32 / elapsed).round() as u32;
+                            let blocks = gpu.game.block_count();
+                            let status = if self.paused {
+                                " [ПАУЗА]"
+                            } else if gpu.game.player.is_dead(gpu.game.game_mode) {
+                                " [ПОГИБ]"
+                            } else if self.open_chest.is_some() {
+                                " [СУНДУК]"
+                            } else if self.open_furnace.is_some() {
+                                " [ПЕЧЬ]"
+                            } else if self.crafting_table_open {
+                                " [ВЕРСТАК]"
+                            } else if self.inventory_open {
+                                " [ИНВЕНТАРЬ]"
+                            } else {
+                                ""
+                            };
+                            window.set_title(&format!(
+                                "RustCraft{} | {} | Время: {} | FPS: {} | Блоков: {} | В руке: {}",
+                                status,
+                                gpu.game.game_mode_name(),
+                                gpu.game.formatted_time(),
+                                fps,
+                                blocks,
+                                gpu.game.selected_block_name()
+                            ));
+                        }
                         self.frame_count = 0;
                         self.fps_timer = now;
                     }

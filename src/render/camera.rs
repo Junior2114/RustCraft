@@ -84,6 +84,11 @@ pub struct Camera {
     pub fovy: f32,
     pub znear: f32,
     pub invert_view: bool,
+    /// Крен камеры при получении урона (радианы), как hurtcam в Minecraft.
+    pub hurt_roll: f32,
+    /// Короткая дрожь камеры по тангажу и рысканию при уроне.
+    pub hurt_pitch: f32,
+    pub hurt_yaw: f32,
 }
 
 impl Camera {
@@ -96,7 +101,16 @@ impl Camera {
             fovy: 75.0_f32.to_radians(),
             znear: 0.1,
             invert_view: false,
+            hurt_roll: 0.0,
+            hurt_pitch: 0.0,
+            hurt_yaw: 0.0,
         }
+    }
+
+    pub fn clear_hurt_shake(&mut self) {
+        self.hurt_roll = 0.0;
+        self.hurt_pitch = 0.0;
+        self.hurt_yaw = 0.0;
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -124,8 +138,16 @@ impl Camera {
         } else {
             self.forward()
         };
-        let view =
+        let mut view =
             glam::camera::rh::view::look_at_mat4(self.position, self.position + dir, Vec3::Y);
+        if self.hurt_roll != 0.0 || self.hurt_pitch != 0.0 || self.hurt_yaw != 0.0 {
+            // Тряска применяется в пространстве камеры: крен вокруг оси
+            // взгляда и лёгкие довороты, не меняя направление движения игрока.
+            let roll = Mat4::from_rotation_z(self.hurt_roll);
+            let pitch = Mat4::from_rotation_x(self.hurt_pitch);
+            let yaw = Mat4::from_rotation_y(self.hurt_yaw);
+            view = yaw * pitch * roll * view;
+        }
         let proj = glam::camera::rh::proj::directx::perspective_infinite(
             self.fovy,
             self.aspect,

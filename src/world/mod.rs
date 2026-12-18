@@ -78,6 +78,13 @@ struct ChunkGenTask {
     modified_snapshot: Arc<HashMap<[i32; 3], BlockType>>,
 }
 
+/// Пределы фоновой генерации чанков. На Android меньше параллельных задач
+/// и загрузок мешей за кадр, чтобы не перегружать память и не давать рывков.
+const MAX_CHUNK_WORKERS: usize = if cfg!(target_os = "android") { 4 } else { 6 };
+const MAX_IN_FLIGHT_CHUNKS: usize = if cfg!(target_os = "android") { 8 } else { 16 };
+const MAX_CHUNK_RESULTS_PER_FRAME: usize = if cfg!(target_os = "android") { 2 } else { 3 };
+const INITIAL_SYNC_CHUNKS: usize = if cfg!(target_os = "android") { 5 } else { 9 };
+
 struct ChunkGenResult {
     cx: i32,
     cz: i32,
@@ -108,7 +115,7 @@ impl World {
         let shared_rx = Arc::new(Mutex::new(task_rx));
 
         let worker_count = thread::available_parallelism()
-            .map(|n| (n.get().saturating_sub(1)).clamp(2, 6))
+            .map(|n| (n.get().saturating_sub(1)).clamp(2, MAX_CHUNK_WORKERS))
             .unwrap_or(2);
 
         for _ in 0..worker_count {
@@ -396,7 +403,7 @@ impl World {
         }
 
         let mut newly_inserted = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..MAX_CHUNK_RESULTS_PER_FRAME {
             let Ok(mut res) = self.result_rx.try_recv() else {
                 break;
             };
@@ -466,6 +473,12 @@ impl World {
             }
         }
 
+        // Очередь уже заполнена — не сканируем и не сортируем квадрат чанков
+        // каждый кадр (на телефоне это заметная лишняя работа).
+        if !self.chunks.is_empty() && self.in_flight.len() >= MAX_IN_FLIGHT_CHUNKS {
+            return;
+        }
+
         let mut missing = Vec::new();
         for dz in -render_distance..=render_distance {
             for dx in -render_distance..=render_distance {
@@ -484,7 +497,7 @@ impl World {
         missing.sort_unstable_by_key(|&(dist_sq, _)| dist_sq);
 
         if self.chunks.is_empty() {
-            for (_, (cx, cz)) in missing.iter().take(9) {
+            for (_, (cx, cz)) in missing.iter().take(INITIAL_SYNC_CHUNKS) {
                 let mut chunk = Chunk::generate(*cx, *cz);
                 let base_wx = *cx * CHUNK_SIZE as i32;
                 let base_wz = *cz * CHUNK_SIZE as i32;
@@ -520,11 +533,10 @@ impl World {
             return;
         }
 
-        let max_in_flight = 16usize;
         // Один снимок правок на кадр вместо клонирования всей карты под каждую задачу.
         let snapshot = Arc::new(self.modified_blocks.clone());
         for (_, (cx, cz)) in missing {
-            if self.in_flight.len() >= max_in_flight {
+            if self.in_flight.len() >= MAX_IN_FLIGHT_CHUNKS {
                 break;
             }
             self.in_flight.insert((cx, cz));

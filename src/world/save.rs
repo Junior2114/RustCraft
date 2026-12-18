@@ -74,7 +74,8 @@ impl Default for GameSettings {
         let is_android = cfg!(target_os = "android");
         Self {
             fov: 75.0,
-            render_distance: if is_android { 5 } else { 8 },
+            // 4 чанка (64 блока) — баланс дальности и FPS на мобильном GPU.
+            render_distance: if is_android { 4 } else { 8 },
             max_fps: if is_android { 60 } else { 240 },
             fog_enabled: true,
             // Тени — самая дорогая часть кадра на мобильных GPU.

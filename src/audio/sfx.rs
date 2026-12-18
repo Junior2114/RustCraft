@@ -73,7 +73,16 @@ pub enum SoundEvent {
     ToolBreak,
     /// Игрок съел предмет.
     Eat,
+    /// Игрок получил урон.
+    Hurt,
+    /// Приземление после высокого падения.
+    FallBig,
+    /// Приземление после небольшого падения.
+    FallSmall,
 }
+
+/// Количество независимых слотов кулдауна (по одному на вариант события).
+pub(crate) const SOUND_EVENT_SLOTS: usize = 16;
 
 impl SoundEvent {
     /// Индекс для кулдауна (антиспам одинаковых звуков).
@@ -92,6 +101,9 @@ impl SoundEvent {
             Self::ToolBreak => 10,
             Self::ContainerClose => 11,
             Self::Eat => 12,
+            Self::Hurt => 13,
+            Self::FallBig => 14,
+            Self::FallSmall => 15,
         }
     }
 }
@@ -109,6 +121,9 @@ pub(crate) enum SoundFile {
     WoodPlace(u8),
     ChestOpen,
     ChestClose(u8),
+    Hit(u8),
+    FallBig,
+    FallSmall,
 }
 
 impl SoundFile {
@@ -136,6 +151,11 @@ impl SoundFile {
             Self::ChestClose(1) => include_bytes!("../../sound/chest/close1.ogg"),
             Self::ChestClose(2) => include_bytes!("../../sound/chest/close2.ogg"),
             Self::ChestClose(_) => include_bytes!("../../sound/chest/close3.ogg"),
+            Self::Hit(1) => include_bytes!("../../sound/damage/hit1.ogg"),
+            Self::Hit(2) => include_bytes!("../../sound/damage/hit2.ogg"),
+            Self::Hit(_) => include_bytes!("../../sound/damage/hit3.ogg"),
+            Self::FallBig => include_bytes!("../../sound/damage/fallbig.ogg"),
+            Self::FallSmall => include_bytes!("../../sound/damage/fallsmall.ogg"),
         }
     }
 }
@@ -176,6 +196,9 @@ pub(crate) fn sound_for_event(event: SoundEvent, variety: u32) -> SoundFile {
         SoundEvent::ContainerOpen => SoundFile::ChestOpen,
         SoundEvent::ContainerClose => SoundFile::ChestClose((variety % 3 + 1) as u8),
         SoundEvent::ToolBreak => SoundFile::StonePlace((variety % 4 + 1) as u8),
+        SoundEvent::Hurt => SoundFile::Hit((variety % 3 + 1) as u8),
+        SoundEvent::FallBig => SoundFile::FallBig,
+        SoundEvent::FallSmall => SoundFile::FallSmall,
     }
 }
 
@@ -242,6 +265,10 @@ mod tests {
             SoundEvent::UiClick,
             SoundEvent::ToolBreak,
             SoundEvent::ContainerClose,
+            SoundEvent::Eat,
+            SoundEvent::Hurt,
+            SoundEvent::FallBig,
+            SoundEvent::FallSmall,
         ]);
         events
     }
@@ -259,7 +286,10 @@ mod tests {
         files.push(SoundFile::ChestOpen);
         for i in 1..=3 {
             files.push(SoundFile::ChestClose(i));
+            files.push(SoundFile::Hit(i));
         }
+        files.push(SoundFile::FallBig);
+        files.push(SoundFile::FallSmall);
         files
     }
 
@@ -300,6 +330,15 @@ mod tests {
         assert_ne!(
             sound_for_event(SoundEvent::ContainerClose, 0),
             sound_for_event(SoundEvent::ContainerClose, 1)
+        );
+        assert_ne!(
+            sound_for_event(SoundEvent::Hurt, 0),
+            sound_for_event(SoundEvent::Hurt, 1)
+        );
+        assert_eq!(sound_for_event(SoundEvent::FallBig, 0), SoundFile::FallBig);
+        assert_eq!(
+            sound_for_event(SoundEvent::FallSmall, 0),
+            SoundFile::FallSmall
         );
     }
 

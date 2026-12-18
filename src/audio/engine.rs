@@ -1,4 +1,4 @@
-use super::sfx::{decode, sound_for_event, SoundEvent, SoundFile};
+use super::sfx::{decode, sound_for_event, SoundEvent, SoundFile, SOUND_EVENT_SLOTS};
 use rodio::buffer::SamplesBuffer;
 use rodio::{DeviceSinkBuilder, MixerDeviceSink, Source};
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ struct Inner {
     mixer: rodio::mixer::Mixer,
     /// Декодированные записи из `sound/`, кэшируются при первом проигрывании.
     cache: HashMap<SoundFile, SamplesBuffer>,
-    last_played: [Option<Instant>; 13],
+    last_played: [Option<Instant>; SOUND_EVENT_SLOTS],
     variety_counter: u32,
     volume: f32,
 }
@@ -59,7 +59,7 @@ impl AudioEngine {
                     _sink: sink,
                     mixer,
                     cache: HashMap::new(),
-                    last_played: [None; 13],
+                    last_played: [None; SOUND_EVENT_SLOTS],
                     variety_counter: 0,
                     volume: engine.volume,
                 });

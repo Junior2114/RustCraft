@@ -2,7 +2,7 @@ use super::GameState;
 use crate::{
     audio::{Material, SoundEvent},
     first_person_hand::HandUpdateParams,
-    player::{CameraPerspective, GameMode},
+    player::{CameraPerspective, GameMode, FALL_BIG_SOUND_DISTANCE, FALL_SOUND_MIN_DISTANCE},
 };
 use glam::Vec3;
 
@@ -25,6 +25,7 @@ impl GameState {
         }
 
         self.hotbar.update_timer(dt);
+        let health_before = self.player.health;
         self.player.update(
             dt,
             &self.world,
@@ -32,6 +33,19 @@ impl GameState {
             self.settings.view_bobbing,
             self.game_mode,
         );
+        if let Some(fall) = self.player.take_fall_impact() {
+            if fall >= FALL_SOUND_MIN_DISTANCE {
+                let sound = if fall >= FALL_BIG_SOUND_DISTANCE {
+                    SoundEvent::FallBig
+                } else {
+                    SoundEvent::FallSmall
+                };
+                self.audio.play(sound);
+            }
+        }
+        if self.player.health < health_before {
+            self.audio.play(SoundEvent::Hurt);
+        }
         self.world
             .update(device, self.player.position, self.settings.render_distance);
 
@@ -54,18 +68,20 @@ impl GameState {
             self.update_mining(device, dt);
         }
 
-        let mut lit_changes = Vec::new();
-        for (&coord, furnace) in &mut self.furnaces {
-            if furnace.tick(dt) {
-                lit_changes.push((coord, furnace.is_burning()));
+        if !self.furnaces.is_empty() {
+            let mut lit_changes = Vec::new();
+            for (&coord, furnace) in &mut self.furnaces {
+                if furnace.tick(dt) {
+                    lit_changes.push((coord, furnace.is_burning()));
+                }
             }
-        }
-        for ([fx, fy, fz], burning) in lit_changes {
-            let cur = self.world.get_block(fx, fy, fz);
-            if cur.is_furnace() {
-                let target = cur.with_furnace_lit(burning);
-                if cur != target {
-                    self.world.set_block(device, fx, fy, fz, target);
+            for ([fx, fy, fz], burning) in lit_changes {
+                let cur = self.world.get_block(fx, fy, fz);
+                if cur.is_furnace() {
+                    let target = cur.with_furnace_lit(burning);
+                    if cur != target {
+                        self.world.set_block(device, fx, fy, fz, target);
+                    }
                 }
             }
         }
