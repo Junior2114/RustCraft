@@ -8,6 +8,7 @@ use crate::{
 pub enum PauseAction {
     None,
     Resume,
+    Respawn,
     Quit,
     CycleGameMode,
     CloseOverlay,
@@ -143,6 +144,7 @@ impl PauseMenu {
             settings.brightness = bright_pct / 100.0;
         });
     }
+
     fn draw_performance_tab(
         ui: &mut egui::Ui,
         settings: &mut GameSettings,
@@ -228,7 +230,6 @@ impl PauseMenu {
             }
         });
     }
-
     fn draw_sound_tab(ui: &mut egui::Ui, settings: &mut GameSettings, col_size: egui::Vec2) {
         // Громкость синтезированных звуков (0..100%).
         let mut vol_pct = settings.volume * 100.0;
@@ -428,7 +429,7 @@ impl PauseMenu {
             });
 
         // Звук клика интерфейса: завершённый клик ЛКМ, который не превратился
-        // в другое действие (Resume/Quit/CycleGameMode его поглощают выше).
+        // в другое действие (Resume/Respawn/Quit/CycleGameMode его поглощают выше).
         if action == PauseAction::None
             && ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary))
         {

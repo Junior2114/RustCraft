@@ -1,5 +1,28 @@
 use super::*;
 
+const fn apple_leaves(name: &'static str, texture: TextureId) -> BlockDef {
+    BlockDef {
+        name,
+        hardness: 0.2,
+        preferred_tool: None,
+        min_tier: None,
+        tool_info: None,
+        visual: BlockVisual::CubeAll(texture),
+        is_opaque: false,
+        in_creative: false,
+        drop: Some(BlockType::Apple),
+    }
+}
+
+static APPLE_LEAVES_DEFS: [BlockDef; 6] = [
+    apple_leaves("Дубовые листья с яблоком", TextureId::LeavesApple),
+    apple_leaves("Дубовые листья с яблоком", TextureId::LeavesApple2),
+    apple_leaves("Дубовые листья с яблоком", TextureId::LeavesApple3),
+    apple_leaves("Дубовые листья с яблоком", TextureId::LeavesApple4),
+    apple_leaves("Дубовые листья с яблоком", TextureId::LeavesApple5),
+    apple_leaves("Дубовые листья с яблоками", TextureId::LeavesApple6),
+];
+
 impl BlockType {
     pub const fn def(self) -> &'static BlockDef {
         match self {
@@ -77,6 +100,12 @@ impl BlockType {
                 in_creative: true,
                 drop: None,
             },
+            Self::LeavesApple => &APPLE_LEAVES_DEFS[0],
+            Self::LeavesApple2 => &APPLE_LEAVES_DEFS[1],
+            Self::LeavesApple3 => &APPLE_LEAVES_DEFS[2],
+            Self::LeavesApple4 => &APPLE_LEAVES_DEFS[3],
+            Self::LeavesApple5 => &APPLE_LEAVES_DEFS[4],
+            Self::LeavesApple6 => &APPLE_LEAVES_DEFS[5],
             Self::CompactedDirt => &BlockDef {
                 name: "Утрамбованная земля",
                 hardness: 0.8,
@@ -556,10 +585,10 @@ impl BlockType {
                 min_tier: None,
                 tool_info: None,
                 visual: BlockVisual::CubeDirectional {
-                    top: TextureId::ChestTop,
-                    bottom: TextureId::ChestTop,
-                    front: TextureId::ChestFront,
-                    side: TextureId::ChestSide,
+                    top: TextureId::ChestNormal,
+                    bottom: TextureId::ChestNormal,
+                    front: TextureId::ChestNormal,
+                    side: TextureId::ChestNormal,
                     front_face: 2,
                 },
                 is_opaque: false,
@@ -573,10 +602,10 @@ impl BlockType {
                 min_tier: None,
                 tool_info: None,
                 visual: BlockVisual::CubeDirectional {
-                    top: TextureId::ChestTop,
-                    bottom: TextureId::ChestTop,
-                    front: TextureId::ChestFront,
-                    side: TextureId::ChestSide,
+                    top: TextureId::ChestNormal,
+                    bottom: TextureId::ChestNormal,
+                    front: TextureId::ChestNormal,
+                    side: TextureId::ChestNormal,
                     front_face: 3,
                 },
                 is_opaque: false,
@@ -590,10 +619,10 @@ impl BlockType {
                 min_tier: None,
                 tool_info: None,
                 visual: BlockVisual::CubeDirectional {
-                    top: TextureId::ChestTop,
-                    bottom: TextureId::ChestTop,
-                    front: TextureId::ChestFront,
-                    side: TextureId::ChestSide,
+                    top: TextureId::ChestNormal,
+                    bottom: TextureId::ChestNormal,
+                    front: TextureId::ChestNormal,
+                    side: TextureId::ChestNormal,
                     front_face: 4,
                 },
                 is_opaque: false,
@@ -607,10 +636,10 @@ impl BlockType {
                 min_tier: None,
                 tool_info: None,
                 visual: BlockVisual::CubeDirectional {
-                    top: TextureId::ChestTop,
-                    bottom: TextureId::ChestTop,
-                    front: TextureId::ChestFront,
-                    side: TextureId::ChestSide,
+                    top: TextureId::ChestNormal,
+                    bottom: TextureId::ChestNormal,
+                    front: TextureId::ChestNormal,
+                    side: TextureId::ChestNormal,
                     front_face: 5,
                 },
                 is_opaque: false,
@@ -671,6 +700,28 @@ impl BlockType {
                 is_opaque: false,
                 in_creative: false,
                 drop: Some(Self::Ladder),
+            },
+            Self::Apple => &BlockDef {
+                name: "Яблоко",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::FlatItem(TextureId::Apple),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::Apple),
+            },
+            Self::GoldenApple => &BlockDef {
+                name: "Золотое яблоко",
+                hardness: 0.0,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::FlatItem(TextureId::GoldenApple),
+                is_opaque: false,
+                in_creative: true,
+                drop: Some(Self::GoldenApple),
             },
             Self::LadderWest => &BlockDef {
                 name: "Лестница",

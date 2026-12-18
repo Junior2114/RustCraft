@@ -46,27 +46,64 @@ pub enum TextureId {
     DiamondShovel = 40,
     DiamondPickaxe = 41,
     DiamondAxe = 42,
-    ChestTop = 43,
-    ChestFront = 44,
-    ChestSide = 45,
-    Torch = 46,
-    TorchStick = 47,
-    TorchFlame = 48,
-    GrassTop = 49,
-    GrassSide = 50,
-    ShortGrass = 51,
     /// Полный атлас `normal.png` (64×64): из него собирается объёмная
-    /// модель сундука с отдельной крышкой и 3D-замком.
-    ChestNormal = 52,
+    /// модель сундука с отдельной крышкой и 3D-замком. Также используется
+    /// для иконки сундука в руке и в инвентаре.
+    ChestNormal = 43,
     /// Ванильная текстура лестницы 16×16 с прозрачными промежутками.
-    Ladder = 53,
-    /// Атласы половин большого сундука (`normal_left.png`/`normal_right.png`).
-    ChestLeft = 54,
-    ChestRight = 55,
+    Ladder = 44,
+    /// Атлас левой половины большого сундука (`normal_left.png`).
+    ChestLeft = 45,
+    /// Атлас правой половины большого сундука (`normal_right.png`).
+    ChestRight = 46,
+    /// Текстура факела.
+    Torch = 47,
+    /// Палица факела (для 3D-модели факела в мире).
+    TorchStick = 48,
+    /// Пламя факела (для 3D-модели факела в мире).
+    TorchFlame = 49,
+    /// Верхняя грань блока травы.
+    GrassTop = 50,
+    /// Боковая грань блока травы.
+    GrassSide = 51,
+    /// Короткая трава (растение без коллизии).
+    ShortGrass = 52,
+    /// Яблоко — плоский предмет, падает с дубовых листьев.
+    Apple = 53,
+    /// Дубовые листья с яблоком (визуал блока, полученного ПКМ яблоком по листве).
+    LeavesApple = 54,
+    /// Варианты наложения яблока на листву: другое место и пара яблок.
+    LeavesApple2 = 55,
+    LeavesApple3 = 56,
+    LeavesApple4 = 57,
+    LeavesApple5 = 58,
+    LeavesApple6 = 59,
+    /// Золотое яблоко — новый крафтовый предмет.
+    GoldenApple = 60,
+}
+
+/// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
+/// чтобы шейдер не знал конкретных номеров слоёв.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum EmissiveMode {
+    /// Вся текстура не темнее `tex_color * strength`.
+    Constant,
+    /// Светятся только яркие пиксели пламени (`smoothstep` по зелёному).
+    Flame,
 }
 
 impl TextureId {
-    pub const ALL: [TextureId; 56] = [
+    /// Параметры самосвечения слоя: сила и режим. `None` — обычный слой.
+    pub const fn emissive(self) -> Option<(f32, EmissiveMode)> {
+        match self {
+            Self::FurnaceFrontOn => Some((0.9, EmissiveMode::Constant)),
+            Self::TorchFlame => Some((1.35, EmissiveMode::Constant)),
+            Self::Torch => Some((1.6, EmissiveMode::Flame)),
+            _ => None,
+        }
+    }
+
+    pub const ALL: [TextureId; 61] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -110,19 +147,24 @@ impl TextureId {
         Self::DiamondShovel,
         Self::DiamondPickaxe,
         Self::DiamondAxe,
-        Self::ChestTop,
-        Self::ChestFront,
-        Self::ChestSide,
+        Self::ChestNormal,
+        Self::Ladder,
+        Self::ChestLeft,
+        Self::ChestRight,
         Self::Torch,
         Self::TorchStick,
         Self::TorchFlame,
         Self::GrassTop,
         Self::GrassSide,
         Self::ShortGrass,
-        Self::ChestNormal,
-        Self::Ladder,
-        Self::ChestLeft,
-        Self::ChestRight,
+        Self::Apple,
+        Self::LeavesApple,
+        Self::LeavesApple2,
+        Self::LeavesApple3,
+        Self::LeavesApple4,
+        Self::LeavesApple5,
+        Self::LeavesApple6,
+        Self::GoldenApple,
     ];
 
     #[inline]
@@ -131,10 +173,47 @@ impl TextureId {
     }
 }
 
+pub struct HeartIcons {
+    pub container: RgbaImage,
+    pub full: RgbaImage,
+    pub half: RgbaImage,
+}
+
 pub struct Assets {
     pub gpu_layers: Vec<RgbaImage>,  // 256x256 для Texture2DArray
     pub small_icons: Vec<RgbaImage>, // 32x32 для UI и 3D-экструзии предметов
+    pub hearts: HeartIcons,
+    pub food: HeartIcons,
 }
+
+/// Байты всех вариантов листвы с яблоком — одна таблица вместо шести ветвей
+/// match в загрузчике GPU-слоёв и генераторе изометрических иконок.
+const APPLE_LEAVES_BYTES: [(TextureId, &[u8]); 6] = [
+    (
+        TextureId::LeavesApple,
+        include_bytes!("../../textures/leaves_apple.png"),
+    ),
+    (
+        TextureId::LeavesApple2,
+        include_bytes!("../../textures/leaves_apple2.png"),
+    ),
+    (
+        TextureId::LeavesApple3,
+        include_bytes!("../../textures/leaves_apple3.png"),
+    ),
+    (
+        TextureId::LeavesApple4,
+        include_bytes!("../../textures/leaves_apple4.png"),
+    ),
+    (
+        TextureId::LeavesApple5,
+        include_bytes!("../../textures/leaves_apple5.png"),
+    ),
+    (
+        TextureId::LeavesApple6,
+        include_bytes!("../../textures/leaves_apple6.png"),
+    ),
+];
 
 impl Assets {
     pub fn load() -> Self {
@@ -146,10 +225,36 @@ impl Assets {
             gpu_layers.push(Self::build_gpu_layer(id));
         }
 
+        let load_heart_sprite = |bytes: &[u8]| -> RgbaImage {
+            image::load_from_memory(bytes)
+                .expect("Ошибка загрузки текстуры сердца")
+                .resize_exact(18, 18, FilterType::Nearest)
+                .to_rgba8()
+        };
+
+        let hearts = HeartIcons {
+            container: load_heart_sprite(include_bytes!("../../textures/heart_container.png")),
+            full: load_heart_sprite(include_bytes!("../../textures/heart_full.png")),
+            half: load_heart_sprite(include_bytes!("../../textures/heart_half.png")),
+        };
+        let food = HeartIcons {
+            container: load_heart_sprite(include_bytes!("../../textures/food_empty.png")),
+            full: load_heart_sprite(include_bytes!("../../textures/food_full.png")),
+            half: load_heart_sprite(include_bytes!("../../textures/food_half.png")),
+        };
+
         Self {
             gpu_layers,
             small_icons,
+            hearts,
+            food,
         }
+    }
+
+    fn apple_leaves_bytes(id: TextureId) -> Option<&'static [u8]> {
+        APPLE_LEAVES_BYTES
+            .iter()
+            .find_map(|(texture, bytes)| (*texture == id).then_some(*bytes))
     }
 
     #[inline]
@@ -164,6 +269,15 @@ impl Assets {
         };
 
         match id {
+            TextureId::LeavesApple
+            | TextureId::LeavesApple2
+            | TextureId::LeavesApple3
+            | TextureId::LeavesApple4
+            | TextureId::LeavesApple5
+            | TextureId::LeavesApple6 => {
+                let bytes = Self::apple_leaves_bytes(id).unwrap_or(&[]);
+                load_raw(bytes, false, false)
+            }
             // Legacy-слой: раньше здесь был атлас grass.jpg, теперь это та же
             // боковая грань, что и GrassSide (оставлен для совместимости id).
             TextureId::Grass | TextureId::GrassSide => load_raw(
@@ -260,19 +374,6 @@ impl Assets {
                 false,
                 false,
             ),
-            TextureId::ChestTop => {
-                load_raw(include_bytes!("../../textures/chest_top.png"), false, false)
-            }
-            TextureId::ChestFront => load_raw(
-                include_bytes!("../../textures/chest_front.png"),
-                false,
-                false,
-            ),
-            TextureId::ChestSide => load_raw(
-                include_bytes!("../../textures/chest_side.png"),
-                false,
-                false,
-            ),
             TextureId::ChestNormal => {
                 let atlas = image::load_from_memory(include_bytes!("../../textures/normal.png"))
                     .expect("normal.png")
@@ -316,6 +417,15 @@ impl Assets {
 
     fn build_small_icon(id: TextureId) -> RgbaImage {
         match id {
+            TextureId::LeavesApple
+            | TextureId::LeavesApple2
+            | TextureId::LeavesApple3
+            | TextureId::LeavesApple4
+            | TextureId::LeavesApple5
+            | TextureId::LeavesApple6 => {
+                let bytes = Self::apple_leaves_bytes(id).unwrap_or(&[]);
+                Self::iso_single(bytes, false, false)
+            }
             // Legacy-иконка: тот же куб, что у GrassSide.
             TextureId::Grass | TextureId::GrassSide => {
                 let top = Self::load_grass_top_tile();
@@ -538,58 +648,22 @@ impl Assets {
             TextureId::DiamondAxe => {
                 Self::load_clean_sprite(include_bytes!("../../textures/diamond_axe.png"))
             }
-            TextureId::ChestTop => {
-                Self::iso_single(include_bytes!("../../textures/chest_top.png"), false, false)
+            TextureId::ChestNormal => Self::render_chest_icon(),
+            TextureId::ChestLeft => {
+                let atlas =
+                    image::load_from_memory(include_bytes!("../../textures/normal_left.png"))
+                        .expect("normal_left.png")
+                        .to_rgba8();
+                let front = image::imageops::crop_imm(&atlas, 43, 33, 15, 10).to_image();
+                image::imageops::resize(&front, 32, 32, FilterType::Nearest)
             }
-            TextureId::ChestFront => {
-                let top =
-                    Self::load_tile(include_bytes!("../../textures/chest_top.png"), false, false);
-                let front = Self::load_tile(
-                    include_bytes!("../../textures/chest_front.png"),
-                    false,
-                    false,
-                );
-                let side = Self::load_tile(
-                    include_bytes!("../../textures/chest_side.png"),
-                    false,
-                    false,
-                );
-                Self::render_iso_cube(&top, &front, &side)
-            }
-            TextureId::ChestSide => Self::iso_single(
-                include_bytes!("../../textures/chest_side.png"),
-                false,
-                false,
-            ),
-            TextureId::ChestNormal => {
-                let top =
-                    Self::load_tile(include_bytes!("../../textures/chest_top.png"), false, false);
-                let front = Self::load_tile(
-                    include_bytes!("../../textures/chest_front.png"),
-                    false,
-                    false,
-                );
-                let side = Self::load_tile(
-                    include_bytes!("../../textures/chest_side.png"),
-                    false,
-                    false,
-                );
-                Self::render_iso_cube(&top, &front, &side)
-            }
-            TextureId::ChestLeft | TextureId::ChestRight => {
-                let top =
-                    Self::load_tile(include_bytes!("../../textures/chest_top.png"), false, false);
-                let front = Self::load_tile(
-                    include_bytes!("../../textures/chest_front.png"),
-                    false,
-                    false,
-                );
-                let side = Self::load_tile(
-                    include_bytes!("../../textures/chest_side.png"),
-                    false,
-                    false,
-                );
-                Self::render_iso_cube(&top, &front, &side)
+            TextureId::ChestRight => {
+                let atlas =
+                    image::load_from_memory(include_bytes!("../../textures/normal_right.png"))
+                        .expect("normal_right.png")
+                        .to_rgba8();
+                let front = image::imageops::crop_imm(&atlas, 43, 33, 15, 10).to_image();
+                image::imageops::resize(&front, 32, 32, FilterType::Nearest)
             }
             TextureId::Torch => Self::load_clean_sprite(include_bytes!("../../textures/torch.png")),
             TextureId::TorchStick => {
@@ -601,12 +675,109 @@ impl Assets {
             TextureId::Ladder => {
                 Self::load_clean_sprite(include_bytes!("../../textures/ladder.png"))
             }
+            TextureId::Apple => Self::load_clean_sprite(include_bytes!("../../textures/apple.png")),
+            TextureId::GoldenApple => {
+                Self::load_clean_sprite(include_bytes!("../../textures/golden_apple.png"))
+            }
         }
     }
 
     /// Верх блока травы. Скачанный `grass_block_top.png` сохранён как
     /// grayscale (серый — только карта яркости), поэтому красим его в
     /// зелень, взятую с боковой грани, сохраняя исходную текстуру яркости.
+    /// Изометрическая иконка сундука 32×32: ванильная 3D-модель
+    /// (корпус, крышка, замок) из атласа `normal.png`, отрендеренная
+    /// программным растеризатором с z-буфером.
+    fn render_chest_icon() -> RgbaImage {
+        let atlas = image::load_from_memory(include_bytes!("../../textures/normal.png"))
+            .expect("normal.png")
+            .to_rgba8();
+        let (aw, ah) = atlas.dimensions();
+        let (_layer, quads) = super::chest_model::local_quads(0.0, None);
+
+        let mut out = RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]));
+        let mut zbuf = [f32::NEG_INFINITY; 32 * 32];
+
+        // Диметрическая проекция как у render_iso_cube: +X вправо-вниз,
+        // +Z влево-вниз, +Y вверх; глубина — по направлению к камере (1,1,1).
+        let project = |p: glam::Vec3| -> (f32, f32, f32) {
+            let x = p.x * 16.0;
+            let y = p.y * 16.0;
+            let z = p.z * 16.0;
+            (
+                16.0 + (x - z) * 0.88,
+                22.3 + (x + z) * 0.42 - y * 0.88,
+                x + y + z,
+            )
+        };
+        let shade = |face_id: u32| -> f32 {
+            match face_id {
+                0 => 1.0,  // верх
+                1 => 0.45, // низ
+                2 => 0.82, // перед (+Z)
+                3 => 0.6,  // зад (-Z)
+                4 => 0.65, // право (+X)
+                _ => 0.6,  // лево (-X)
+            }
+        };
+        for quad in &quads {
+            let p: [(f32, f32, f32); 4] = std::array::from_fn(|i| project(quad.corners[i]));
+            let factor = shade(quad.face_id);
+            let rect = quad.uv_rect;
+            let corner_uv = quad.tex_coords;
+            for &(a, b, c) in &[(0usize, 1usize, 2usize), (0, 2, 3)] {
+                let (p0, p1, p2) = (p[a], p[b], p[c]);
+                let area = (p1.0 - p0.0) * (p2.1 - p0.1) - (p1.1 - p0.1) * (p2.0 - p0.0);
+                if area.abs() < 1e-6 {
+                    continue;
+                }
+                let min_x = p0.0.min(p1.0).min(p2.0).floor().max(0.0) as i32;
+                let max_x = p0.0.max(p1.0).max(p2.0).ceil().min(31.0) as i32;
+                let min_y = p0.1.min(p1.1).min(p2.1).floor().max(0.0) as i32;
+                let max_y = p0.1.max(p1.1).max(p2.1).ceil().min(31.0) as i32;
+                for py in min_y..=max_y {
+                    for px in min_x..=max_x {
+                        let fx = px as f32 + 0.5;
+                        let fy = py as f32 + 0.5;
+                        let w0 = ((p1.0 - fx) * (p2.1 - fy) - (p1.1 - fy) * (p2.0 - fx)) / area;
+                        let w1 = ((p2.0 - fx) * (p0.1 - fy) - (p2.1 - fy) * (p0.0 - fx)) / area;
+                        let w2 = 1.0 - w0 - w1;
+                        if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                            continue;
+                        }
+                        let depth = w0 * p0.2 + w1 * p1.2 + w2 * p2.2;
+                        let idx = (py * 32 + px) as usize;
+                        if depth <= zbuf[idx] {
+                            continue;
+                        }
+                        let ul = w0 * corner_uv[a][0] + w1 * corner_uv[b][0] + w2 * corner_uv[c][0];
+                        let vl = w0 * corner_uv[a][1] + w1 * corner_uv[b][1] + w2 * corner_uv[c][1];
+                        let u = rect[0] + ul * (rect[2] - rect[0]);
+                        let v = rect[1] + vl * (rect[3] - rect[1]);
+                        let tx = ((u * aw as f32).floor() as i32).clamp(0, aw as i32 - 1);
+                        let ty = ((v * ah as f32).floor() as i32).clamp(0, ah as i32 - 1);
+                        let tex = *atlas.get_pixel(tx as u32, ty as u32);
+                        if tex[3] < 128 {
+                            continue;
+                        }
+                        zbuf[idx] = depth;
+                        out.put_pixel(
+                            px as u32,
+                            py as u32,
+                            Rgba([
+                                (tex[0] as f32 * factor).min(255.0) as u8,
+                                (tex[1] as f32 * factor).min(255.0) as u8,
+                                (tex[2] as f32 * factor).min(255.0) as u8,
+                                255,
+                            ]),
+                        );
+                    }
+                }
+            }
+        }
+        out
+    }
+
     fn load_grass_top_tile() -> RgbaImage {
         let mut top = Self::load_tile(
             include_bytes!("../../textures/grass_block_top.png"),
@@ -648,11 +819,12 @@ impl Assets {
                 }
             }
         }
+        let safe_n = n.max(1);
         let tint = if n > 0 {
             (
-                (sr / n).clamp(80, 255) as f32 / 255.0,
-                (sg / n).clamp(80, 255) as f32 / 255.0,
-                (sb / n).clamp(60, 255) as f32 / 255.0,
+                (sr / safe_n).clamp(80, 255) as f32 / 255.0,
+                (sg / safe_n).clamp(80, 255) as f32 / 255.0,
+                (sb / safe_n).clamp(60, 255) as f32 / 255.0,
             )
         } else {
             (0.62, 0.85, 0.38)
@@ -825,5 +997,96 @@ impl Assets {
         }
 
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texture_layers_match_shader_constants() {
+        // Числовые ID слоёв остаются частью формата ассетов; связь с
+        // самосвечением передаётся в шейдер через uniform, без номеров в WGSL.
+        assert_eq!(TextureId::Steve.layer(), 6);
+        assert_eq!(TextureId::FurnaceFrontOn.layer(), 27);
+        assert_eq!(TextureId::Torch.layer(), 47);
+        assert_eq!(TextureId::TorchFlame.layer(), 49);
+        for (idx, id) in TextureId::ALL.iter().enumerate() {
+            assert_eq!(*id as u32, idx as u32, "{id:?} вне порядка ALL");
+        }
+        let shader = include_str!("shaders/shader.wgsl");
+        assert!(!shader.contains("in.tex_layer == 27u"));
+        assert!(!shader.contains("in.tex_layer == 47u"));
+        assert!(!shader.contains("in.tex_layer == 49u"));
+        assert!(shader.contains("uniforms.emissive_layers"));
+        let (layers, count) = *crate::camera::emissive_uniform_data();
+        assert_eq!(count, 3.0);
+        assert_eq!(layers[0][0], 27.0);
+        assert_eq!(layers[1][0], 47.0);
+        assert_eq!(layers[1][2], 1.0, "Torch должен использовать Flame-режим");
+        assert_eq!(layers[2][0], 49.0);
+    }
+
+    #[test]
+    fn leaves_with_apple_icon_is_a_nonempty_iso_block() {
+        let icon = Assets::build_small_icon(TextureId::LeavesApple);
+        assert_eq!(icon.dimensions(), (32, 32));
+        let opaque = icon.pixels().filter(|p| p[3] > 0).count();
+        assert!(
+            opaque > 300,
+            "иконка листьев с яблоком почти пустая: {opaque} px"
+        );
+    }
+
+    #[test]
+    fn apple_icon_is_a_nonempty_flat_sprite() {
+        let icon = Assets::build_small_icon(TextureId::Apple);
+        assert_eq!(icon.dimensions(), (32, 32));
+        let opaque = icon.pixels().filter(|p| p[3] > 128).count();
+        assert!(opaque > 200, "иконка яблока почти пустая: {opaque} px");
+        assert!(opaque < 32 * 32);
+    }
+
+    #[test]
+    fn golden_apple_icon_is_a_nonempty_flat_sprite() {
+        let icon = Assets::build_small_icon(TextureId::GoldenApple);
+        assert_eq!(icon.dimensions(), (32, 32));
+        let opaque = icon.pixels().filter(|p| p[3] > 128).count();
+        assert!(
+            opaque > 200,
+            "иконка золотого яблока почти пустая: {opaque} px"
+        );
+        assert!(opaque < 32 * 32);
+        // Золотое яблоко должно заметно отличаться от обычного.
+        let normal = Assets::build_small_icon(TextureId::Apple);
+        assert_ne!(icon.as_raw(), normal.as_raw());
+    }
+
+    #[test]
+    fn every_apple_leaves_variant_has_a_nonempty_icon() {
+        for id in [
+            TextureId::LeavesApple,
+            TextureId::LeavesApple2,
+            TextureId::LeavesApple3,
+            TextureId::LeavesApple4,
+            TextureId::LeavesApple5,
+            TextureId::LeavesApple6,
+        ] {
+            let icon = Assets::build_small_icon(id);
+            assert_eq!(icon.dimensions(), (32, 32));
+            let opaque = icon.pixels().filter(|p| p[3] > 0).count();
+            assert!(opaque > 300, "{id:?}: иконка почти пустая ({opaque} px)");
+        }
+    }
+
+    #[test]
+    fn chest_icon_is_rendered_as_iso_model() {
+        let icon = Assets::render_chest_icon();
+        assert_eq!(icon.dimensions(), (32, 32));
+        let opaque = icon.pixels().filter(|p| p[3] > 0).count();
+        assert!(opaque > 300, "иконка сундука почти пустая: {opaque} px");
+        // Сундук 14×14 пикселей не должен занимать всю иконку целиком.
+        assert!(opaque < 32 * 32);
     }
 }

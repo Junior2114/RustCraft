@@ -20,6 +20,12 @@ pub fn ui_zoom_for(logical_width: f32, logical_height: f32) -> f32 {
 
 pub struct BlockIcons {
     pub textures: HashMap<BlockType, egui::TextureHandle>,
+    pub heart_container: egui::TextureHandle,
+    pub heart_full: egui::TextureHandle,
+    pub heart_half: egui::TextureHandle,
+    pub food_empty: egui::TextureHandle,
+    pub food_full: egui::TextureHandle,
+    pub food_half: egui::TextureHandle,
 }
 
 impl BlockIcons {
@@ -64,7 +70,13 @@ impl UiContext {
         ctx.set_fonts(fonts);
 
         let mut textures = HashMap::new();
-        for block in BlockType::ALL {
+        // Загружаем иконки и для скрытых вариантов (ориентированные лестницы,
+        // печи, сундуки): они могут попасть в инвентарь из старых сохранений,
+        // и без иконки слот выглядел бы прозрачным.
+        for id in 0..=u8::MAX {
+            let Some(block) = BlockType::from_u8(id) else {
+                continue;
+            };
             let rgba = assets.icon(block.icon_texture());
             let color_image = egui::ColorImage::from_rgba_unmultiplied([32, 32], rgba.as_raw());
             let handle = ctx.load_texture(
@@ -75,6 +87,20 @@ impl UiContext {
             textures.insert(block, handle);
         }
 
+        let load_heart = |name: &str, rgba: &image::RgbaImage| {
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                rgba.as_raw(),
+            );
+            ctx.load_texture(name, color_image, egui::TextureOptions::NEAREST)
+        };
+
+        let heart_container = load_heart("heart_container", &assets.hearts.container);
+        let heart_full = load_heart("heart_full", &assets.hearts.full);
+        let heart_half = load_heart("heart_half", &assets.hearts.half);
+        let food_empty = load_heart("food_empty", &assets.food.container);
+        let food_full = load_heart("food_full", &assets.food.full);
+        let food_half = load_heart("food_half", &assets.food.half);
         let viewport_id = ctx.viewport_id();
         let state = egui_winit::State::new(
             ctx.clone(),
@@ -100,7 +126,15 @@ impl UiContext {
             ctx,
             state,
             renderer,
-            block_icons: BlockIcons { textures },
+            block_icons: BlockIcons {
+                textures,
+                heart_container,
+                heart_full,
+                heart_half,
+                food_empty,
+                food_full,
+                food_half,
+            },
         }
     }
 

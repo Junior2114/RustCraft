@@ -10,6 +10,17 @@ use crate::{
 use std::sync::Arc;
 use winit::window::Window;
 
+/// Какие оверлеи открыты в текущем кадре. Сгруппированы в структуру, чтобы
+/// сигнатура `GpuState::render` не разрасталась с новыми экранами.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameOverlays {
+    pub paused: bool,
+    pub inventory_open: bool,
+    pub crafting_table_open: bool,
+    pub open_furnace: Option<[i32; 3]>,
+    pub open_chest: Option<[i32; 3]>,
+}
+
 pub struct GpuState {
     instance: wgpu::Instance,
     surface: Option<wgpu::Surface<'static>>,
@@ -203,17 +214,19 @@ impl GpuState {
         self.renderer.sync_uniforms(&self.queue, &self.game);
     }
 
-    #[allow(clippy::too_many_arguments)] // параметры кадра и оверлеев (пауза/инвентарь/контейнеры)
     pub fn render(
         &mut self,
         window: &Arc<Window>,
-        is_paused: bool,
-        is_inventory_open: bool,
-        is_crafting_table: bool,
-        open_furnace: Option<[i32; 3]>,
-        open_chest: Option<[i32; 3]>,
+        overlays: FrameOverlays,
         touch: Option<&TouchController>,
     ) -> PauseAction {
+        let FrameOverlays {
+            paused: is_paused,
+            inventory_open: is_inventory_open,
+            crafting_table_open: is_crafting_table,
+            open_furnace,
+            open_chest,
+        } = overlays;
         let Some(surface) = &self.surface else {
             return PauseAction::None;
         };
@@ -437,14 +450,19 @@ impl GpuState {
                     &mut encoder,
                     &view,
                     &self.game,
-                    [vx, vy, vw, vh],
-                    look_x,
-                    look_y,
+                    crate::renderer::StevePreview {
+                        viewport: [vx, vy, vw, vh],
+                        look: [look_x, look_y],
+                    },
                 );
             }
         } else {
             let gamemode_open = self.game.gamemode_menu_open;
             let game_mode = self.game.game_mode;
+            let health = self.game.player.health;
+            let hunger = self.game.player.hunger;
+            let hurt_timer = self.game.player.hurt_timer;
+            let is_dead = self.game.player.is_dead(game_mode);
             let hotbar = &self.game.hotbar;
             self.ui.render(
                 &self.device,
@@ -454,16 +472,26 @@ impl GpuState {
                 &view,
                 self.config.width,
                 self.config.height,
-                false,
+                is_dead,
                 |ctx, icons| {
-                    if gamemode_open {
-                        crate::hud::draw_gamemode_switcher(ctx, game_mode, hotbar, icons);
+                    if is_dead {
+                        if crate::hud::draw_death_screen(ctx) {
+                            action = PauseAction::Respawn;
+                        }
                     } else {
-                        crate::hud::draw_crosshair(ctx, hotbar, game_mode, icons);
-                    }
+                        if gamemode_open {
+                            crate::hud::draw_gamemode_switcher(
+                                ctx, game_mode, hotbar, health, hunger, hurt_timer, icons,
+                            );
+                        } else {
+                            crate::hud::draw_crosshair(
+                                ctx, hotbar, game_mode, health, hunger, hurt_timer, icons,
+                            );
+                        }
 
-                    if let Some(touch) = touch {
-                        draw_touch_hud(ctx, touch, game_mode);
+                        if let Some(touch) = touch {
+                            draw_touch_hud(ctx, touch, game_mode);
+                        }
                     }
                 },
             );

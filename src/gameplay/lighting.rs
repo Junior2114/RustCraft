@@ -161,7 +161,7 @@ impl GameState {
                                     .wrapping_mul(1_664_525)
                                     .wrapping_add(1_013_904_223);
                                 // Не каждый тик: искры редкие, как в Minecraft.
-                                if self.torch_glow_seed % 5 == 0 {
+                                if self.torch_glow_seed.is_multiple_of(5) {
                                     self.particles.spawn_torch_glow(coord, self.torch_glow_seed);
                                 }
                             }

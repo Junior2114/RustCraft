@@ -1,6 +1,7 @@
 use super::GameState;
 use crate::{
     audio::{Material, SoundEvent},
+    first_person_hand::HandUpdateParams,
     player::{CameraPerspective, GameMode},
 };
 use glam::Vec3;
@@ -18,6 +19,9 @@ impl GameState {
         self.chest_open_amount += (chest_target - self.chest_open_amount) * chest_blend;
         if (chest_target - self.chest_open_amount).abs() < 0.002 {
             self.chest_open_amount = chest_target;
+            if chest_target == 0.0 {
+                self.chest_anim_coord = None;
+            }
         }
 
         self.hotbar.update_timer(dt);
@@ -107,13 +111,16 @@ impl GameState {
             self.hand_model.update(
                 queue,
                 &self.assets,
-                self.player.eye_position(),
-                self.player.camera.forward(),
-                self.player.walk_phase,
-                self.player.limb_swing,
-                self.player.punch_timer,
-                self.player.hand_away,
-                held_block,
+                HandUpdateParams {
+                    camera_pos: self.player.eye_position(),
+                    camera_forward: self.player.camera.forward(),
+                    walk_phase: self.player.walk_phase,
+                    limb_swing: self.player.limb_swing,
+                    punch_progress: self.player.punch_timer,
+                    eat_timer: self.player.eat_timer,
+                    hand_sway: self.player.hand_away,
+                    held_block,
+                },
             );
         }
     }

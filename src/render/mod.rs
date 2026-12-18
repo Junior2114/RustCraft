@@ -8,5 +8,6 @@ pub mod mesh_builder;
 pub mod particles;
 pub mod pipelines;
 pub mod renderer;
+pub mod small_models;
 pub mod steve;
 pub mod texture;

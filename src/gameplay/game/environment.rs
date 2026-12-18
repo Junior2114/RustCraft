@@ -1,7 +1,24 @@
 use super::GameState;
-use crate::{camera::CameraUniform, chunk::CHUNK_HEIGHT, player::GameMode};
+use crate::{
+    camera::{CameraUniform, CameraUniformParams},
+    chunk::{Chunk, CHUNK_HEIGHT},
+    player::GameMode,
+};
+use glam::Vec3;
 
 impl GameState {
+    /// Возрождает игрока на спавне, сбрасывает добычу и возвращает
+    /// предметы, зажатые курсором/в сетке крафта, в мир.
+    pub fn respawn_player(&mut self) {
+        let spawn_y = Chunk::terrain_height(0, 0) as f32 + 1.5;
+        self.player.respawn(Vec3::new(0.5, spawn_y, 0.5));
+        self.is_mining = false;
+        self.mining_block = None;
+        self.mining_progress = 0.0;
+        let overflow = self.hotbar.return_cursor_item();
+        self.drop_overflow_items(overflow);
+    }
+
     pub fn cycle_game_mode(&mut self) {
         self.game_mode = match self.game_mode {
             GameMode::Survival => GameMode::Creative,
@@ -115,16 +132,17 @@ impl GameState {
             [0.0; 4]
         };
 
-        self.player.camera.build_uniform(
-            self.settings.render_distance,
-            self.settings.fog_enabled,
-            self.settings.shadows_enabled,
-            self.settings.shadow_resolution,
-            self.time_of_day,
+        let point_lights = self.collect_point_lights();
+        self.player.camera.build_uniform(CameraUniformParams {
+            render_distance: self.settings.render_distance,
+            fog_enabled: self.settings.fog_enabled,
+            shadows_enabled: self.settings.shadows_enabled,
+            shadow_resolution: self.settings.shadow_resolution,
+            time_of_day: self.time_of_day,
             break_state,
-            self.settings.brightness,
-            self.sky_exposure,
-            &self.collect_point_lights(),
-        )
+            brightness: self.settings.brightness,
+            sky_exposure: self.sky_exposure,
+            point_lights: &point_lights,
+        })
     }
 }

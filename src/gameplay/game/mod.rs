@@ -33,6 +33,9 @@ pub struct GameState {
     pub chests: HashMap<[i32; 3], ChestState>,
     /// Сундук, интерфейс которого сейчас открыт (для анимации крышки).
     pub open_chest: Option<[i32; 3]>,
+    /// Сундук, крышка которого сейчас анимируется. Остаётся заданным и после
+    /// закрытия интерфейса, пока крышка плавно опускается.
+    pub chest_anim_coord: Option<[i32; 3]>,
     /// Плавно изменяется от 0 (закрыт) до 1 (крышка поднята).
     pub chest_open_amount: f32,
     pub game_mode: GameMode,
@@ -68,39 +71,55 @@ impl GameState {
         let settings = save::load_settings();
         let mut hotbar = Hotbar::default();
 
-        let (modified_blocks, furnaces, chests, player_pos, yaw, pitch, time_of_day, game_mode) =
-            if let Some(saved) = save::load_world() {
-                hotbar.selected = saved.selected_slot;
-                hotbar.slots = saved.slots;
-                hotbar.armor_slots = saved.armor_slots;
-                (
-                    saved.modified_blocks,
-                    saved.furnaces,
-                    saved.chests,
-                    saved.player_pos,
-                    saved.yaw,
-                    saved.pitch,
-                    saved.time_of_day,
-                    saved.game_mode,
-                )
-            } else {
-                let spawn_y = (Chunk::terrain_height(0, 0) + 1) as f32;
-                (
-                    HashMap::new(),
-                    HashMap::new(),
-                    HashMap::new(),
-                    Vec3::new(0.5, spawn_y, 0.5),
-                    -45.0_f32.to_radians(),
-                    -20.0_f32.to_radians(),
-                    0.32,
-                    GameMode::Survival,
-                )
-            };
+        let (
+            modified_blocks,
+            furnaces,
+            chests,
+            player_pos,
+            yaw,
+            pitch,
+            time_of_day,
+            game_mode,
+            health,
+            hunger,
+        ) = if let Some(saved) = save::load_world() {
+            hotbar.selected = saved.selected_slot;
+            hotbar.slots = saved.slots;
+            hotbar.armor_slots = saved.armor_slots;
+            (
+                saved.modified_blocks,
+                saved.furnaces,
+                saved.chests,
+                saved.player_pos,
+                saved.yaw,
+                saved.pitch,
+                saved.time_of_day,
+                saved.game_mode,
+                saved.health,
+                saved.hunger,
+            )
+        } else {
+            let spawn_y = (Chunk::terrain_height(0, 0) + 1) as f32;
+            (
+                HashMap::new(),
+                HashMap::new(),
+                HashMap::new(),
+                Vec3::new(0.5, spawn_y, 0.5),
+                -45.0_f32.to_radians(),
+                -20.0_f32.to_radians(),
+                0.32,
+                GameMode::Survival,
+                crate::player::DEFAULT_MAX_HEALTH,
+                crate::player::DEFAULT_MAX_HUNGER,
+            )
+        };
 
         let mut world = World::new(modified_blocks);
         world.update(device, player_pos, settings.render_distance);
 
         let mut player = Player::new(player_pos, width, height);
+        player.health = health.clamp(1, player.max_health);
+        player.hunger = hunger.min(player.max_hunger);
         player.camera.yaw = yaw;
         player.camera.pitch = pitch;
         player.camera.fovy = settings.fov.to_radians();
@@ -132,6 +151,7 @@ impl GameState {
             furnaces,
             chests,
             open_chest: None,
+            chest_anim_coord: None,
             chest_open_amount: 0.0,
             game_mode,
             gamemode_menu_open: false,
@@ -152,24 +172,45 @@ impl GameState {
         }
     }
 
+    fn world_save_data(&self) -> save::WorldSaveData<'_> {
+        save::WorldSaveData {
+            player_pos: self.player.position,
+            yaw: self.player.camera.yaw,
+            pitch: self.player.camera.pitch,
+            time_of_day: self.time_of_day,
+            game_mode: self.game_mode,
+            hotbar: &self.hotbar,
+            health: self.player.health,
+            hunger: self.player.hunger,
+            modified_blocks: &self.world.modified_blocks,
+            furnaces: &self.furnaces,
+            chests: &self.chests,
+        }
+    }
+
+    /// Надёжное синхронное сохранение: используется при паузе, выходе и
+    /// сворачивании приложения, когда мир обязан быть уже на диске.
     pub fn save_all(&self) {
-        save::save_world(
-            self.player.position,
-            self.player.camera.yaw,
-            self.player.camera.pitch,
-            self.time_of_day,
-            self.game_mode,
-            &self.hotbar,
-            &self.world.modified_blocks,
-            &self.furnaces,
-            &self.chests,
-        );
+        save::save_world(&self.world_save_data());
+        save::save_settings(&self.settings);
+    }
+
+    /// Автосохранение в фоне, чтобы запись не подвешивала кадр.
+    pub fn save_all_async(&self) {
+        save::save_world_async(&self.world_save_data());
         save::save_settings(&self.settings);
     }
 
     /// Синхронизирует анимируемый сундук с открытым интерфейсом.
-    #[inline]
+    /// При закрытии `chest_anim_coord` не сбрасывается сразу — крышка
+    /// доигрывает анимацию в `update`, а затем координата очищается.
     pub fn set_open_chest(&mut self, coord: Option<[i32; 3]>) {
+        if let Some(coord) = coord {
+            if self.chest_anim_coord != Some(coord) {
+                self.chest_open_amount = 0.0;
+                self.chest_anim_coord = Some(coord);
+            }
+        }
         self.open_chest = coord;
     }
 

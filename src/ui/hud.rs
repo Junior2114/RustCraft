@@ -3,10 +3,53 @@ use crate::{
     items::{Hotbar, ItemStack},
     player::GameMode,
     ui::BlockIcons,
-    ui_widgets::mc_text,
+    ui_widgets::{mc_button, mc_text},
 };
 
-pub fn draw_crosshair(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons: &BlockIcons) {
+pub fn draw_death_screen(ui: &mut egui::Ui) -> bool {
+    let screen = ui.max_rect();
+    ui.painter().rect_filled(
+        screen,
+        0.0,
+        egui::Color32::from_rgba_unmultiplied(125, 18, 18, 155),
+    );
+
+    let mut respawn_clicked = false;
+    egui::Area::new(egui::Id::unique("death_screen"))
+        .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+        .order(egui::Order::Foreground)
+        .show(ui.ctx(), |ui| {
+            ui.vertical_centered(|ui| {
+                let (title_rect, _) =
+                    ui.allocate_exact_size(egui::vec2(380.0, 44.0), egui::Sense::hover());
+                mc_text(
+                    ui,
+                    title_rect.center(),
+                    "Вы погибли!",
+                    34.0,
+                    egui::Color32::WHITE,
+                );
+
+                ui.add_space(28.0);
+
+                if mc_button(ui, egui::vec2(320.0, 44.0), "Возродиться", false) {
+                    respawn_clicked = true;
+                }
+            });
+        });
+
+    respawn_clicked
+}
+
+pub fn draw_crosshair(
+    ui: &mut egui::Ui,
+    hotbar: &Hotbar,
+    mode: GameMode,
+    health: u8,
+    hunger: u8,
+    hurt_timer: f32,
+    icons: &BlockIcons,
+) {
     let center = ui.max_rect().center();
     let painter = ui.painter();
     let arm = 9.0;
@@ -31,16 +74,19 @@ pub fn draw_crosshair(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons:
         stroke,
     );
 
-    draw_hotbar(ui, hotbar, mode, icons);
+    draw_hotbar(ui, hotbar, mode, health, hunger, hurt_timer, icons);
 }
 
 pub fn draw_gamemode_switcher(
     ui: &mut egui::Ui,
     selected_mode: GameMode,
     hotbar: &Hotbar,
+    health: u8,
+    hunger: u8,
+    hurt_timer: f32,
     icons: &BlockIcons,
 ) {
-    draw_crosshair(ui, hotbar, selected_mode, icons);
+    draw_crosshair(ui, hotbar, selected_mode, health, hunger, hurt_timer, icons);
 
     egui::Area::new(egui::Id::unique("gamemode_switcher"))
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -55.0))
@@ -166,7 +212,16 @@ pub fn draw_durability_bar(painter: &egui::Painter, slot_rect: egui::Rect, stack
     let color = egui::Color32::from_rgb((r * 255.0) as u8, (g * 255.0) as u8, 20);
     painter.rect_filled(fill_rect, 0.0, color);
 }
-pub fn draw_hotbar(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons: &BlockIcons) {
+
+pub fn draw_hotbar(
+    ui: &mut egui::Ui,
+    hotbar: &Hotbar,
+    mode: GameMode,
+    health: u8,
+    hunger: u8,
+    hurt_timer: f32,
+    icons: &BlockIcons,
+) {
     let slot_size = 44.0;
     let total_w = slot_size * 9.0;
 
@@ -175,6 +230,36 @@ pub fn draw_hotbar(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons: &B
         .order(egui::Order::Foreground)
         .show(ui.ctx(), |ui| {
             ui.vertical_centered(|ui| {
+                if hotbar.drop_notice_timer > 0.0 {
+                    let alpha = (hotbar.drop_notice_timer.min(1.0) * 255.0) as u8;
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(total_w, 32.0), egui::Sense::hover());
+                    let painter = ui.painter();
+                    let bg_alpha = (alpha as f32 * 0.82) as u8;
+                    painter.rect_filled(
+                        rect,
+                        4.0,
+                        egui::Color32::from_rgba_unmultiplied(46, 26, 8, bg_alpha),
+                    );
+                    painter.rect_stroke(
+                        rect,
+                        4.0,
+                        egui::Stroke::new(
+                            2.0,
+                            egui::Color32::from_rgba_unmultiplied(255, 205, 70, alpha),
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                    mc_text(
+                        ui,
+                        rect.center(),
+                        hotbar.drop_notice_text,
+                        18.0,
+                        egui::Color32::from_rgba_unmultiplied(255, 235, 130, alpha),
+                    );
+                    ui.add_space(4.0);
+                }
+
                 if hotbar.pickup_banner_timer > 0.0 {
                     if let Some(active) = hotbar.active_block(mode) {
                         let alpha = (hotbar.pickup_banner_timer.min(1.0) * 255.0) as u8;
@@ -191,7 +276,6 @@ pub fn draw_hotbar(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons: &B
                     }
                 }
 
-                // Шкала очков защиты брони над левой стороной хотбара (в режиме Выживания)
                 if mode == GameMode::Survival {
                     let armor_pts = hotbar.total_armor_points();
                     if armor_pts > 0 {
@@ -225,8 +309,53 @@ pub fn draw_hotbar(ui: &mut egui::Ui, hotbar: &Hotbar, mode: GameMode, icons: &B
                                 p.rect_filled(half, 1.0, egui::Color32::from_rgb(185, 195, 210));
                             }
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(3.0);
                     }
+
+                    let (hp_rect, _) =
+                        ui.allocate_exact_size(egui::vec2(total_w, 18.0), egui::Sense::hover());
+                    let p = ui.painter();
+                    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+
+                    for i in 0..10u8 {
+                        let hx = hp_rect.left() + i as f32 * 18.0;
+                        let shake_y = if health <= 4 || hurt_timer > 0.0 {
+                            (((i as f32 * 1.7 + hurt_timer * 40.0).sin()) * 1.5).round()
+                        } else {
+                            0.0
+                        };
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(hx, hp_rect.top() + shake_y),
+                            egui::vec2(18.0, 18.0),
+                        );
+
+                        p.image(icons.heart_container.id(), r, uv, egui::Color32::WHITE);
+
+                        let full_threshold = (i + 1) * 2;
+                        if health >= full_threshold {
+                            p.image(icons.heart_full.id(), r, uv, egui::Color32::WHITE);
+                        } else if health + 1 == full_threshold {
+                            p.image(icons.heart_half.id(), r, uv, egui::Color32::WHITE);
+                        }
+                    }
+
+                    // Сытость — справа от сердец, как в Minecraft. Иконки берутся
+                    // из food_*.png; при нуле шкала остаётся пустой.
+                    for i in 0..10u8 {
+                        let fx = hp_rect.right() - (10 - i) as f32 * 18.0;
+                        let r = egui::Rect::from_min_size(
+                            egui::pos2(fx, hp_rect.top()),
+                            egui::vec2(18.0, 18.0),
+                        );
+                        p.image(icons.food_empty.id(), r, uv, egui::Color32::WHITE);
+                        let full_threshold = (i + 1) * 2;
+                        if hunger >= full_threshold {
+                            p.image(icons.food_full.id(), r, uv, egui::Color32::WHITE);
+                        } else if hunger + 1 == full_threshold {
+                            p.image(icons.food_half.id(), r, uv, egui::Color32::WHITE);
+                        }
+                    }
+                    ui.add_space(4.0);
                 }
 
                 let (bar_rect, _) =

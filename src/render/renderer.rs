@@ -23,6 +23,12 @@ const OUTLINE_PADDING: f32 = 0.002;
 /// Сундуки рисуются отдельно от мешей чанков, чтобы анимировать крышку.
 const MAX_RENDERED_CHESTS: usize = 128;
 
+/// Параметры 3D-портрета Стива в инвентаре.
+pub struct StevePreview {
+    pub viewport: [f32; 4],
+    pub look: [f32; 2],
+}
+
 /// Пирамида видимости для отсечения чанков за пределами экрана.
 /// Это заметно снижает нагрузку на телефонах: рисуются только видимые чанки.
 struct Frustum {
@@ -431,8 +437,10 @@ impl Renderer {
         visible.sort_unstable_by(|a, b| a.1.total_cmp(&b.1));
         visible.truncate(MAX_RENDERED_CHESTS);
 
+        // Используем `chest_anim_coord`, а не `open_chest`: после закрытия
+        // интерфейса координата остаётся заданной, пока крышка опускается.
         let opened_block = game
-            .open_chest
+            .chest_anim_coord
             .map(|coord| (coord, game.world.get_block(coord[0], coord[1], coord[2])));
         let opened_pair = opened_block.and_then(|(coord, block)| {
             game.world.chest_pair(coord, block).map(|pair| pair.partner)
@@ -449,8 +457,8 @@ impl Renderer {
                     ChestHalf::Right
                 }
             });
-            // Крышка открывается у обеих половин большого сундука.
-            let open = if game.open_chest == Some(pos) || opened_pair == Some(pos) {
+            // Крышка открывается/закрывается у обеих половин большого сундука.
+            let open = if game.chest_anim_coord == Some(pos) || opened_pair == Some(pos) {
                 game.chest_open_amount
             } else {
                 0.0
@@ -714,18 +722,16 @@ impl Renderer {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // параметры 3D-превью Стива в инвентаре
     pub fn render_steve_preview(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         target_view: &wgpu::TextureView,
         game: &GameState,
-        viewport: [f32; 4],
-        look_x: f32,
-        look_y: f32,
+        preview: StevePreview,
     ) {
-        let [vx, vy, vw, vh] = viewport;
+        let [vx, vy, vw, vh] = preview.viewport;
+        let [look_x, look_y] = preview.look;
         if vw <= 2.0 || vh <= 2.0 {
             return;
         }
@@ -757,6 +763,7 @@ impl Renderer {
             light_positions: [[0.0; 4]; MAX_POINT_LIGHTS],
             light_colors: [[0.0; 4]; MAX_POINT_LIGHTS],
             light_params: [0.0; 4],
+            emissive_layers: crate::camera::emissive_uniform_data().0,
         };
         queue.write_buffer(
             &self.preview_uniform_buffer,

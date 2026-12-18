@@ -149,15 +149,34 @@ impl Inventory {
         self.drag_distribute = None;
     }
 
-    pub fn return_cursor_item(&mut self) {
+    pub fn return_cursor_item(&mut self) -> Vec<ItemStack> {
         self.drag_distribute = None;
+        let mut overflow = Vec::new();
+
         if let Some(stack) = self.cursor_item.take() {
-            self.add_item_with_durability(stack.block, stack.count, stack.durability);
+            let rem = self.add_item_returning_remainder(stack.block, stack.count, stack.durability);
+            if rem > 0 {
+                overflow.push(ItemStack {
+                    block: stack.block,
+                    count: rem,
+                    durability: stack.durability,
+                });
+            }
         }
         for i in 0..9 {
             if let Some(stack) = self.craft_grid[i].take() {
-                self.add_item_with_durability(stack.block, stack.count, stack.durability);
+                let rem =
+                    self.add_item_returning_remainder(stack.block, stack.count, stack.durability);
+                if rem > 0 {
+                    overflow.push(ItemStack {
+                        block: stack.block,
+                        count: rem,
+                        durability: stack.durability,
+                    });
+                }
             }
         }
+
+        overflow
     }
 }

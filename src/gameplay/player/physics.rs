@@ -78,6 +78,46 @@ impl Player {
         view_bobbing: bool,
         game_mode: GameMode,
     ) {
+        if self.hurt_timer > 0.0 {
+            self.hurt_timer = (self.hurt_timer - dt).max(0.0);
+        }
+        if self.eat_timer > 0.0 {
+            self.eat_timer = (self.eat_timer - dt).max(0.0);
+        }
+
+        if game_mode == GameMode::Survival && self.health > 0 {
+            // Голод медленно тратится, пока игрок жив.
+            if self.hunger > 0 {
+                self.hunger_timer += dt;
+                if self.hunger_timer >= super::HUNGER_DRAIN_SECONDS {
+                    self.hunger_timer = 0.0;
+                    self.hunger = self.hunger.saturating_sub(1);
+                }
+            } else {
+                self.hunger_timer = 0.0;
+                self.starvation_timer += dt;
+                if self.starvation_timer >= super::STARVATION_DAMAGE_SECONDS {
+                    self.starvation_timer = 0.0;
+                    self.damage(1, game_mode);
+                }
+            }
+
+            // Регенерация только при сытости, как в Minecraft.
+            if self.health < self.max_health && self.hunger >= super::REGEN_MIN_HUNGER {
+                self.regen_timer += dt;
+                if self.regen_timer >= super::REGEN_SECONDS {
+                    self.regen_timer = 0.0;
+                    self.health += 1;
+                }
+            } else {
+                self.regen_timer = 0.0;
+            }
+        } else {
+            self.regen_timer = 0.0;
+            self.hunger_timer = 0.0;
+            self.starvation_timer = 0.0;
+        }
+
         let mut forward_input = 0.0f32;
         if self.forward_pressed {
             forward_input += 1.0;
@@ -108,6 +148,7 @@ impl Player {
 
         if game_mode == GameMode::Spectator {
             self.is_flying = true;
+            self.fall_distance = 0.0;
             let mult = self.spectator_speed.clamp(0.25, 4.0);
             let sprinting = self.is_sprinting || self.touch_sprint;
             let spec_speed = if sprinting { 22.0 } else { 12.0 } * mult;
@@ -154,6 +195,9 @@ impl Player {
         if game_mode != GameMode::Creative {
             self.is_flying = false;
         }
+        if self.is_flying {
+            self.fall_distance = 0.0;
+        }
 
         if (self.sprint_key_pressed || self.touch_sprint)
             && forward_input > 0.0
@@ -194,7 +238,6 @@ impl Player {
         } else {
             WALK_SPEED * path_speed_mult
         };
-
         let target_vel = move_dir * target_speed;
 
         let accel = if self.is_flying {
@@ -234,6 +277,7 @@ impl Player {
         // без ввода он медленно соскальзывает вниз.
         if !self.is_flying {
             if let Some(ladder) = Self::ladder_at(self.position, world) {
+                self.fall_distance = 0.0;
                 let facing = ladder.ladder_facing().unwrap_or((0, 1));
                 let wall = Vec3::new(-facing.0 as f32, 0.0, -facing.1 as f32);
                 let pressing_into_wall = move_dir.dot(wall) > 0.35;
@@ -287,7 +331,10 @@ impl Player {
             self.velocity.z = 0.0;
             self.is_sprinting = false;
         }
+
         // 3. Ось Y
+        let prev_y = self.position.y;
+        let was_on_ground = self.on_ground;
         let next_y = Vec3::new(
             self.position.x,
             self.position.y + self.velocity.y * dt,
@@ -296,9 +343,17 @@ impl Player {
         if !Self::collides_with_world(next_y, world) {
             self.position.y = next_y.y;
             self.on_ground = false;
+            if !self.is_flying && self.position.y < prev_y {
+                self.fall_distance += prev_y - self.position.y;
+            }
         } else {
             if self.velocity.y < 0.0 {
                 self.on_ground = true;
+                if !was_on_ground && !self.is_flying && self.fall_distance > 3.0 {
+                    let dmg = (self.fall_distance - 3.0).floor() as u8;
+                    self.damage(dmg, game_mode);
+                }
+                self.fall_distance = 0.0;
                 if self.is_flying {
                     self.is_flying = false;
                     self.is_sneaking = false;

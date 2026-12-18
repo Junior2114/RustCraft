@@ -29,6 +29,17 @@ impl Chunk {
         h ^ (h >> 16)
     }
 
+    /// Детерминированный хеш для размещения яблок в кроне конкретного дерева.
+    fn leaf_apple_hash(wx: i32, wz: i32, dx: i32, dy: i32, dz: i32) -> u32 {
+        let mut h = (wx as u32).wrapping_mul(374_761_393)
+            ^ (wz as u32).wrapping_mul(668_265_263)
+            ^ (dx as u32).wrapping_mul(2_246_822_519)
+            ^ (dy as u32).wrapping_mul(3_266_489_917)
+            ^ (dz as u32).wrapping_mul(668_265_263);
+        h = (h ^ (h >> 13)).wrapping_mul(1_274_126_177);
+        h ^ (h >> 16)
+    }
+
     fn grass_hash(wx: i32, wz: i32) -> u32 {
         let mut h = (wx as u32).wrapping_mul(2246822519) ^ (wz as u32).wrapping_mul(3266489917);
         h = (h ^ (h >> 15)).wrapping_mul(668265263);
@@ -232,6 +243,7 @@ impl Chunk {
                     }
                 }
 
+                let mut apples_in_chunk = 0u32;
                 for dy in -2..=1 {
                     let ly = top_y + dy;
                     if ly < 0 || ly >= CHUNK_HEIGHT as i32 {
@@ -248,15 +260,35 @@ impl Chunk {
                             if (lx as u32) < CHUNK_SIZE as u32 && (lz as u32) < CHUNK_SIZE as u32 {
                                 let cur = chunk.get_block(lx as usize, ly as usize, lz as usize);
                                 if cur == BlockType::Air {
-                                    chunk.set_block(
-                                        lx as usize,
-                                        ly as usize,
-                                        lz as usize,
-                                        BlockType::Leaves,
-                                    );
+                                    // В естественных кронах с небольшим шансом
+                                    // появляются блоки листвы с яблоками разных
+                                    // визуальных вариантов.
+                                    let h = Self::leaf_apple_hash(wx, wz, dx, dy, dz);
+                                    let leaf = if h % 9 == 0 {
+                                        apples_in_chunk += 1;
+                                        BlockType::apple_leaves_variant(h >> 8)
+                                    } else {
+                                        BlockType::Leaves
+                                    };
+                                    chunk.set_block(lx as usize, ly as usize, lz as usize, leaf);
                                 }
                             }
                         }
+                    }
+                }
+
+                // Гарантируем хотя бы одно яблоко на каждое дерево, центр
+                // которого находится в этом чанке.
+                if apples_in_chunk == 0
+                    && (tx as u32) < CHUNK_SIZE as u32
+                    && (tz as u32) < CHUNK_SIZE as u32
+                    && top_y + 1 >= 0
+                    && top_y + 1 < CHUNK_HEIGHT as i32
+                {
+                    let center_y = (top_y + 1) as usize;
+                    if chunk.get_block(tx as usize, center_y, tz as usize) == BlockType::Leaves {
+                        let variant = BlockType::apple_leaves_variant(Self::tree_hash(wx, wz) >> 4);
+                        chunk.set_block(tx as usize, center_y, tz as usize, variant);
                     }
                 }
             }
@@ -351,5 +383,87 @@ mod tests {
             }
         }
         assert!(found, "natural short grass was not generated");
+    }
+
+    #[test]
+    fn generated_trees_contain_apple_leaves() {
+        use std::collections::HashMap;
+        let mut chunks = HashMap::new();
+        for cx in -3..=3 {
+            for cz in -3..=3 {
+                chunks.insert((cx, cz), Chunk::generate(cx, cz));
+            }
+        }
+        let get = |wx: i32, y: i32, wz: i32| -> BlockType {
+            let cx = wx.div_euclid(CHUNK_SIZE as i32);
+            let cz = wz.div_euclid(CHUNK_SIZE as i32);
+            let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
+            let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+            if (y as u32) >= CHUNK_HEIGHT as u32 {
+                return BlockType::Air;
+            }
+            chunks[&(cx, cz)].get_block(lx, y as usize, lz)
+        };
+
+        let mut apple_leaves = 0usize;
+        for cx in -2..=2 {
+            for cz in -2..=2 {
+                let chunk = &chunks[&(cx, cz)];
+                for y in 0..CHUNK_HEIGHT {
+                    for z in 0..CHUNK_SIZE {
+                        for x in 0..CHUNK_SIZE {
+                            let block = chunk.get_block(x, y, z);
+                            if !block.is_apple_leaves() {
+                                continue;
+                            }
+                            apple_leaves += 1;
+                            // Яблочная листва должна быть частью кроны рядом со стволом.
+                            let wx = cx * CHUNK_SIZE as i32 + x as i32;
+                            let wz = cz * CHUNK_SIZE as i32 + z as i32;
+                            let mut found_log = false;
+                            'search: for oy in -2..=2i32 {
+                                for oz in -2..=2i32 {
+                                    for ox in -2..=2i32 {
+                                        if get(wx + ox, y as i32 + oy, wz + oz) == BlockType::OakLog
+                                        {
+                                            found_log = true;
+                                            break 'search;
+                                        }
+                                    }
+                                }
+                            }
+                            assert!(
+                                found_log,
+                                "яблочная листва на ({wx},{y},{wz}) вне кроны дерева"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(apple_leaves > 0, "в природных деревьях нет яблочной листвы");
+
+        // Проверяем, что в природе встречаются разные визуальные варианты.
+        let mut variants = [false; 6];
+        for chunk in chunks.values() {
+            for block in &chunk.blocks {
+                for (idx, variant) in BlockType::APPLE_LEAVES.iter().enumerate() {
+                    if *block == *variant {
+                        variants[idx] = true;
+                    }
+                }
+            }
+        }
+        assert!(
+            variants.iter().all(|&v| v),
+            "не все варианты яблочной листвы встречаются в природе: {variants:?}"
+        );
+    }
+
+    #[test]
+    fn tree_generation_is_deterministic() {
+        let a = Chunk::generate(3, -4);
+        let b = Chunk::generate(3, -4);
+        assert_eq!(a.blocks, b.blocks);
     }
 }

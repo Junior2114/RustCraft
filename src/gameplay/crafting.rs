@@ -172,6 +172,13 @@ const SHAPED_RECIPES: &[ShapedRecipe] = &[
         result: (BlockType::Ladder, 3),
         mirror: true,
     },
+    // Золотое яблоко: яблоко в центре, 8 золотых слитков по кругу
+    ShapedRecipe {
+        pattern: &["GGG", "GAG", "GGG"],
+        keys: &[('G', BlockType::GoldIngot), ('A', BlockType::Apple)],
+        result: (BlockType::GoldenApple, 1),
+        mirror: false,
+    },
 ];
 
 fn lookup_key(keys: &[(char, BlockType)], ch: char) -> Option<BlockType> {
@@ -422,6 +429,24 @@ mod tests {
                 "уголь на {coal_idx}"
             );
         }
+    }
+
+    #[test]
+    fn crafts_golden_apple_from_apple_and_gold() {
+        let mut grid = [None; 9];
+        for (idx, slot) in grid.iter_mut().enumerate() {
+            let block = if idx == 4 {
+                BlockType::Apple
+            } else {
+                BlockType::GoldIngot
+            };
+            *slot = Some(ItemStack::new(block, 1));
+        }
+        let result = find_recipe_output(&grid);
+        assert_eq!(
+            result.map(|s| (s.block, s.count)),
+            Some((BlockType::GoldenApple, 1))
+        );
     }
 
     #[test]

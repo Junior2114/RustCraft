@@ -13,7 +13,7 @@ struct Inner {
     mixer: rodio::mixer::Mixer,
     /// Декодированные записи из `sound/`, кэшируются при первом проигрывании.
     cache: HashMap<SoundFile, SamplesBuffer>,
-    last_played: [Option<Instant>; 12],
+    last_played: [Option<Instant>; 13],
     variety_counter: u32,
     volume: f32,
 }
@@ -59,7 +59,7 @@ impl AudioEngine {
                     _sink: sink,
                     mixer,
                     cache: HashMap::new(),
-                    last_played: [None; 12],
+                    last_played: [None; 13],
                     variety_counter: 0,
                     volume: engine.volume,
                 });

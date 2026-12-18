@@ -1,5 +1,13 @@
-use crate::lighting::{PointLightSet, MAX_POINT_LIGHTS};
+use crate::{
+    assets::{EmissiveMode, TextureId},
+    lighting::{PointLightSet, MAX_POINT_LIGHTS},
+};
 use glam::{Mat4, Vec3};
+use std::sync::OnceLock;
+
+/// Максимум самосветящихся слоёв, передаваемых в шейдер. Должен совпадать
+/// с размером массива `emissive_layers` в `shader.wgsl`.
+pub const MAX_EMISSIVE_LAYERS: usize = 4;
 
 #[repr(C)]
 #[derive(Debug, Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
@@ -10,10 +18,40 @@ pub struct CameraUniform {
     pub fog_params: [f32; 4], // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
     pub sun_dir: [f32; 4],    // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     pub break_state: [f32; 4],
-    pub lighting_params: [f32; 4], // x: sky_exposure (0.0 в пещере .. 1.0 под небом)
+    pub lighting_params: [f32; 4], // x: sky_exposure, y: количество emissive-слоёв
     pub light_positions: [[f32; 4]; MAX_POINT_LIGHTS], // xyz: позиция, w: радиус
     pub light_colors: [[f32; 4]; MAX_POINT_LIGHTS], // rgb: цвет * яркость
     pub light_params: [f32; 4],    // x: количество источников
+    // x: слой, y: сила свечения, z: режим (0 — Constant, 1 — Flame), w: резерв
+    pub emissive_layers: [[f32; 4]; MAX_EMISSIVE_LAYERS],
+}
+
+/// Таблица самосвечения собирается один раз из метаданных `TextureId`:
+/// добавление нового светящегося слоя не требует правок шейдера.
+pub(crate) fn emissive_uniform_data() -> &'static ([[f32; 4]; MAX_EMISSIVE_LAYERS], f32) {
+    static DATA: OnceLock<([[f32; 4]; MAX_EMISSIVE_LAYERS], f32)> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut layers = [[0.0; 4]; MAX_EMISSIVE_LAYERS];
+        let mut count = 0usize;
+        for id in TextureId::ALL {
+            let Some((strength, mode)) = id.emissive() else {
+                continue;
+            };
+            if count < MAX_EMISSIVE_LAYERS {
+                layers[count] = [
+                    id.layer() as f32,
+                    strength,
+                    match mode {
+                        EmissiveMode::Constant => 0.0,
+                        EmissiveMode::Flame => 1.0,
+                    },
+                    0.0,
+                ];
+                count += 1;
+            }
+        }
+        (layers, count as f32)
+    })
 }
 
 #[repr(C)]
@@ -22,6 +60,20 @@ pub struct SkyUniform {
     pub inv_view_proj: [[f32; 4]; 4],
     pub sun_dir_time: [f32; 4], // xyz: sun_dir, w: elapsed_time
     pub cloud_params: [f32; 4], // x: cloud_quality (0, 1, 2)
+}
+
+/// Параметры кадра для `Camera::build_uniform`: сгруппированы в структуру,
+/// чтобы добавление настройки не раздувало сигнатуру.
+pub struct CameraUniformParams<'a> {
+    pub render_distance: i32,
+    pub fog_enabled: bool,
+    pub shadows_enabled: bool,
+    pub shadow_resolution: u32,
+    pub time_of_day: f32,
+    pub break_state: [f32; 4],
+    pub brightness: f32,
+    pub sky_exposure: f32,
+    pub point_lights: &'a PointLightSet,
 }
 
 pub struct Camera {
@@ -106,19 +158,18 @@ impl Camera {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // параметры юниформа камеры; группировка в структуру — отдельный рефакторинг
-    pub fn build_uniform(
-        &self,
-        render_distance: i32,
-        fog_enabled: bool,
-        shadows_enabled: bool,
-        shadow_resolution: u32,
-        time_of_day: f32,
-        break_state: [f32; 4],
-        brightness: f32,
-        sky_exposure: f32,
-        point_lights: &PointLightSet,
-    ) -> CameraUniform {
+    pub fn build_uniform(&self, params: CameraUniformParams<'_>) -> CameraUniform {
+        let CameraUniformParams {
+            render_distance,
+            fog_enabled,
+            shadows_enabled,
+            shadow_resolution,
+            time_of_day,
+            break_state,
+            brightness,
+            sky_exposure,
+            point_lights,
+        } = params;
         let max_dist = (render_distance as f32) * 16.0;
         let fog_end = (max_dist - 8.0).max(24.0);
         let fog_start = (fog_end * 0.65).max(12.0);
@@ -158,6 +209,7 @@ impl Camera {
         };
 
         let (light_positions, light_colors, light_count) = point_lights.gpu_data();
+        let (emissive_layers, emissive_count) = *emissive_uniform_data();
 
         CameraUniform {
             view_proj: self.build_view_projection_matrix().to_cols_array_2d(),
@@ -176,10 +228,27 @@ impl Camera {
             ],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, daylight],
             break_state,
-            lighting_params: [sky_exposure.clamp(0.0, 1.0), 0.0, 0.0, 0.0],
+            lighting_params: [sky_exposure.clamp(0.0, 1.0), emissive_count, 0.0, 0.0],
             light_positions,
             light_colors,
             light_params: [light_count, 0.0, 0.0, 0.0],
+            emissive_layers,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_uniform_matches_wgsl_alignment() {
+        assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
+        let (layers, count) = *emissive_uniform_data();
+        assert_eq!(count as usize, 3);
+        assert_eq!(layers[0][0] as u32, TextureId::FurnaceFrontOn.layer());
+        assert_eq!(layers[1][0] as u32, TextureId::Torch.layer());
+        assert_eq!(layers[1][2], 1.0);
+        assert_eq!(layers[2][0] as u32, TextureId::TorchFlame.layer());
     }
 }

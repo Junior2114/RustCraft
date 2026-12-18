@@ -11,6 +11,26 @@ impl MeshBuilder {
         face_uvs: [[f32; 4]; 6],
         tex_layer: u32,
     ) {
+        let faces = [
+            (tex_layer, face_uvs[0]),
+            (tex_layer, face_uvs[1]),
+            (tex_layer, face_uvs[2]),
+            (tex_layer, face_uvs[3]),
+            (tex_layer, face_uvs[4]),
+            (tex_layer, face_uvs[5]),
+        ];
+        Self::push_box_faces(vertices, transform, half, faces);
+    }
+
+    /// Объёмный бокс, у каждой грани которого свой слой текстуры и UV-прямоугольник.
+    /// Порядок граней: 0 — верх (+Y), 1 — низ (-Y), 2 — перед (+Z), 3 — зад (-Z),
+    /// 4 — право (+X), 5 — лево (-X).
+    pub fn push_box_faces(
+        vertices: &mut Vec<Vertex>,
+        transform: Mat4,
+        half: Vec3,
+        faces_uv: [(u32, [f32; 4]); 6],
+    ) {
         let (hx, hy, hz) = (half.x, half.y, half.z);
         let local_faces: [([Vec3; 4], u32); 6] = [
             (
@@ -72,7 +92,7 @@ impl MeshBuilder {
         let corner_uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
 
         for (idx, (corners, face_id)) in local_faces.iter().enumerate() {
-            let uv_rect = face_uvs[idx];
+            let (tex_layer, uv_rect) = faces_uv[idx];
             for k in 0..4 {
                 let world_pos = transform.transform_point3(corners[k]);
                 vertices.push(Vertex {

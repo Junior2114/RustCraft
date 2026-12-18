@@ -5,10 +5,11 @@ struct Uniforms {
     fog_params: vec4<f32>,      // x: fog_start, y: fog_end, z: fog_enabled, w: shadows_enabled
     sun_dir: vec4<f32>,         // xyz: sun_dir, w: daylight (0.0 .. 1.0)
     break_state: vec4<f32>,
-    lighting_params: vec4<f32>, // x: sky_exposure (0.0 .. 1.0)
+    lighting_params: vec4<f32>, // x: sky_exposure, y: число emissive-слоёв
     light_positions: array<vec4<f32>, 8>, // xyz: позиция, w: радиус
     light_colors: array<vec4<f32>, 8>,    // rgb: цвет * яркость
     light_params: vec4<f32>,              // x: количество источников
+    emissive_layers: array<vec4<f32>, 4>, // x: слой, y: сила, z: режим
 };
 
 @group(0) @binding(0)
@@ -158,19 +159,23 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     lit_rgb += tex_color.rgb * point_light;
 
-    // У горящей печи светится сама лицевая грань.
-    if (in.tex_layer == 27u) {
-        lit_rgb = max(lit_rgb, tex_color.rgb * 0.9);
-    }
-    // Пламя факела (layer 48) светится всегда.
-    if (in.tex_layer == 48u) {
-        lit_rgb = max(lit_rgb, tex_color.rgb * 1.35);
-    }
-    // Факел целиком (layer 46): светятся только жёлтые/белые пиксели пламени,
-    // палка остаётся обычной древесиной.
-    if (in.tex_layer == 46u) {
-        let flame = smoothstep(0.55, 0.75, tex_color.g);
-        lit_rgb = max(lit_rgb, tex_color.rgb * flame * 1.6);
+    // Самосвечение слоёв задаётся из Rust через uniform: шейдер не знает
+    // конкретных номеров текстур. Режим 1 светится только по яркости пламени,
+    // чтобы палка факела оставалась обычной древесиной.
+    let emissive_count = u32(uniforms.lighting_params.y);
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        if (i >= emissive_count) {
+            break;
+        }
+        let entry = uniforms.emissive_layers[i];
+        if (abs(f32(in.tex_layer) - entry.x) < 0.5) {
+            var boost = entry.y;
+            if (entry.z > 0.5) {
+                boost *= smoothstep(0.55, 0.75, tex_color.g);
+            }
+            lit_rgb = max(lit_rgb, tex_color.rgb * boost);
+            break;
+        }
     }
 
     if (uniforms.break_state.w > 0.001) {

@@ -89,6 +89,16 @@ pub struct BlockDef {
     pub drop: Option<BlockType>,
 }
 
+/// Пищевая ценность предмета. Отдельная маленькая структура, чтобы
+/// еду можно было добавлять без изменения сигнатур `BlockDef`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct FoodInfo {
+    /// На сколько очков восстанавливается сытость.
+    pub hunger: u8,
+    /// На сколько очков восстанавливается здоровье.
+    pub heal: u8,
+}
+
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum BlockType {
@@ -146,6 +156,17 @@ pub enum BlockType {
     LadderNorth = 51,
     LadderEast = 52,
     LadderWest = 53,
+    Apple = 54,
+    /// Дубовые листья с яблоком: появляются ПКМ яблоком по листве.
+    LeavesApple = 55,
+    /// Варианты листвы с яблоками: яблоко лежит в разных местах / их два.
+    LeavesApple2 = 56,
+    LeavesApple3 = 57,
+    LeavesApple4 = 58,
+    LeavesApple5 = 59,
+    LeavesApple6 = 60,
+    /// Золотое яблоко: крафтится из яблока и золотых слитков.
+    GoldenApple = 61,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -190,7 +211,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 40] = [
+    pub const ALL: [BlockType; 42] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -231,6 +252,18 @@ impl BlockType {
         Self::Torch,
         Self::ShortGrass,
         Self::Ladder,
+        Self::Apple,
+        Self::GoldenApple,
+    ];
+
+    /// Все визуальные варианты листвы с яблоком.
+    pub const APPLE_LEAVES: [Self; 6] = [
+        Self::LeavesApple,
+        Self::LeavesApple2,
+        Self::LeavesApple3,
+        Self::LeavesApple4,
+        Self::LeavesApple5,
+        Self::LeavesApple6,
     ];
     pub const fn from_u8(id: u8) -> Option<Self> {
         match id {
@@ -288,6 +321,9 @@ impl BlockType {
             51 => Some(Self::LadderNorth),
             52 => Some(Self::LadderEast),
             53 => Some(Self::LadderWest),
+            54 => Some(Self::Apple),
+            55..=60 => Some(Self::APPLE_LEAVES[(id - 55) as usize]),
+            61 => Some(Self::GoldenApple),
             _ => None,
         }
     }
@@ -303,9 +339,13 @@ impl BlockType {
             | Self::OakPlanks
             | Self::OakLog
             | Self::Leaves => Some(CreativeCategory::Blocks),
-            Self::CoalOre | Self::IronOre | Self::GoldOre | Self::DiamondOre | Self::ShortGrass => {
-                Some(CreativeCategory::Natural)
-            }
+            Self::CoalOre
+            | Self::IronOre
+            | Self::GoldOre
+            | Self::DiamondOre
+            | Self::ShortGrass
+            | Self::Apple
+            | Self::GoldenApple => Some(CreativeCategory::Natural),
             Self::CraftingTable | Self::Furnace | Self::Chest | Self::Torch | Self::Ladder => {
                 Some(CreativeCategory::Functional)
             }
@@ -390,6 +430,37 @@ impl BlockType {
             self,
             Self::Ladder | Self::LadderNorth | Self::LadderEast | Self::LadderWest
         )
+    }
+
+    /// Предметная форма блока: ориентированные варианты лестницы
+    /// превращаются в обычную лестницу, чтобы предметы складывались в стак.
+    #[inline]
+    pub const fn canonical_item(self) -> Self {
+        if self.is_ladder() {
+            Self::Ladder
+        } else {
+            self
+        }
+    }
+
+    /// Листва с яблоком (любой визуальный вариант).
+    #[inline]
+    pub const fn is_apple_leaves(self) -> bool {
+        matches!(
+            self,
+            Self::LeavesApple
+                | Self::LeavesApple2
+                | Self::LeavesApple3
+                | Self::LeavesApple4
+                | Self::LeavesApple5
+                | Self::LeavesApple6
+        )
+    }
+
+    /// Выбирает вариант наложения яблока по псевдослучайному числу.
+    #[inline]
+    pub const fn apple_leaves_variant(seed: u32) -> Self {
+        Self::APPLE_LEAVES[(seed % Self::APPLE_LEAVES.len() as u32) as usize]
     }
 
     /// Направление от опоры к лестнице (сторона, с которой на неё заходят).
@@ -499,6 +570,16 @@ impl BlockType {
         self.def().tool_info.is_some()
     }
 
+    /// Пищевая ценность предмета (яблоко, золотое яблоко).
+    #[inline]
+    pub const fn food_info(self) -> Option<FoodInfo> {
+        match self {
+            Self::Apple => Some(FoodInfo { hunger: 4, heal: 2 }),
+            Self::GoldenApple => Some(FoodInfo { hunger: 8, heal: 8 }),
+            _ => None,
+        }
+    }
+
     #[inline]
     pub const fn is_flat_item(self) -> bool {
         matches!(self.def().visual, BlockVisual::FlatItem(_))
@@ -569,7 +650,7 @@ impl BlockType {
             return TextureId::FurnaceFront;
         }
         if self.is_chest() {
-            return TextureId::ChestFront;
+            return TextureId::ChestNormal;
         }
         if self.is_torch() {
             return TextureId::Torch;
@@ -659,6 +740,13 @@ impl BlockType {
                 side,
                 front_face,
             } => {
+                // Сундук использует единый атлас normal.png для всех граней.
+                if self.is_chest() {
+                    return (
+                        TextureId::ChestNormal.layer(),
+                        [EPS, EPS, 1.0 - EPS, 1.0 - EPS],
+                    );
+                }
                 if face_idx == 0 {
                     (top.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS])
                 } else if face_idx == 1 {
@@ -713,19 +801,57 @@ mod tests {
 
     #[test]
     fn chest_uses_chest_textures() {
-        assert_eq!(BlockType::Chest.icon_texture(), TextureId::ChestFront);
-        assert_eq!(BlockType::ChestNorth.icon_texture(), TextureId::ChestFront);
+        assert_eq!(BlockType::Chest.icon_texture(), TextureId::ChestNormal);
+        assert_eq!(BlockType::ChestNorth.icon_texture(), TextureId::ChestNormal);
         for face in 2..=5 {
             let (layer, _) = BlockType::Chest.face_texture(face);
-            assert!(
-                layer == TextureId::ChestFront.layer() || layer == TextureId::ChestSide.layer()
-            );
+            assert_eq!(layer, TextureId::ChestNormal.layer());
         }
     }
 
     #[test]
     fn short_grass_is_cross_plant_without_collision() {
         assert_eq!(BlockType::from_u8(49), Some(BlockType::ShortGrass));
+        assert_eq!(BlockType::from_u8(54), Some(BlockType::Apple));
+        assert!(BlockType::Apple.is_flat_item());
+        assert!(!BlockType::Apple.is_placeable_block());
+        assert_eq!(BlockType::Apple.icon_texture(), TextureId::Apple);
+        assert_eq!(
+            BlockType::Apple.creative_category(),
+            Some(CreativeCategory::Natural)
+        );
+        assert_eq!(BlockType::from_u8(55), Some(BlockType::LeavesApple));
+        assert_eq!(BlockType::from_u8(61), Some(BlockType::GoldenApple));
+        for (idx, variant) in BlockType::APPLE_LEAVES.iter().enumerate() {
+            assert_eq!(BlockType::from_u8(55 + idx as u8), Some(*variant));
+            assert_eq!(BlockType::apple_leaves_variant(idx as u32), *variant);
+            assert!(variant.is_apple_leaves());
+            assert!(!variant.in_creative());
+            assert!(!variant.is_opaque());
+            assert_eq!(variant.drop_item_with_tool(None), Some(BlockType::Apple));
+            assert_ne!(variant.icon_texture(), TextureId::Grass);
+        }
+        assert_eq!(
+            BlockType::LeavesApple.icon_texture(),
+            TextureId::LeavesApple
+        );
+        assert!(BlockType::GoldenApple.is_flat_item());
+        assert!(!BlockType::GoldenApple.is_placeable_block());
+        assert_eq!(
+            BlockType::GoldenApple.icon_texture(),
+            TextureId::GoldenApple
+        );
+        assert_eq!(
+            BlockType::GoldenApple.creative_category(),
+            Some(CreativeCategory::Natural)
+        );
+        assert_eq!(
+            BlockType::GoldenApple.drop_item_with_tool(None),
+            Some(BlockType::GoldenApple)
+        );
+        assert!(!BlockType::Leaves.is_apple_leaves());
+        assert_eq!(BlockType::LadderNorth.canonical_item(), BlockType::Ladder);
+        assert_eq!(BlockType::LadderWest.canonical_item(), BlockType::Ladder);
         assert!(BlockType::ShortGrass.is_cross_plant());
         assert!(BlockType::ShortGrass.is_selectable());
         assert!(BlockType::ShortGrass.is_placeable_block());

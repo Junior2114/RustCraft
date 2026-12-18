@@ -17,12 +17,17 @@ pub enum InteractResult {
 }
 
 impl GameState {
+    /// Заметная обратная связь в момент выпадения яблока из листвы:
+    /// красные частицы яблока и крупное уведомление над хотбаром.
+    fn trigger_apple_drop_feedback(&mut self, coord: [i32; 3], seed: u32) {
+        self.hotbar.show_drop_notice("С листьев упало яблоко!");
+        self.particles
+            .spawn_break(BlockType::Apple, coord, seed ^ 0x00A9_91E5);
+    }
+
     fn on_block_removed(&mut self, device: &wgpu::Device, coord: [i32; 3], seed: u32) {
-        // Разрушенная лестница выпадает предметом.
-        let removed_block = self.world.get_block(coord[0], coord[1], coord[2]);
-        if removed_block.is_ladder() {
-            self.dropped_items.spawn(removed_block, coord, seed);
-        }
+        // Сам разрушенный блок выпадает через `drop_item_with_tool`; здесь
+        // обрабатываем только зависимые блоки, иначе лестница выпадала дважды.
         // Факел или трава на разрушенном блоке опоры выпадают предметом.
         let above = [coord[0], coord[1] + 1, coord[2]];
         let above_block = self.world.get_block(above[0], above[1], above[2]);
@@ -38,7 +43,7 @@ impl GameState {
             if ladder.ladder_facing() == Some((normal[0], normal[2])) {
                 self.world
                     .set_block(device, p[0], p[1], p[2], BlockType::Air);
-                self.dropped_items.spawn(ladder, p, seed);
+                self.dropped_items.spawn(BlockType::Ladder, p, seed);
             }
         }
         if let Some(furnace) = self.furnaces.remove(&coord) {
@@ -151,7 +156,32 @@ impl GameState {
             self.audio.play(SoundEvent::BlockBreak(Material::of(block)));
 
             if let Some(drop) = block.drop_item_with_tool(held_tool) {
-                self.dropped_items.spawn(drop, hit.block, seed);
+                if drop == BlockType::Apple {
+                    self.trigger_apple_drop_feedback(hit.block, seed);
+                    self.dropped_items
+                        .spawn_with_delay(drop, hit.block, seed, 0.65);
+                } else {
+                    self.dropped_items.spawn(drop, hit.block, seed);
+                }
+            } else if block == BlockType::Leaves {
+                // Как в Java Edition: дубовые листья с шансом 1/200 роняют яблоко.
+                let mut hash = seed
+                    ^ (hit.block[0] as u32).wrapping_mul(73_856_093)
+                    ^ (hit.block[1] as u32).wrapping_mul(19_349_663)
+                    ^ (hit.block[2] as u32).wrapping_mul(83_492_791);
+                hash ^= hash >> 13;
+                hash = hash.wrapping_mul(1_274_126_177);
+                hash ^= hash >> 16;
+                if hash.is_multiple_of(200) {
+                    let drop_seed = seed ^ 0x5A17;
+                    self.trigger_apple_drop_feedback(hit.block, drop_seed);
+                    self.dropped_items.spawn_with_delay(
+                        BlockType::Apple,
+                        hit.block,
+                        drop_seed,
+                        0.9,
+                    );
+                }
             }
             self.on_block_removed(device, hit.block, seed);
 
@@ -180,34 +210,72 @@ impl GameState {
         let eye = self.player.eye_position();
         let dir = self.player.camera.forward();
 
-        let Some(hit) = self.world.raycast(eye, dir, REACH_DISTANCE) else {
-            return InteractResult::None;
-        };
-
-        let target_block = self
-            .world
-            .get_block(hit.block[0], hit.block[1], hit.block[2]);
-        if !self.player.is_sneaking {
-            if target_block == BlockType::CraftingTable {
-                self.player.trigger_punch();
-                self.audio.play(SoundEvent::ContainerOpen);
-                return InteractResult::OpenCraftingTable;
-            }
-            if target_block.is_furnace() {
-                self.player.trigger_punch();
-                self.audio.play(SoundEvent::ContainerOpen);
-                self.furnaces.entry(hit.block).or_default();
-                return InteractResult::OpenFurnace(hit.block);
-            }
-            if target_block.is_chest() {
-                self.player.trigger_punch();
-                self.audio.play(SoundEvent::ContainerOpen);
-                self.chests.entry(hit.block).or_default();
-                return InteractResult::OpenChest(hit.block);
+        let hit = self.world.raycast(eye, dir, REACH_DISTANCE);
+        let target_block = hit
+            .map(|hit| {
+                self.world
+                    .get_block(hit.block[0], hit.block[1], hit.block[2])
+            })
+            .unwrap_or(BlockType::Air);
+        if let Some(hit) = hit {
+            if !self.player.is_sneaking {
+                if target_block == BlockType::CraftingTable {
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::ContainerOpen);
+                    return InteractResult::OpenCraftingTable;
+                }
+                if target_block.is_furnace() {
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::ContainerOpen);
+                    self.furnaces.entry(hit.block).or_default();
+                    return InteractResult::OpenFurnace(hit.block);
+                }
+                if target_block.is_chest() {
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::ContainerOpen);
+                    self.chests.entry(hit.block).or_default();
+                    return InteractResult::OpenChest(hit.block);
+                }
             }
         }
 
         let Some(selected_block) = self.hotbar.active_block(self.game_mode) else {
+            return InteractResult::None;
+        };
+
+        // ПКМ яблоком по дубовым листьям: яблоко «вешается» на дерево,
+        // а разрушение таких листьев гарантированно роняет яблоко.
+        if selected_block == BlockType::Apple {
+            if let Some(hit) = hit {
+                if target_block == BlockType::Leaves {
+                    // Каждый раз выбираем один из нескольких вариантов наложения
+                    // яблока, чтобы результат был визуально разным.
+                    let seed = (self.elapsed_time * 1000.0) as u32
+                        ^ (hit.block[0] as u32).wrapping_mul(73_856_093)
+                        ^ (hit.block[1] as u32).wrapping_mul(19_349_663)
+                        ^ (hit.block[2] as u32).wrapping_mul(83_492_791)
+                        ^ (self.hotbar.selected as u32).wrapping_mul(2_654_435_761);
+                    let variant = BlockType::apple_leaves_variant(seed);
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::BlockPlace(Material::Leaf));
+                    self.world
+                        .set_block(device, hit.block[0], hit.block[1], hit.block[2], variant);
+                    self.hotbar.consume_selected(self.game_mode);
+                    return InteractResult::None;
+                }
+            }
+        }
+
+        // Еду можно есть, даже глядя в небо или на блок без цели.
+        if let Some(food) = selected_block.food_info() {
+            if self.game_mode == GameMode::Survival && self.player.eat(food) {
+                self.audio.play(SoundEvent::Eat);
+                self.hotbar.consume_selected(self.game_mode);
+            }
+            return InteractResult::None;
+        }
+
+        let Some(hit) = hit else {
             return InteractResult::None;
         };
 
@@ -297,6 +365,7 @@ impl GameState {
                 }
             }
         }
+
         InteractResult::None
     }
 
@@ -311,6 +380,20 @@ impl GameState {
             let dir = self.player.camera.forward();
             self.dropped_items
                 .spawn_thrown(block, durability, origin, dir);
+        }
+    }
+    pub fn drop_overflow_items(&mut self, items: Vec<crate::items::ItemStack>) {
+        if items.is_empty() || self.game_mode == GameMode::Spectator {
+            return;
+        }
+        self.audio.play(SoundEvent::DropThrow);
+        let origin = self.player.eye_position() - Vec3::new(0.0, 0.25, 0.0);
+        let dir = self.player.camera.forward();
+        for stack in items {
+            for _ in 0..stack.count {
+                self.dropped_items
+                    .spawn_thrown(stack.block, stack.durability, origin, dir);
+            }
         }
     }
 }

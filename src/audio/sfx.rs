@@ -14,6 +14,9 @@ pub enum Material {
 impl Material {
     /// Классификация блока по материалу звука.
     pub fn of(block: BlockType) -> Self {
+        if block.is_apple_leaves() {
+            return Self::Leaf;
+        }
         match block {
             BlockType::Grass
             | BlockType::Dirt
@@ -68,6 +71,8 @@ pub enum SoundEvent {
     UiClick,
     /// Инструмент сломался.
     ToolBreak,
+    /// Игрок съел предмет.
+    Eat,
 }
 
 impl SoundEvent {
@@ -86,6 +91,7 @@ impl SoundEvent {
             Self::UiClick => 9,
             Self::ToolBreak => 10,
             Self::ContainerClose => 11,
+            Self::Eat => 12,
         }
     }
 }
@@ -162,9 +168,11 @@ pub(crate) fn sound_for_event(event: SoundEvent, variety: u32) -> SoundFile {
         SoundEvent::BlockPlace(m) => material_file(m, variety, true),
         // Взмах — тихий шелест, ближайший по характеру файл.
         SoundEvent::Swing => SoundFile::GrassStep((variety % 6 + 1) as u8),
-        SoundEvent::Pickup | SoundEvent::DropThrow | SoundEvent::Craft | SoundEvent::UiClick => {
-            SoundFile::WoodPlace((variety % 4 + 1) as u8)
-        }
+        SoundEvent::Pickup
+        | SoundEvent::DropThrow
+        | SoundEvent::Craft
+        | SoundEvent::UiClick
+        | SoundEvent::Eat => SoundFile::WoodPlace((variety % 4 + 1) as u8),
         SoundEvent::ContainerOpen => SoundFile::ChestOpen,
         SoundEvent::ContainerClose => SoundFile::ChestClose((variety % 3 + 1) as u8),
         SoundEvent::ToolBreak => SoundFile::StonePlace((variety % 4 + 1) as u8),

@@ -79,6 +79,18 @@ impl DroppedItemSystem {
     }
 
     pub fn spawn(&mut self, block: BlockType, block_coord: [i32; 3], seed: u32) {
+        self.spawn_with_delay(block, block_coord, seed, 0.35);
+    }
+
+    /// Спавн выпавшего предмета с настраиваемой задержкой подбора: например,
+    /// упавшее с листвы яблоко успевает эффектно вылететь и его видно игроку.
+    pub fn spawn_with_delay(
+        &mut self,
+        block: BlockType,
+        block_coord: [i32; 3],
+        seed: u32,
+        pickup_delay: f32,
+    ) {
         if self.items.len() >= MAX_DROPPED_ITEMS {
             self.items.remove(0);
         }
@@ -98,7 +110,7 @@ impl DroppedItemSystem {
             ),
             vel: Vec3::new(rx, 3.6, rz),
             age: 0.0,
-            pickup_delay: 0.35,
+            pickup_delay,
         });
     }
 
@@ -238,7 +250,27 @@ impl DroppedItemSystem {
             let angle = item.age * 2.1;
             let center = item.pos + Vec3::new(0.0, bob, 0.0);
 
-            if item.block.is_torch() || item.block.is_flat_item() || item.block.is_cross_plant() {
+            // Сундук — ванильная 3D-модель с крышкой и замком.
+            if item.block.is_chest() {
+                let scale = (ITEM_HALF_EXTENT * 2.0) * 16.0 / 14.0;
+                let transform = Mat4::from_translation(center)
+                    * Mat4::from_rotation_y(angle)
+                    * Mat4::from_scale(Vec3::splat(scale))
+                    * Mat4::from_translation(Vec3::new(0.0, -7.0 / 16.0, -0.5 / 16.0));
+                crate::chest_model::append_chest_local(&mut vertices, transform, 0.0, None);
+                continue;
+            }
+            // Факел — объёмная модель, как у блока в мире.
+            if item.block.is_torch() {
+                let scale = (ITEM_HALF_EXTENT * 2.0) * 16.0 / 10.0;
+                let transform = Mat4::from_translation(center)
+                    * Mat4::from_rotation_y(angle)
+                    * Mat4::from_scale(Vec3::splat(scale))
+                    * Mat4::from_translation(Vec3::new(0.0, -5.0 / 16.0, 0.0));
+                crate::render::small_models::append_torch_local(&mut vertices, transform);
+                continue;
+            }
+            if item.block.is_flat_item() || item.block.is_cross_plant() || item.block.is_ladder() {
                 let transform = Mat4::from_translation(center + Vec3::new(0.0, 0.04, 0.0))
                     * Mat4::from_rotation_y(angle);
                 let (tex_layer, uv_rect) = item.block.face_texture(2);

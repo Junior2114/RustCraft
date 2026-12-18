@@ -18,6 +18,7 @@ pub struct ItemStack {
 impl ItemStack {
     #[inline]
     pub fn new(block: BlockType, count: u8) -> Self {
+        let block = block.canonical_item();
         Self {
             block,
             count,
@@ -45,6 +46,11 @@ pub struct Inventory {
     pub selected: usize,
     pub cursor_item: Option<ItemStack>,
     pub pickup_banner_timer: f32,
+    /// Таймер заметного уведомления о выпадении предмета (например, яблока
+    /// из листвы), чтобы игрок сразу увидел дроп.
+    pub drop_notice_timer: f32,
+    /// Текст уведомления о выпадении предмета.
+    pub drop_notice_text: &'static str,
     /// Монотонный счётчик успешных подборов из мира (для звука подбора;
     /// в сохранение не пишется).
     pub pickups_total: u32,
@@ -66,6 +72,8 @@ impl Default for Inventory {
             selected: 0,
             cursor_item: None,
             pickup_banner_timer: 0.0,
+            drop_notice_timer: 0.0,
+            drop_notice_text: "",
             pickups_total: 0,
             crafts_total: 0,
             craft_grid: [None; 9],
@@ -98,6 +106,15 @@ impl Inventory {
         if self.pickup_banner_timer > 0.0 {
             self.pickup_banner_timer = (self.pickup_banner_timer - dt).max(0.0);
         }
+        if self.drop_notice_timer > 0.0 {
+            self.drop_notice_timer = (self.drop_notice_timer - dt).max(0.0);
+        }
+    }
+
+    /// Показывает заметное уведомление о выпавшем предмете.
+    pub fn show_drop_notice(&mut self, text: &'static str) {
+        self.drop_notice_text = text;
+        self.drop_notice_timer = 3.2;
     }
 
     pub fn active_block(&self, _mode: GameMode) -> Option<BlockType> {

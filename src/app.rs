@@ -1,16 +1,19 @@
 use crate::audio::SoundEvent;
 use crate::gameplay::game::interaction::InteractResult;
-use crate::gpu::GpuState;
+use crate::gpu::{FrameOverlays, GpuState};
 use crate::pause_menu::PauseAction;
 use crate::player::GameMode;
 use crate::touch_controls::{TouchController, TouchUiAction};
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     event::{
         DeviceEvent, DeviceId, ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent,
     },
-    event_loop::ActiveEventLoop,
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{Key, KeyCode, NamedKey, PhysicalKey},
     window::{Window, WindowId},
 };
@@ -34,6 +37,7 @@ pub(crate) struct App {
     audio_disabled: bool,
     touch: TouchController,
     touch_enabled: bool,
+    cursor_unlocked_for_death: bool,
 }
 
 impl App {
@@ -64,17 +68,26 @@ impl Default for App {
             audio_disabled: false,
             touch: TouchController::default(),
             touch_enabled: cfg!(target_os = "android"),
+            cursor_unlocked_for_death: false,
         }
     }
 }
 
 impl App {
+    fn is_player_dead(&self) -> bool {
+        self.gpu
+            .as_ref()
+            .map(|g| g.game.player.is_dead(g.game.game_mode))
+            .unwrap_or(false)
+    }
+
     fn is_ui_open(&self) -> bool {
         self.paused
             || self.inventory_open
             || self.crafting_table_open
             || self.open_furnace.is_some()
             || self.open_chest.is_some()
+            || self.is_player_dead()
     }
 
     fn unlock_cursor(&mut self) {
@@ -98,9 +111,11 @@ impl App {
                 .or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined));
             window.set_cursor_visible(false);
         }
+        self.cursor_unlocked_for_death = false;
         self.last_frame = Instant::now();
         if let Some(gpu) = &mut self.gpu {
-            gpu.game.hotbar.return_cursor_item();
+            let overflow = gpu.game.hotbar.return_cursor_item();
+            gpu.game.drop_overflow_items(overflow);
         }
     }
 
@@ -117,10 +132,11 @@ impl App {
             self.unlock_cursor();
             if let Some(gpu) = &mut self.gpu {
                 gpu.game.gamemode_menu_open = false;
-                gpu.game.hotbar.return_cursor_item();
+                let overflow = gpu.game.hotbar.return_cursor_item();
+                gpu.game.drop_overflow_items(overflow);
                 gpu.game.save_all();
             }
-        } else {
+        } else if !self.is_player_dead() {
             self.lock_cursor();
             if let Some(gpu) = &mut self.gpu {
                 gpu.reset_pause_menu();
@@ -201,33 +217,25 @@ impl App {
         match action {
             TouchUiAction::None => {}
             TouchUiAction::TogglePause => {
-                if !self.paused {
-                    self.set_paused(true);
-                } else {
-                    self.set_paused(false);
-                }
+                self.set_paused(!self.paused);
             }
             TouchUiAction::ToggleInventory => {
-                if !self.paused {
-                    if self.inventory_open {
-                        self.set_inventory_open(false);
-                    } else {
-                        self.set_inventory_open(true);
-                    }
+                if !self.paused && !self.is_player_dead() {
+                    self.set_inventory_open(!self.inventory_open);
                 }
             }
             TouchUiAction::OpenCraftingTable => {
-                if !self.paused {
+                if !self.paused && !self.is_player_dead() {
                     self.set_crafting_table_open(true);
                 }
             }
             TouchUiAction::OpenFurnace(coord) => {
-                if !self.paused {
+                if !self.paused && !self.is_player_dead() {
                     self.set_furnace_open(Some(coord));
                 }
             }
             TouchUiAction::OpenChest(coord) => {
-                if !self.paused {
+                if !self.paused && !self.is_player_dead() {
                     self.set_chest_open(Some(coord));
                 }
             }
@@ -242,6 +250,27 @@ impl App {
     }
 }
 impl ApplicationHandler for App {
+    /// Пейсинг кадров без `sleep` в обработчике событий: при ограничении FPS
+    /// цикл ждёт до ближайшего дедлайна через `ControlFlow::WaitUntil`, поэтому
+    /// ввод и системные события обрабатываются вовремя.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(window), Some(gpu)) = (&self.window, &self.gpu) else {
+            return;
+        };
+        let max_fps = gpu.game.settings.max_fps;
+        if max_fps == 0 || max_fps >= 240 {
+            event_loop.set_control_flow(ControlFlow::Poll);
+            window.request_redraw();
+        } else {
+            let interval = Duration::from_secs_f64(1.0 / max_fps as f64);
+            let deadline = self.last_frame + interval;
+            if Instant::now() >= deadline {
+                window.request_redraw();
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+        }
+    }
+
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.touch.reset_inputs();
         if let Some(gpu) = &mut self.gpu {
@@ -357,7 +386,6 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Touch(touch) => {
-                // Когда открыт интерфейс (инвентарь/меню), касания получает egui.
                 if self.is_ui_open() {
                     return;
                 }
@@ -385,7 +413,6 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
-                // Аппаратная/системная кнопка «Назад» на Android.
                 self.close_or_pause();
             }
             WindowEvent::KeyboardInput {
@@ -404,7 +431,7 @@ impl ApplicationHandler for App {
                     return;
                 }
 
-                if code == KeyCode::KeyE && is_pressed && !self.paused {
+                if code == KeyCode::KeyE && is_pressed && !self.paused && !self.is_player_dead() {
                     if let Some(gpu) = &self.gpu {
                         if gpu.game.game_mode == GameMode::Spectator {
                             return;
@@ -472,20 +499,6 @@ impl ApplicationHandler for App {
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
-
-                if let Some(gpu) = &self.gpu {
-                    let max_fps = gpu.game.settings.max_fps;
-                    if max_fps < 240 {
-                        let min_frame_time =
-                            std::time::Duration::from_secs_f64(1.0 / max_fps as f64);
-                        let elapsed = now - self.last_frame;
-                        if elapsed < min_frame_time {
-                            std::thread::sleep(min_frame_time - elapsed);
-                        }
-                    }
-                }
-
-                let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f32().min(0.1);
                 self.last_frame = now;
                 self.frame_count += 1;
@@ -514,15 +527,13 @@ impl ApplicationHandler for App {
                             }
                         }
 
-                        // На телефоне запись мира может быть тяжёлой — сохраняем реже,
-                        // но обязательно при паузе, сворачивании и выходе.
                         let autosave_interval = if cfg!(target_os = "android") {
                             15.0
                         } else {
                             5.0
                         };
                         if (now - self.autosave_timer).as_secs_f32() >= autosave_interval {
-                            gpu.game.save_all();
+                            gpu.game.save_all_async();
                             self.autosave_timer = now;
                         }
                     }
@@ -533,11 +544,13 @@ impl ApplicationHandler for App {
                     };
                     pending_action = gpu.render(
                         window,
-                        self.paused,
-                        self.inventory_open,
-                        self.crafting_table_open,
-                        self.open_furnace,
-                        self.open_chest,
+                        FrameOverlays {
+                            paused: self.paused,
+                            inventory_open: self.inventory_open,
+                            crafting_table_open: self.crafting_table_open,
+                            open_furnace: self.open_furnace,
+                            open_chest: self.open_chest,
+                        },
                         touch,
                     );
 
@@ -547,6 +560,8 @@ impl ApplicationHandler for App {
                         let blocks = gpu.game.block_count();
                         let status = if self.paused {
                             " [ПАУЗА]"
+                        } else if gpu.game.player.is_dead(gpu.game.game_mode) {
+                            " [ПОГИБ]"
                         } else if self.open_chest.is_some() {
                             " [СУНДУК]"
                         } else if self.open_furnace.is_some() {
@@ -570,8 +585,16 @@ impl ApplicationHandler for App {
                         self.frame_count = 0;
                         self.fps_timer = now;
                     }
+                }
 
-                    window.request_redraw();
+                // Если игрок погиб — закрываем открытые окна и освобождаем курсор для кнопки «Возродиться».
+                if self.is_player_dead() && !self.cursor_unlocked_for_death {
+                    self.inventory_open = false;
+                    self.crafting_table_open = false;
+                    self.open_furnace = None;
+                    self.open_chest = None;
+                    self.unlock_cursor();
+                    self.cursor_unlocked_for_death = true;
                 }
 
                 if close_broken_container {
@@ -584,6 +607,12 @@ impl ApplicationHandler for App {
 
                 match pending_action {
                     PauseAction::Resume => self.set_paused(false),
+                    PauseAction::Respawn => {
+                        if let Some(gpu) = &mut self.gpu {
+                            gpu.game.respawn_player();
+                        }
+                        self.lock_cursor();
+                    }
                     PauseAction::Quit => {
                         if let Some(gpu) = &self.gpu {
                             gpu.game.save_all();

@@ -19,7 +19,7 @@ pub enum ChestHalf {
     Right,
 }
 
-/// Прямоугольник атласа `normal*.png` в UV-координатах.
+/// Прямоугольник атласа `normal*.png` в UV-координатах (без инверсий).
 fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
     [
         (x0 + EPS) / ATLAS,
@@ -29,14 +29,23 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> [f32; 4] {
     ]
 }
 
-/// Боковые полосы сундука в атласе идут сверху вниз, а в модели — наоборот:
-/// тень от замка должна оказаться у верхнего края корпуса (под крышкой).
-fn side_rect(x0: f32, x1: f32, y_top: f32, y_bottom: f32) -> [f32; 4] {
+/// UV-углы граней в порядке вершин `MeshBuilder::push_box`, точно как в
+/// ванильном `ModelPart.Cube`/`ModelBox`:
+/// боковые грани развёрнуты на 180°, верх и низ — по правилам развёртки коробки.
+const TOP_UVS: [[f32; 2]; 4] = [[0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
+const BOTTOM_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+const SIDE_UVS: [[f32; 2]; 4] = [[1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [1.0, 1.0]];
+
+/// Атласные регионы граней коробки `w×h×d` с `texOffs(u, v)`.
+/// Порядок граней: +Y, -Y, +Z, -Z, +X, -X.
+fn box_face_rects(u: f32, v: f32, w: f32, h: f32, d: f32) -> [[f32; 4]; 6] {
     [
-        (x0 + EPS) / ATLAS,
-        (y_bottom - EPS) / ATLAS,
-        (x1 - EPS) / ATLAS,
-        (y_top + EPS) / ATLAS,
+        rect(u + d + w, v, u + d + w + w, v + d), // +Y
+        rect(u + d, v, u + d + w, v + d),         // -Y
+        rect(u + d + w + d, v + d, u + d + w + d + w, v + d + h), // +Z
+        rect(u + d, v + d, u + d + w, v + d + h), // -Z
+        rect(u + d + w, v + d, u + d + w + d, v + d + h), // +X
+        rect(u, v + d, u + d, v + d + h),         // -X
     ]
 }
 
@@ -50,73 +59,172 @@ fn chest_yaw(block: BlockType) -> f32 {
     }
 }
 
-/// UV-развёртка корпуса и крышки половинки большого сундука.
-///
-/// Коробка половинки — 15×10×14 (корпус) и 15×4×14 (крышка) пикселей.
-/// Регионы взяты из ванильной развёртки `ModelPartBuilder` с `uv(0,19)`/`uv(0,0)`;
-/// порядок граней совпадает с `MeshBuilder::push_box`: +Y, -Y, +Z, -Z, +X, -X.
-fn large_chest_uvs() -> ([[f32; 4]; 6], [[f32; 4]; 6]) {
-    // Коробка половинки: 15×10×14 (корпус), uv(0,19).
-    // Разделение полос боковых граней: -Z: 0..15, +X: 15..29,
-    // -X: 29..43, +Z: 43..58; верх/низ: 15..29 (как у одиночного сундука).
-    let body = [
-        rect(15.0, 19.0, 29.0, 33.0),      // +Y
-        rect(15.0, 19.0, 29.0, 33.0),      // -Y
-        side_rect(43.0, 58.0, 33.0, 43.0), // +Z (перед, тень замка у шва)
-        side_rect(0.0, 15.0, 33.0, 43.0),  // -Z
-        side_rect(15.0, 29.0, 33.0, 43.0), // +X
-        side_rect(29.0, 43.0, 33.0, 43.0), // -X
-    ];
-    // Крышка: 15×4×14, uv(0,0); её верх состоит из двух частей.
-    let lid = [
-        rect(15.0, 0.0, 29.0, 14.0),       // +Y (первая часть)
-        rect(29.0, 0.0, 43.0, 14.0),       // +Y (вторая часть)
-        side_rect(43.0, 58.0, 14.0, 19.0), // +Z
-        side_rect(0.0, 15.0, 14.0, 19.0),  // -Z
-        side_rect(15.0, 29.0, 14.0, 19.0), // +X
-        side_rect(29.0, 43.0, 14.0, 19.0), // -X
-    ];
-    (body, lid)
+/// Один текстурированный квад локальной модели сундука (18 квадов:
+/// корпус, крышка и замок). Координаты — в долях блока: центр по X/Z в нуле,
+/// низ на y = 0, перед (+Z) с замком.
+#[derive(Copy, Clone, Debug)]
+pub struct ChestQuad {
+    pub corners: [Vec3; 4],
+    pub face_id: u32,
+    pub uv_rect: [f32; 4],
+    /// UV-координаты четырёх углов внутри `uv_rect` (0 = левый/верхний край).
+    pub tex_coords: [[f32; 2]; 4],
 }
 
-/// UV-развёртка половинки замка (1×4×1 пиксель), ванильная `uv(0,0)`.
-fn half_latch_uvs() -> [[f32; 4]; 6] {
-    [
-        rect(1.0, 0.0, 2.0, 1.0), // +Y
-        rect(2.0, 0.0, 3.0, 1.0), // -Y
-        rect(1.0, 1.0, 2.0, 5.0), // +Z
-        rect(3.0, 1.0, 4.0, 5.0), // -Z
-        rect(0.0, 1.0, 1.0, 5.0), // +X
-        rect(2.0, 1.0, 3.0, 5.0), // -X
-    ]
-}
+/// Строит локальную геометрию сундука (без боковых стенок-дублей).
+/// Возвращает слой атласа и квады; используется рендером в мире, в руке,
+/// у выпавших предметов и для изометрической иконки инвентаря.
+pub fn local_quads(open: f32, half: Option<ChestHalf>) -> (u32, Vec<ChestQuad>) {
+    // Все размеры и позиции — в ванильных пикселях модели (1/16 блока),
+    // уже относительно центра блока по X/Z и земли по Y.
+    let (layer, body_min, body_dims, lid_min, lid_dims, latch_min, latch_dims) = match half {
+        None => (
+            TextureId::ChestNormal.layer(),
+            Vec3::new(-7.0, 0.0, -7.0),
+            Vec3::new(14.0, 10.0, 14.0),
+            Vec3::new(-7.0, 9.0, -7.0),
+            Vec3::new(14.0, 5.0, 14.0),
+            Vec3::new(-1.0, 7.0, 7.0),
+            Vec3::new(2.0, 4.0, 1.0),
+        ),
+        Some(ChestHalf::Left) => (
+            TextureId::ChestLeft.layer(),
+            Vec3::new(-8.0, 0.0, -7.0),
+            Vec3::new(15.0, 10.0, 14.0),
+            Vec3::new(-8.0, 9.0, -7.0),
+            Vec3::new(15.0, 5.0, 14.0),
+            Vec3::new(-8.0, 7.0, 7.0),
+            Vec3::new(1.0, 4.0, 1.0),
+        ),
+        Some(ChestHalf::Right) => (
+            TextureId::ChestRight.layer(),
+            Vec3::new(-7.0, 0.0, -7.0),
+            Vec3::new(15.0, 10.0, 14.0),
+            Vec3::new(-7.0, 9.0, -7.0),
+            Vec3::new(15.0, 5.0, 14.0),
+            Vec3::new(7.0, 7.0, 7.0),
+            Vec3::new(1.0, 4.0, 1.0),
+        ),
+    };
 
-/// Добавляет объёмный бокс с двусторонней отрисовкой: каждый квад
-/// (`push_box` даёт по 4 вершины на грань) продублирован копией из
-/// вершин в порядке [v1, v0, v3, v2] — это противоположный угол,
-/// поэтому пайплайн, отсекающий задние грани, всё равно отрисует
-/// и внутреннюю сторону граней (необходимо, когда крышка открыта).
-fn push_box_double(
-    vertices: &mut Vec<Vertex>,
-    transform: Mat4,
-    half: Vec3,
-    face_uvs: [[f32; 4]; 6],
-    tex_layer: u32,
-) {
-    let before = vertices.len();
-    MeshBuilder::push_box(vertices, transform, half, face_uvs, tex_layer);
-    let added = vertices.len() - before;
-    for i in (0..added).step_by(4) {
-        for &k in &[1usize, 0, 3, 2] {
-            let v = vertices[before + i + k];
-            vertices.push(Vertex {
-                position: v.position,
-                tex_coords: v.tex_coords,
-                face_id: v.face_id,
-                tex_layer: v.tex_layer,
-                uv_rect: v.uv_rect,
+    let mut quads = Vec::with_capacity(18);
+    let push_vanilla_box = |quads: &mut Vec<ChestQuad>, min: Vec3, dims: Vec3, u: f32, v: f32| {
+        let max = min + dims;
+        let (x0, y0, z0) = (min.x, min.y, min.z);
+        let (x1, y1, z1) = (max.x, max.y, max.z);
+        let corners_px: [[Vec3; 4]; 6] = [
+            // +Y
+            [
+                Vec3::new(x0, y1, z0),
+                Vec3::new(x0, y1, z1),
+                Vec3::new(x1, y1, z1),
+                Vec3::new(x1, y1, z0),
+            ],
+            // -Y
+            [
+                Vec3::new(x0, y0, z1),
+                Vec3::new(x0, y0, z0),
+                Vec3::new(x1, y0, z0),
+                Vec3::new(x1, y0, z1),
+            ],
+            // +Z
+            [
+                Vec3::new(x0, y0, z1),
+                Vec3::new(x1, y0, z1),
+                Vec3::new(x1, y1, z1),
+                Vec3::new(x0, y1, z1),
+            ],
+            // -Z
+            [
+                Vec3::new(x1, y0, z0),
+                Vec3::new(x0, y0, z0),
+                Vec3::new(x0, y1, z0),
+                Vec3::new(x1, y1, z0),
+            ],
+            // +X
+            [
+                Vec3::new(x1, y0, z1),
+                Vec3::new(x1, y0, z0),
+                Vec3::new(x1, y1, z0),
+                Vec3::new(x1, y1, z1),
+            ],
+            // -X
+            [
+                Vec3::new(x0, y0, z0),
+                Vec3::new(x0, y0, z1),
+                Vec3::new(x0, y1, z1),
+                Vec3::new(x0, y1, z0),
+            ],
+        ];
+        let rects = box_face_rects(u, v, dims.x, dims.y, dims.z);
+        let uvs = [TOP_UVS, BOTTOM_UVS, SIDE_UVS, SIDE_UVS, SIDE_UVS, SIDE_UVS];
+        for face in 0..6 {
+            let corners = std::array::from_fn(|i| corners_px[face][i] / 16.0);
+            quads.push(ChestQuad {
+                corners,
+                face_id: face as u32,
+                uv_rect: rects[face],
+                tex_coords: uvs[face],
             });
         }
+    };
+
+    // В ванильной модели основание лежит на земле (y 0..10), крышка 9..14
+    // и на 1 пиксель перекрывает корпус, замок — 7..11 и выступает вперёд.
+    push_vanilla_box(&mut quads, body_min, body_dims, 0.0, 19.0);
+
+    // Крышка и замок вращаются вокруг ванильной точки PartPose.offset(0, 9, 1),
+    // то есть заднего верхнего ребра: локально (-8, 9, -7) пикселей.
+    let pivot = Vec3::new(-8.0 / 16.0, 9.0 / 16.0, -7.0 / 16.0);
+    let angle = -open.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
+    let lid_rotation = Mat4::from_translation(pivot)
+        * Mat4::from_rotation_x(angle)
+        * Mat4::from_translation(-pivot);
+
+    let mut lid_quads = Vec::with_capacity(12);
+    push_vanilla_box(&mut lid_quads, lid_min, lid_dims, 0.0, 0.0);
+    push_vanilla_box(&mut lid_quads, latch_min, latch_dims, 0.0, 0.0);
+    for mut quad in lid_quads {
+        quad.corners = quad
+            .corners
+            .map(|corner| lid_rotation.transform_point3(corner));
+        quads.push(quad);
+    }
+
+    (layer, quads)
+}
+
+/// Добавляет локальную модель сундука с двусторонней отрисовкой:
+/// каждая грань продублирована обратным порядком вершин, чтобы внутренние
+/// стенки были видны при открытой крышке (основной пайплайн отсекает задние
+/// грани).
+pub fn append_chest_local(
+    vertices: &mut Vec<Vertex>,
+    transform: Mat4,
+    open: f32,
+    half: Option<ChestHalf>,
+) {
+    let (layer, quads) = local_quads(open, half);
+    for quad in quads {
+        let corners: [[f32; 3]; 4] =
+            std::array::from_fn(|i| transform.transform_point3(quad.corners[i]).to_array());
+        MeshBuilder::push_quad_raw(
+            vertices,
+            corners,
+            quad.tex_coords,
+            quad.face_id,
+            layer,
+            quad.uv_rect,
+        );
+        let [u0, u1, u2, u3] = quad.tex_coords;
+        MeshBuilder::push_quad_raw(
+            vertices,
+            [corners[1], corners[0], corners[3], corners[2]],
+            [u1, u0, u3, u2],
+            quad.face_id,
+            layer,
+            quad.uv_rect,
+        );
     }
 }
 
@@ -142,111 +250,7 @@ pub fn append_chest(
         pos[1] as f32,
         pos[2] as f32 + 0.5,
     )) * Mat4::from_rotation_y(yaw);
-
-    // Геометрия половинки: 15 пикселей в ширину, внутренний край — на границе
-    // блока. Для `Left` (восточная половина) шов находится на -X, для `Right` —
-    // на +X. Замок прижат к шву.
-    let (layer, body_uvs, lid_uvs, latch_uvs, body_center_x, body_half_w, latch_center_x) =
-        match half {
-            None => {
-                let body_uvs = [
-                    rect(14.0, 19.0, 28.0, 33.0),      // верх (внутренняя сторона)
-                    rect(14.0, 19.0, 28.0, 33.0),      // низ
-                    side_rect(42.0, 56.0, 33.0, 43.0), // перед (+Z)
-                    side_rect(0.0, 14.0, 33.0, 43.0),  // зад (-Z)
-                    side_rect(14.0, 28.0, 33.0, 43.0), // право (+X)
-                    side_rect(28.0, 42.0, 33.0, 43.0), // лево (-X)
-                ];
-                let lid_uvs = [
-                    rect(28.0, 0.0, 42.0, 14.0),       // внешний верх
-                    rect(14.0, 0.0, 28.0, 14.0),       // внутренняя сторона
-                    side_rect(42.0, 56.0, 14.0, 19.0), // перед (+Z)
-                    side_rect(0.0, 14.0, 14.0, 19.0),  // зад (-Z)
-                    side_rect(14.0, 28.0, 14.0, 19.0), // право (+X)
-                    side_rect(28.0, 42.0, 14.0, 19.0), // лево (-X)
-                ];
-                let latch_uvs = [
-                    rect(1.0, 0.0, 3.0, 1.0), // верх
-                    rect(3.0, 0.0, 5.0, 1.0), // низ
-                    rect(1.0, 1.0, 3.0, 5.0), // перед (+Z)
-                    rect(4.0, 1.0, 6.0, 5.0), // зад (-Z)
-                    rect(0.0, 1.0, 1.0, 5.0), // право (+X)
-                    rect(3.0, 1.0, 4.0, 5.0), // лево (-X)
-                ];
-                (
-                    TextureId::ChestNormal.layer(),
-                    body_uvs,
-                    lid_uvs,
-                    latch_uvs,
-                    0.0,
-                    7.0 / 16.0,
-                    0.0,
-                )
-            }
-            Some(ChestHalf::Left) => {
-                let (body_uvs, lid_uvs) = large_chest_uvs();
-                (
-                    TextureId::ChestLeft.layer(),
-                    body_uvs,
-                    lid_uvs,
-                    half_latch_uvs(),
-                    -0.5 / 16.0,
-                    7.5 / 16.0,
-                    -7.5 / 16.0,
-                )
-            }
-            Some(ChestHalf::Right) => {
-                let (body_uvs, lid_uvs) = large_chest_uvs();
-                (
-                    TextureId::ChestRight.layer(),
-                    body_uvs,
-                    lid_uvs,
-                    half_latch_uvs(),
-                    0.5 / 16.0,
-                    7.5 / 16.0,
-                    7.5 / 16.0,
-                )
-            }
-        };
-
-    // Корпус: 14 (или 15) ×10×14 пикселей, стоит на земле.
-    push_box_double(
-        vertices,
-        model * Mat4::from_translation(Vec3::new(body_center_x, 5.0 / 16.0, 0.0)),
-        Vec3::new(body_half_w, 5.0 / 16.0, 7.0 / 16.0),
-        body_uvs,
-        layer,
-    );
-
-    // Крышка: 14/15×4×14 пикселей, вращается вокруг заднего верхнего ребра.
-    let pivot = Vec3::new(body_center_x, 10.0 / 16.0, -7.0 / 16.0);
-    let angle = -open.clamp(0.0, 1.0) * std::f32::consts::FRAC_PI_2;
-    let lid_rotation = Mat4::from_translation(pivot)
-        * Mat4::from_rotation_x(angle)
-        * Mat4::from_translation(-pivot);
-    push_box_double(
-        vertices,
-        model * lid_rotation * Mat4::from_translation(Vec3::new(body_center_x, 12.0 / 16.0, 0.0)),
-        Vec3::new(body_half_w, 2.0 / 16.0, 7.0 / 16.0),
-        lid_uvs,
-        layer,
-    );
-
-    // Замок: 2×4×1 пикселя у обычного сундука, 1×4×1 у половинки.
-    let latch_half_w = if half.is_some() {
-        0.5 / 16.0
-    } else {
-        1.0 / 16.0
-    };
-    push_box_double(
-        vertices,
-        model
-            * lid_rotation
-            * Mat4::from_translation(Vec3::new(latch_center_x, 10.0 / 16.0, 7.5 / 16.0)),
-        Vec3::new(latch_half_w, 2.0 / 16.0, 0.5 / 16.0),
-        latch_uvs,
-        layer,
-    );
+    append_chest_local(vertices, model, open, half);
 }
 
 #[cfg(test)]
@@ -285,9 +289,10 @@ mod tests {
         let mut open = Vec::new();
         append_chest(&mut open, [0, 0, 0], BlockType::Chest, 1.0, None);
         let (min_open, max_open) = bounds(&open);
+        // Крышка 14×5 пикселей поворачивается на 90° вокруг заднего ребра
+        // на высоте 9 пикселей: её передний край уходит назад на 12 пикселей.
         assert!(max_open.y > 1.0);
-        // Крышка уходит назад: дальний край корпуса за задней гранью блока.
-        assert!((min_open.z - (0.5 - 11.0 / 16.0)).abs() < 1e-3);
+        assert!((min_open.z - (0.5 - 12.0 / 16.0)).abs() < 1e-3);
     }
 
     #[test]
@@ -330,8 +335,8 @@ mod tests {
         assert!((east_min.x - 1.0).abs() < 1e-4);
         assert!((east_max.x - (2.0 - 1.0 / 16.0)).abs() < 1e-4);
 
-        // Замок — последние 6 квадов; у двух половинок он сходится на шве
-        // в один общий замок шириной 2 пикселя.
+        // Замок — последние 6 квадов (48 вершин после дублирования);
+        // у двух половинок он сходится на шве в один общий замок шириной 2 пикселя.
         let latch = |v: &[Vertex]| bounds(&v[VERTICES_PER_CHEST - 48..]);
         let (west_latch_min, _) = latch(&west);
         let (_, east_latch_max) = latch(&east);
@@ -340,22 +345,34 @@ mod tests {
     }
 
     #[test]
-    fn large_chest_uvs_match_vanilla_box_unwrap() {
-        // Коробка половинки: 15×10×14 (корпус), uv(0,19).
-        let (body, lid) = large_chest_uvs();
-        assert_eq!(body[0], rect(15.0, 19.0, 29.0, 33.0));
-        assert_eq!(body[1], rect(15.0, 19.0, 29.0, 33.0));
-        assert_eq!(body[2], side_rect(43.0, 58.0, 33.0, 43.0));
-        assert_eq!(body[3], side_rect(0.0, 15.0, 33.0, 43.0));
-        assert_eq!(body[4], side_rect(15.0, 29.0, 33.0, 43.0));
-        assert_eq!(body[5], side_rect(29.0, 43.0, 33.0, 43.0));
-        // Крышка: 15×4×14, uv(0,0); её верх состоит из двух частей.
-        assert_eq!(lid[0], rect(15.0, 0.0, 29.0, 14.0));
-        assert_eq!(lid[1], rect(29.0, 0.0, 43.0, 14.0));
-        assert_eq!(lid[2], side_rect(43.0, 58.0, 14.0, 19.0));
-        assert_eq!(lid[3], side_rect(0.0, 15.0, 14.0, 19.0));
-        assert_eq!(lid[4], side_rect(15.0, 29.0, 14.0, 19.0));
-        assert_eq!(lid[5], side_rect(29.0, 43.0, 14.0, 19.0));
+    fn half_chests_match_vanilla_box_unwrap_regions() {
+        // Коробка половинки: 15×10×14 (корпус) uv(0,19) и 15×5×14 (крышка) uv(0,0).
+        let body = box_face_rects(0.0, 19.0, 15.0, 10.0, 14.0);
+        assert_eq!(body[0], rect(29.0, 19.0, 44.0, 33.0)); // +Y
+        assert_eq!(body[1], rect(14.0, 19.0, 29.0, 33.0)); // -Y
+        assert_eq!(body[2], rect(43.0, 33.0, 58.0, 43.0)); // +Z
+        assert_eq!(body[3], rect(14.0, 33.0, 29.0, 43.0)); // -Z
+        assert_eq!(body[4], rect(29.0, 33.0, 43.0, 43.0)); // +X
+        assert_eq!(body[5], rect(0.0, 33.0, 14.0, 43.0)); // -X
+
+        let lid = box_face_rects(0.0, 0.0, 15.0, 5.0, 14.0);
+        assert_eq!(lid[0], rect(29.0, 0.0, 44.0, 14.0)); // +Y
+        assert_eq!(lid[1], rect(14.0, 0.0, 29.0, 14.0)); // -Y
+        assert_eq!(lid[2], rect(43.0, 14.0, 58.0, 19.0)); // +Z
+        assert_eq!(lid[3], rect(14.0, 14.0, 29.0, 19.0)); // -Z
+        assert_eq!(lid[4], rect(29.0, 14.0, 43.0, 19.0)); // +X
+        assert_eq!(lid[5], rect(0.0, 14.0, 14.0, 19.0)); // -X
+    }
+
+    #[test]
+    fn single_chest_matches_vanilla_box_unwrap_regions() {
+        let body = box_face_rects(0.0, 19.0, 14.0, 10.0, 14.0);
+        assert_eq!(body[0], rect(28.0, 19.0, 42.0, 33.0)); // +Y
+        assert_eq!(body[1], rect(14.0, 19.0, 28.0, 33.0)); // -Y
+        assert_eq!(body[2], rect(42.0, 33.0, 56.0, 43.0)); // +Z
+        assert_eq!(body[3], rect(14.0, 33.0, 28.0, 43.0)); // -Z
+        assert_eq!(body[4], rect(28.0, 33.0, 42.0, 43.0)); // +X
+        assert_eq!(body[5], rect(0.0, 33.0, 14.0, 43.0)); // -X
     }
 
     #[test]
