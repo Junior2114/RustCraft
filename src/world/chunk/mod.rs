@@ -1,11 +1,21 @@
 mod generate;
 mod mesher;
 
-use crate::block::BlockType;
+use crate::{block::BlockType, cube::Vertex};
 
 pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_HEIGHT: usize = 128;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE;
+
+/// Результат построения геометрии чанка: непрозрачная часть и отдельный
+/// прозрачный меш воды (рисуется вторым проходом с alpha-blending).
+#[derive(Default)]
+pub struct ChunkMeshes {
+    pub vertices: Vec<Vertex>,
+    pub indices: Vec<u32>,
+    pub water_vertices: Vec<Vertex>,
+    pub water_indices: Vec<u32>,
+}
 
 #[derive(Clone)]
 pub struct Chunk {

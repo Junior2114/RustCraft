@@ -167,6 +167,20 @@ pub enum BlockType {
     LeavesApple6 = 60,
     /// Золотое яблоко: крафтится из яблока и золотых слитков.
     GoldenApple = 61,
+    /// Песок: сыпучий блок, падает при отсутствии опоры.
+    Sand = 62,
+    /// Вода (источник). Дополнительные варианты `Water1..Water7` —
+    /// текущая вода с уровнем 1..7 (чем больше число, тем дальше от источника).
+    Water = 63,
+    Water1 = 64,
+    Water2 = 65,
+    Water3 = 66,
+    Water4 = 67,
+    Water5 = 68,
+    Water6 = 69,
+    Water7 = 70,
+    /// Падающий столб воды: вода течёт вниз по воздуху/траве.
+    WaterFalling = 71,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -211,7 +225,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 42] = [
+    pub const ALL: [BlockType; 44] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -254,6 +268,19 @@ impl BlockType {
         Self::Ladder,
         Self::Apple,
         Self::GoldenApple,
+        Self::Sand,
+        Self::Water,
+    ];
+
+    /// Течущие варианты воды по уровню 1..7.
+    pub const WATER_LEVELS: [Self; 7] = [
+        Self::Water1,
+        Self::Water2,
+        Self::Water3,
+        Self::Water4,
+        Self::Water5,
+        Self::Water6,
+        Self::Water7,
     ];
 
     /// Все визуальные варианты листвы с яблоком.
@@ -324,6 +351,10 @@ impl BlockType {
             54 => Some(Self::Apple),
             55..=60 => Some(Self::APPLE_LEAVES[(id - 55) as usize]),
             61 => Some(Self::GoldenApple),
+            62 => Some(Self::Sand),
+            63 => Some(Self::Water),
+            64..=70 => Some(Self::WATER_LEVELS[(id - 64) as usize]),
+            71 => Some(Self::WaterFalling),
             _ => None,
         }
     }
@@ -345,7 +376,9 @@ impl BlockType {
             | Self::DiamondOre
             | Self::ShortGrass
             | Self::Apple
-            | Self::GoldenApple => Some(CreativeCategory::Natural),
+            | Self::GoldenApple
+            | Self::Sand
+            | Self::Water => Some(CreativeCategory::Natural),
             Self::CraftingTable | Self::Furnace | Self::Chest | Self::Torch | Self::Ladder => {
                 Some(CreativeCategory::Functional)
             }
@@ -438,6 +471,8 @@ impl BlockType {
     pub const fn canonical_item(self) -> Self {
         if self.is_ladder() {
             Self::Ladder
+        } else if self.is_water() {
+            Self::Water
         } else {
             self
         }
@@ -594,6 +629,78 @@ impl BlockType {
     }
 
     /// Блок имеет физические столкновения (коллизия игрока/предметов).
+    /// Вода любого уровня (источник или текущая).
+    #[inline]
+    pub const fn is_water(self) -> bool {
+        matches!(
+            self,
+            Self::Water
+                | Self::Water1
+                | Self::Water2
+                | Self::Water3
+                | Self::Water4
+                | Self::Water5
+                | Self::Water6
+                | Self::Water7
+                | Self::WaterFalling
+        )
+    }
+
+    /// Падающая вода (полный столб без горизонтального уровня).
+    #[inline]
+    pub const fn is_falling_water(self) -> bool {
+        matches!(self, Self::WaterFalling)
+    }
+
+    #[inline]
+    pub const fn is_sand(self) -> bool {
+        matches!(self, Self::Sand)
+    }
+
+    /// Уровень воды: 0 — источник, 1..7 — расстояние от источника.
+    #[inline]
+    pub const fn water_level(self) -> Option<u8> {
+        match self {
+            Self::Water => Some(0),
+            Self::Water1 => Some(1),
+            Self::Water2 => Some(2),
+            Self::Water3 => Some(3),
+            Self::Water4 => Some(4),
+            Self::Water5 => Some(5),
+            Self::Water6 => Some(6),
+            Self::Water7 => Some(7),
+            Self::WaterFalling => Some(0),
+            _ => None,
+        }
+    }
+
+    /// Высота поверхности воды в блоке (как в Minecraft): источник — 8/9,
+    /// уровень 1..7 — (8-level)/9, падающий столб — полная клетка.
+    #[inline]
+    pub fn water_surface_height(self) -> f32 {
+        if self == Self::WaterFalling {
+            1.0
+        } else if let Some(level) = self.water_level() {
+            (8 - level) as f32 / 9.0
+        } else {
+            0.0
+        }
+    }
+
+    #[inline]
+    pub const fn water_with_level(level: u8) -> Self {
+        match level {
+            0 => Self::Water,
+            1 => Self::Water1,
+            2 => Self::Water2,
+            3 => Self::Water3,
+            4 => Self::Water4,
+            5 => Self::Water5,
+            6 => Self::Water6,
+            _ => Self::Water7,
+        }
+    }
+
     #[inline]
     pub const fn is_collision_solid(self) -> bool {
         !matches!(
@@ -605,13 +712,13 @@ impl BlockType {
                 | Self::LadderNorth
                 | Self::LadderEast
                 | Self::LadderWest
-        )
+        ) && !self.is_water()
     }
 
-    /// Блок выбирается прицелом/рейкастом (включая факел).
+    /// Блок выбирается прицелом/рейкастом (включая факел, но не воду).
     #[inline]
     pub const fn is_selectable(self) -> bool {
-        !matches!(self, Self::Air)
+        !matches!(self, Self::Air) && !self.is_water()
     }
 
     #[inline]
@@ -947,6 +1054,25 @@ mod tests {
         assert_time(BlockType::DiamondOre, Some(BlockType::StonePickaxe), 3.75);
         assert_time(BlockType::DiamondOre, Some(BlockType::IronPickaxe), 0.75);
         assert_time(BlockType::DiamondOre, Some(BlockType::DiamondPickaxe), 0.6);
+    }
+
+    #[test]
+    fn water_levels_map_to_vanilla_surface_heights() {
+        assert_eq!(BlockType::Water.water_level(), Some(0));
+        assert_eq!(BlockType::Water.water_surface_height(), 8.0 / 9.0);
+        for level in 1..=7u8 {
+            let block = BlockType::water_with_level(level);
+            assert_eq!(block.water_level(), Some(level));
+            assert_eq!(block.water_surface_height(), (8 - level) as f32 / 9.0);
+            assert!(block.is_water());
+            assert_ne!(block, BlockType::Water);
+        }
+        assert_eq!(BlockType::WaterFalling.water_level(), Some(0));
+        assert_eq!(BlockType::WaterFalling.water_surface_height(), 1.0);
+        assert!(BlockType::WaterFalling.is_water());
+        assert!(BlockType::WaterFalling.is_falling_water());
+        assert_eq!(BlockType::from_u8(71), Some(BlockType::WaterFalling));
+        assert_eq!(BlockType::from_u8(72), None);
     }
 
     #[test]

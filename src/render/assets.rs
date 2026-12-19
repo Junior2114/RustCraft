@@ -80,6 +80,14 @@ pub enum TextureId {
     LeavesApple6 = 59,
     /// Золотое яблоко — новый крафтовый предмет.
     GoldenApple = 60,
+    /// Ванильная текстура песка.
+    Sand = 61,
+    /// Ванильная текстура стоячей воды (первый кадр water_still.png, синий).
+    Water = 62,
+    /// Текущая/падающая вода (первый кадр water_flow.png, синий).
+    WaterFlow = 63,
+    /// Подводный оверлей (water_overlay.png, синий).
+    WaterOverlay = 64,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -103,7 +111,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 61] = [
+    pub const ALL: [TextureId; 65] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -165,6 +173,10 @@ impl TextureId {
         Self::LeavesApple5,
         Self::LeavesApple6,
         Self::GoldenApple,
+        Self::Sand,
+        Self::Water,
+        Self::WaterFlow,
+        Self::WaterOverlay,
     ];
 
     #[inline]
@@ -184,6 +196,11 @@ pub struct Assets {
     pub small_icons: Vec<RgbaImage>, // 32x32 для UI и 3D-экструзии предметов
     pub hearts: HeartIcons,
     pub food: HeartIcons,
+    /// Анимационные полосы воды: 32 кадра по вертикали (16×16 и 32×32).
+    pub water_still: RgbaImage,
+    pub water_flow: RgbaImage,
+    /// Подводный оверлей 16×16.
+    pub water_overlay: RgbaImage,
 }
 
 /// Байты всех вариантов листвы с яблоком — одна таблица вместо шести ветвей
@@ -217,12 +234,40 @@ const APPLE_LEAVES_BYTES: [(TextureId, &[u8]); 6] = [
 
 impl Assets {
     pub fn load() -> Self {
-        let mut gpu_layers = Vec::with_capacity(TextureId::ALL.len());
-        let mut small_icons = Vec::with_capacity(TextureId::ALL.len());
+        // Текстуры независимы: собираем их параллельно, сохраняя порядок
+        // `TextureId::ALL`, чтобы индексы слоёв остались прежними.
+        let len = TextureId::ALL.len();
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1)
+            .clamp(1, len);
+        let parts = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|worker| {
+                    let start = len * worker / workers;
+                    let end = len * (worker + 1) / workers;
+                    scope.spawn(move || {
+                        let mut small = Vec::with_capacity(end - start);
+                        let mut gpu = Vec::with_capacity(end - start);
+                        for &id in &TextureId::ALL[start..end] {
+                            small.push(Self::build_small_icon(id));
+                            gpu.push(Self::build_gpu_layer(id));
+                        }
+                        (small, gpu)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("загрузка текстур"))
+                .collect::<Vec<_>>()
+        });
 
-        for id in TextureId::ALL {
-            small_icons.push(Self::build_small_icon(id));
-            gpu_layers.push(Self::build_gpu_layer(id));
+        let mut gpu_layers = Vec::with_capacity(len);
+        let mut small_icons = Vec::with_capacity(len);
+        for (mut small, mut gpu) in parts {
+            small_icons.append(&mut small);
+            gpu_layers.append(&mut gpu);
         }
 
         let load_heart_sprite = |bytes: &[u8]| -> RgbaImage {
@@ -243,11 +288,18 @@ impl Assets {
             half: load_heart_sprite(include_bytes!("../../textures/food_half.png")),
         };
 
+        let water_still = Self::load_water_still_strip();
+        let water_flow = Self::load_water_flow_strip();
+        let water_overlay = Self::load_water_overlay_tile();
+
         Self {
             gpu_layers,
             small_icons,
             hearts,
             food,
+            water_still,
+            water_flow,
+            water_overlay,
         }
     }
 
@@ -407,6 +459,19 @@ impl Assets {
             ),
             TextureId::Ladder => {
                 load_raw(include_bytes!("../../textures/ladder.png"), false, false)
+            }
+            TextureId::Sand => load_raw(include_bytes!("../../textures/sand.png"), false, false),
+            TextureId::Water => {
+                let tile = Self::load_water_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
+            TextureId::WaterFlow => {
+                let tile = Self::load_water_flow_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
+            TextureId::WaterOverlay => {
+                let tile = Self::load_water_overlay_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
             other => {
                 let small = Self::build_small_icon(other);
@@ -679,6 +744,21 @@ impl Assets {
             TextureId::GoldenApple => {
                 Self::load_clean_sprite(include_bytes!("../../textures/golden_apple.png"))
             }
+            TextureId::Sand => {
+                Self::iso_single(include_bytes!("../../textures/sand.png"), false, false)
+            }
+            TextureId::Water => {
+                let tile = Self::load_water_tile();
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
+            TextureId::WaterFlow => {
+                let tile = Self::load_water_flow_tile();
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
+            TextureId::WaterOverlay => {
+                let tile = Self::load_water_overlay_tile();
+                image::imageops::resize(&tile, 32, 32, FilterType::Nearest)
+            }
         }
     }
 
@@ -776,6 +856,64 @@ impl Assets {
             }
         }
         out
+    }
+
+    /// Тонирует серую ванильную текстуру воды в синий цвет, сохраняя альфу.
+    fn tint_water_image(mut img: RgbaImage) -> RgbaImage {
+        for p in img.pixels_mut() {
+            if p[3] == 0 {
+                continue;
+            }
+            p[0] = (p[0] as f32 * 0.27).min(255.0) as u8;
+            p[1] = (p[1] as f32 * 0.48).min(255.0) as u8;
+            p[2] = (p[2] as f32 * 0.94).min(255.0) as u8;
+        }
+        img
+    }
+
+    /// Полная вертикальная полоса `water_still.png` (16×512, 32 кадра 16×16).
+    pub fn load_water_still_strip() -> RgbaImage {
+        let raw = image::load_from_memory(include_bytes!("../../textures/water_still.png"))
+            .expect("water_still.png")
+            .to_rgba8();
+        Self::tint_water_image(raw)
+    }
+
+    /// Полная вертикальная полоса `water_flow.png` (32×1024, 32 кадра 32×32).
+    pub fn load_water_flow_strip() -> RgbaImage {
+        let raw = image::load_from_memory(include_bytes!("../../textures/water_flow.png"))
+            .expect("water_flow.png")
+            .to_rgba8();
+        Self::tint_water_image(raw)
+    }
+
+    /// Первый кадр `water_still.png` (16×16), тонированный в синий.
+    fn load_water_tile() -> RgbaImage {
+        let strip = Self::load_water_still_strip();
+        if strip.width() >= 16 && strip.height() >= 16 {
+            image::imageops::crop_imm(&strip, 0, 0, 16, 16).to_image()
+        } else {
+            image::imageops::resize(&strip, 16, 16, FilterType::Nearest)
+        }
+    }
+
+    /// Первый кадр `water_flow.png`, уменьшенный до тайла 16×16 для иконки.
+    fn load_water_flow_tile() -> RgbaImage {
+        let strip = Self::load_water_flow_strip();
+        let frame = if strip.width() >= 32 && strip.height() >= 32 {
+            image::imageops::crop_imm(&strip, 0, 0, 32, 32).to_image()
+        } else {
+            strip
+        };
+        image::imageops::resize(&frame, 16, 16, FilterType::Nearest)
+    }
+
+    /// Подводный оверлей `water_overlay.png` (16×16), тонированный в синий.
+    pub fn load_water_overlay_tile() -> RgbaImage {
+        let raw = image::load_from_memory(include_bytes!("../../textures/water_overlay.png"))
+            .expect("water_overlay.png")
+            .to_rgba8();
+        Self::tint_water_image(raw)
     }
 
     fn load_grass_top_tile() -> RgbaImage {
@@ -1101,5 +1239,46 @@ mod tests {
         assert!(opaque > 300, "иконка сундука почти пустая: {opaque} px");
         // Сундук 14×14 пикселей не должен занимать всю иконку целиком.
         assert!(opaque < 32 * 32);
+    }
+    #[test]
+    fn water_texture_strips_and_overlay_are_valid() {
+        let still = Assets::load_water_still_strip();
+        assert_eq!(still.dimensions(), (16, 512), "water_still: 32 кадра 16×16");
+        let flow = Assets::load_water_flow_strip();
+        assert_eq!(flow.dimensions(), (32, 1024), "water_flow: 32 кадра 32×32");
+        let overlay = Assets::load_water_overlay_tile();
+        assert_eq!(overlay.dimensions(), (16, 16));
+        for (name, img) in [("still", &still), ("flow", &flow), ("overlay", &overlay)] {
+            assert!(
+                img.pixels().any(|p| p[3] > 0),
+                "{name}: текстура не должна быть пустой"
+            );
+            let blue_tinted = img.pixels().any(|p| p[3] > 0 && p[2] > p[0] + 20);
+            assert!(
+                blue_tinted,
+                "{name}: текстура должна быть тонирована в синий"
+            );
+        }
+        // Кадры анимации действительно различаются, а не повторяют один кадр.
+        let frame = |img: &RgbaImage, idx: u32, size: u32| -> Vec<u8> {
+            let mut out = Vec::with_capacity((size * size * 4) as usize);
+            for y in 0..size {
+                let start = (((idx * size + y) * img.width()) * 4) as usize;
+                out.extend_from_slice(&img.as_raw()[start..start + (size * 4) as usize]);
+            }
+            out
+        };
+        assert_ne!(frame(&still, 0, 16), frame(&still, 1, 16));
+        assert_ne!(frame(&flow, 0, 32), frame(&flow, 1, 32));
+        let overlay_shader = include_str!("shaders/water_overlay.wgsl");
+        let module = wgpu::naga::front::wgsl::parse_str(overlay_shader)
+            .expect("water_overlay.wgsl не парсится");
+        let mut validator = wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::all(),
+        );
+        validator
+            .validate(&module)
+            .expect("water_overlay.wgsl не проходит валидацию");
     }
 }

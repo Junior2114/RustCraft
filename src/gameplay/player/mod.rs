@@ -85,6 +85,10 @@ pub struct Player {
     pub touch_move: [f32; 2],
     pub touch_jump: bool,
     pub touch_sprint: bool,
+    /// Игрок находится в воде (плавание/замедление/гашение падения).
+    pub in_water: bool,
+    /// Голова игрока под водой.
+    pub head_in_water: bool,
     pub(super) fall_distance: f32,
     /// Дистанция приземления в текущем кадре (сбрасывается в `take_fall_impact`).
     pub(super) fall_impact: Option<f32>,
@@ -143,6 +147,8 @@ impl Player {
             touch_move: [0.0, 0.0],
             touch_jump: false,
             touch_sprint: false,
+            in_water: false,
+            head_in_water: false,
         }
     }
 
@@ -403,6 +409,86 @@ mod tests {
         assert_eq!(player.velocity, Vec3::ZERO);
         assert_eq!(player.eat_timer, 0.0);
         assert_eq!(player.camera.hurt_roll, 0.0);
+    }
+
+    #[test]
+    fn water_slows_falling_prevents_damage_and_lets_player_swim_up() {
+        let mut blocks = HashMap::new();
+        for x in -1..=1 {
+            for z in -1..=1 {
+                blocks.insert([x, 70, z], BlockType::Stone);
+                for y in 71..=73 {
+                    blocks.insert([x, y, z], BlockType::Water);
+                }
+            }
+        }
+        let world = World::new(blocks);
+        // Падаем в воду с высоты: вода гасит падение и не наносит урона.
+        let mut player = Player::new(Vec3::new(0.5, 74.5, 0.5), 800, 600);
+        player.velocity.y = -10.0;
+        let mut entered_water = false;
+        for _ in 0..60 {
+            player.update(1.0 / 60.0, &world, 75.0, false, GameMode::Survival);
+            if player.in_water {
+                entered_water = true;
+                break;
+            }
+        }
+        assert!(entered_water, "игрок должен войти в воду");
+        for _ in 0..40 {
+            player.update(1.0 / 60.0, &world, 75.0, false, GameMode::Survival);
+        }
+        assert_eq!(
+            player.health, DEFAULT_MAX_HEALTH,
+            "падение в воду не должно наносить урон"
+        );
+
+        // Удержание прыжка в воде поднимает игрока вверх.
+        let before = player.position.y;
+        player.touch_jump = true;
+        for _ in 0..30 {
+            player.update(1.0 / 60.0, &world, 75.0, false, GameMode::Survival);
+        }
+        player.touch_jump = false;
+        assert!(
+            player.position.y > before + 0.2,
+            "игрок должен всплывать: было {before}, стало {}",
+            player.position.y
+        );
+    }
+
+    #[test]
+    fn flowing_water_current_pushes_player_downstream() {
+        let mut blocks = HashMap::new();
+        for x in -3..=10 {
+            for z in -2..=2 {
+                blocks.insert([x, 70, z], BlockType::Stone);
+            }
+        }
+        for x in -3..=10 {
+            for y in 71..=73 {
+                for z in [-1, 1] {
+                    blocks.insert([x, y, z], BlockType::Stone);
+                }
+            }
+        }
+        blocks.insert([-1, 71, 0], BlockType::Stone);
+        blocks.insert([0, 71, 0], BlockType::Water);
+        for level in 1..=7u8 {
+            blocks.insert([level as i32, 71, 0], BlockType::water_with_level(level));
+        }
+        let world = World::new(blocks);
+        let mut player = Player::new(Vec3::new(0.5, 71.0, 0.5), 800, 600);
+        let start_x = player.position.x;
+        for _ in 0..60 {
+            player.update(1.0 / 60.0, &world, 75.0, false, GameMode::Survival);
+        }
+        assert!(player.in_water, "игрок должен находиться в воде");
+        assert!(
+            player.position.x > start_x + 0.15,
+            "течение должно сносить игрока на восток: было {start_x}, стало {}",
+            player.position.x
+        );
     }
 
     #[test]

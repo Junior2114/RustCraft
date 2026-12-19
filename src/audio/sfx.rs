@@ -21,6 +21,7 @@ impl Material {
             BlockType::Grass
             | BlockType::Dirt
             | BlockType::CompactedDirt
+            | BlockType::Sand
             | BlockType::ShortGrass => Self::Dirt,
             BlockType::Leaves => Self::Leaf,
             BlockType::OakLog

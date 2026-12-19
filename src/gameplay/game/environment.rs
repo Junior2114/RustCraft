@@ -10,8 +10,12 @@ impl GameState {
     /// Возрождает игрока на спавне, сбрасывает добычу и возвращает
     /// предметы, зажатые курсором/в сетке крафта, в мир.
     pub fn respawn_player(&mut self) {
-        let spawn_y = Chunk::terrain_height(0, 0) as f32 + 1.5;
-        self.player.respawn(Vec3::new(0.5, spawn_y, 0.5));
+        let (spawn_x, spawn_y, spawn_z) = Chunk::spawn_point();
+        self.player.respawn(Vec3::new(
+            spawn_x as f32 + 0.5,
+            spawn_y as f32 + 1.0,
+            spawn_z as f32 + 0.5,
+        ));
         self.is_mining = false;
         self.mining_block = None;
         self.mining_progress = 0.0;
@@ -142,6 +146,7 @@ impl GameState {
             break_state,
             brightness: self.settings.brightness,
             sky_exposure: self.sky_exposure,
+            elapsed_time: self.elapsed_time,
             point_lights: &point_lights,
         })
     }

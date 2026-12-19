@@ -49,6 +49,20 @@ impl GameState {
         self.world
             .update(device, self.player.position, self.settings.render_distance);
 
+        // Вода течёт и песок падают отдельными шагами (5 игровых тиков =
+        // 0.25 с, как в Minecraft), чтобы поток не перегружал кадр на телефоне.
+        const FLUID_TICK_SECONDS: f32 = 0.25;
+        self.fluid_tick_timer += dt;
+        if self.fluid_tick_timer >= FLUID_TICK_SECONDS {
+            self.fluid_tick_timer -= FLUID_TICK_SECONDS;
+            let max_updates = if cfg!(target_os = "android") {
+                128
+            } else {
+                256
+            };
+            self.world.tick_fluids(device, max_updates);
+        }
+
         let target_exposure = self.compute_sky_exposure();
         self.sky_exposure += (target_exposure - self.sky_exposure) * (4.5 * dt).min(1.0);
 

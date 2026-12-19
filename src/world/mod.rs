@@ -71,12 +71,61 @@ pub struct LoadedChunk {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     pub num_indices: u32,
+    pub water_vertex_buffer: wgpu::Buffer,
+    pub water_index_buffer: wgpu::Buffer,
+    pub water_num_indices: u32,
+}
+
+/// GPU-буферы одного чанка: непрозрачная геометрия и прозрачный меш воды.
+struct GpuChunkMesh {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    num_indices: u32,
+    water_vertex_buffer: wgpu::Buffer,
+    water_index_buffer: wgpu::Buffer,
+    water_num_indices: u32,
+}
+
+impl LoadedChunk {
+    fn with_mesh(chunk: Chunk, mesh: GpuChunkMesh) -> Self {
+        Self {
+            chunk,
+            vertex_buffer: mesh.vertex_buffer,
+            index_buffer: mesh.index_buffer,
+            num_indices: mesh.num_indices,
+            water_vertex_buffer: mesh.water_vertex_buffer,
+            water_index_buffer: mesh.water_index_buffer,
+            water_num_indices: mesh.water_num_indices,
+        }
+    }
+}
+
+/// Снимок правок мира для фоновых воркеров: глобальная карта нужна для
+/// проверки соседних блоков при построении меша, а индекс по чанкам — чтобы
+/// применять только правки текущего чанка, а не перебирать весь мир.
+struct ModifiedSnapshot {
+    global: HashMap<[i32; 3], BlockType>,
+    by_chunk: HashMap<(i32, i32), Vec<(u16, BlockType)>>,
+}
+
+/// Упаковывает локальные координаты блока в 15-битный ключ чанка
+/// `(y << 8) | (z << 4) | x` и возвращает координаты чанка.
+#[inline]
+fn local_edit_key(wx: i32, wy: i32, wz: i32) -> Option<((i32, i32), u16)> {
+    if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        return None;
+    }
+    let cx = wx.div_euclid(CHUNK_SIZE as i32);
+    let cz = wz.div_euclid(CHUNK_SIZE as i32);
+    let lx = wx.rem_euclid(CHUNK_SIZE as i32) as u16;
+    let lz = wz.rem_euclid(CHUNK_SIZE as i32) as u16;
+    Some(((cx, cz), ((wy as u16) << 8) | (lz << 4) | lx))
 }
 
 struct ChunkGenTask {
     cx: i32,
     cz: i32,
-    modified_snapshot: Arc<HashMap<[i32; 3], BlockType>>,
+    modified_snapshot: Arc<ModifiedSnapshot>,
 }
 
 /// Пределы фоновой генерации чанков. На Android меньше параллельных задач
@@ -138,6 +187,8 @@ struct ChunkGenResult {
     chunk: Chunk,
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
+    water_vertices: Vec<Vertex>,
+    water_indices: Vec<u32>,
 }
 
 /// Перебирает факелы внутри чанка в мировых координатах.
@@ -175,12 +226,19 @@ fn remove_chunk_torches(chunk: &Chunk, cx: i32, cz: i32, out: &mut HashSet<[i32;
 pub struct World {
     pub chunks: HashMap<(i32, i32), LoadedChunk>,
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
+    /// Индекс `modified_blocks` по чанкам для быстрой генерации и загрузки.
+    modified_by_chunk: HashMap<(i32, i32), HashMap<u16, BlockType>>,
+    /// Кэш снимка правок для воркеров; сбрасывается при изменении блока.
+    modified_snapshot: Option<Arc<ModifiedSnapshot>>,
     /// Позиции сундуков для динамического рендера (их нет в мешах чанков).
     pub chest_positions: HashSet<[i32; 3]>,
     /// Позиции факелов в загруженных чанках: используются для света и искр
     /// без сканирования объёма чанков каждый кадр.
     pub torch_positions: HashSet<[i32; 3]>,
     pub(super) decaying_grass: HashMap<[i32; 3], f32>,
+    /// Очередь клеток для ближайшего тика воды/песка (с дедупликацией).
+    fluid_updates: VecDeque<[i32; 3]>,
+    fluid_update_set: HashSet<[i32; 3]>,
     pub total_blocks: u32,
     last_player_chunk: Option<(i32, i32)>,
     last_render_distance: i32,
@@ -212,34 +270,42 @@ impl World {
                 let Ok(task) = task else { break };
 
                 let mut chunk = Chunk::generate(task.cx, task.cz);
-                let base_wx = task.cx * CHUNK_SIZE as i32;
-                let base_wz = task.cz * CHUNK_SIZE as i32;
 
-                for (&[wx, wy, wz], &block) in task.modified_snapshot.iter() {
-                    let lx = wx - base_wx;
-                    let lz = wz - base_wz;
-                    if (lx as u32) < CHUNK_SIZE as u32
-                        && (wy as u32) < CHUNK_HEIGHT as u32
-                        && (lz as u32) < CHUNK_SIZE as u32
-                    {
-                        chunk.set_block(lx as usize, wy as usize, lz as usize, block);
+                if let Some(edits) = task.modified_snapshot.by_chunk.get(&(task.cx, task.cz)) {
+                    for &(key, block) in edits {
+                        let lx = (key & 15) as usize;
+                        let lz = ((key >> 4) & 15) as usize;
+                        let ly = (key >> 8) as usize;
+                        chunk.set_block(lx, ly, lz, block);
                     }
                 }
 
-                let (vertices, indices) = chunk.build_mesh(task.cx, task.cz, |wx, wy, wz| {
-                    if let Some(&modified) = task.modified_snapshot.get(&[wx, wy, wz]) {
-                        return modified.is_opaque();
-                    }
-                    Chunk::is_solid_world(wx, wy, wz)
-                });
+                let meshes = chunk.build_meshes(
+                    task.cx,
+                    task.cz,
+                    |wx, wy, wz| {
+                        if let Some(&modified) = task.modified_snapshot.global.get(&[wx, wy, wz]) {
+                            return modified.is_opaque();
+                        }
+                        Chunk::is_solid_world(wx, wy, wz)
+                    },
+                    |wx, wy, wz| {
+                        if let Some(&modified) = task.modified_snapshot.global.get(&[wx, wy, wz]) {
+                            return modified;
+                        }
+                        Chunk::generated_block(wx, wy, wz)
+                    },
+                );
 
                 if tx
                     .send(ChunkGenResult {
                         cx: task.cx,
                         cz: task.cz,
                         chunk,
-                        vertices,
-                        indices,
+                        vertices: meshes.vertices,
+                        indices: meshes.indices,
+                        water_vertices: meshes.water_vertices,
+                        water_indices: meshes.water_indices,
                     })
                     .is_err()
                 {
@@ -252,13 +318,26 @@ impl World {
             .iter()
             .filter_map(|(&pos, &block)| block.is_chest().then_some(pos))
             .collect();
+        let mut modified_by_chunk: HashMap<(i32, i32), HashMap<u16, BlockType>> = HashMap::new();
+        for (&[wx, wy, wz], &block) in &modified_blocks {
+            if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
+                modified_by_chunk
+                    .entry(coord)
+                    .or_default()
+                    .insert(key, block);
+            }
+        }
 
         Self {
             chunks: HashMap::new(),
             modified_blocks,
+            modified_by_chunk,
+            modified_snapshot: None,
             chest_positions,
             torch_positions: HashSet::new(),
             decaying_grass: HashMap::new(),
+            fluid_updates: VecDeque::new(),
+            fluid_update_set: HashSet::new(),
             total_blocks: 0,
             last_player_chunk: None,
             last_render_distance: 0,
@@ -267,6 +346,49 @@ impl World {
             in_flight: HashSet::new(),
             pending_mesh_rebuilds: MeshRebuildQueue::default(),
         }
+    }
+
+    /// Применяет сохранённые правки одного чанка; возвращает `true`, если
+    /// хотя бы один блок изменился.
+    fn apply_chunk_edits(chunk: &mut Chunk, edits: Option<&HashMap<u16, BlockType>>) -> bool {
+        let Some(edits) = edits else {
+            return false;
+        };
+        let mut changed = false;
+        for (&key, &block) in edits {
+            let lx = (key & 15) as usize;
+            let lz = ((key >> 4) & 15) as usize;
+            let ly = (key >> 8) as usize;
+            if chunk.set_block(lx, ly, lz, block) {
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Возвращает актуальный снимок правок, пересобирая его только после
+    /// реальных изменений мира. Раньше клонирование всей карты правок
+    /// происходило каждый кадр, пока генерировались недостающие чанки.
+    fn edits_snapshot(&mut self) -> Arc<ModifiedSnapshot> {
+        if let Some(snapshot) = &self.modified_snapshot {
+            return Arc::clone(snapshot);
+        }
+        let by_chunk = self
+            .modified_by_chunk
+            .iter()
+            .map(|(&coord, edits)| {
+                (
+                    coord,
+                    edits.iter().map(|(&key, &block)| (key, block)).collect(),
+                )
+            })
+            .collect();
+        let snapshot = Arc::new(ModifiedSnapshot {
+            global: self.modified_blocks.clone(),
+            by_chunk,
+        });
+        self.modified_snapshot = Some(Arc::clone(&snapshot));
+        snapshot
     }
 
     #[inline]
@@ -320,14 +442,10 @@ impl World {
 
         if let Some(loaded) = self.chunks.get(&(cx, cz)) {
             loaded.chunk.get_block(lx, wy as usize, lz)
-        } else if Chunk::is_solid_world(wx, wy, wz) {
-            if !Chunk::is_solid_world(wx, wy + 1, wz) && wy > 26 {
-                BlockType::Grass
-            } else {
-                BlockType::Stone
-            }
         } else {
-            BlockType::Air
+            // Для незагруженных чанков отдаём тот же детерминированный блок,
+            // который сгенерировал бы `Chunk::generate` (с песком и водой).
+            Chunk::generated_block(wx, wy, wz)
         }
     }
 
@@ -336,19 +454,60 @@ impl World {
         vertices: &[Vertex],
         indices: &[u32],
     ) -> (wgpu::Buffer, wgpu::Buffer, u32) {
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Chunk Vertex Buffer"),
-            contents: bytemuck::cast_slice(vertices),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        // Пустой буфер допустим, но создаём его через явный размер, чтобы
+        // не передавать нулевой срез в `create_buffer_init`.
+        let vertex_buffer = if vertices.is_empty() {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Empty Chunk Vertex Buffer"),
+                size: 4,
+                usage: wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
+        } else {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Chunk Vertex Buffer"),
+                contents: bytemuck::cast_slice(vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        };
 
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Chunk Index Buffer"),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
+        let index_buffer = if indices.is_empty() {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Empty Chunk Index Buffer"),
+                size: 4,
+                usage: wgpu::BufferUsages::INDEX,
+                mapped_at_creation: false,
+            })
+        } else {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Chunk Index Buffer"),
+                contents: bytemuck::cast_slice(indices),
+                usage: wgpu::BufferUsages::INDEX,
+            })
+        };
 
         (vertex_buffer, index_buffer, indices.len() as u32)
+    }
+
+    fn build_gpu_mesh(
+        device: &wgpu::Device,
+        vertices: &[Vertex],
+        indices: &[u32],
+        water_vertices: &[Vertex],
+        water_indices: &[u32],
+    ) -> GpuChunkMesh {
+        let (vertex_buffer, index_buffer, num_indices) =
+            Self::create_gpu_buffers(device, vertices, indices);
+        let (water_vertex_buffer, water_index_buffer, water_num_indices) =
+            Self::create_gpu_buffers(device, water_vertices, water_indices);
+        GpuChunkMesh {
+            vertex_buffer,
+            index_buffer,
+            num_indices,
+            water_vertex_buffer,
+            water_index_buffer,
+            water_num_indices,
+        }
     }
 
     fn upload_mesh(
@@ -358,27 +517,60 @@ impl World {
         cz: i32,
         existing_chunks: &HashMap<(i32, i32), LoadedChunk>,
         modified_blocks: &HashMap<[i32; 3], BlockType>,
-    ) -> (wgpu::Buffer, wgpu::Buffer, u32) {
-        let (vertices, indices) = chunk.build_mesh(cx, cz, |wx, wy, wz| {
-            if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
-                return modified.is_opaque();
-            }
-            let ncx = wx.div_euclid(CHUNK_SIZE as i32);
-            let ncz = wz.div_euclid(CHUNK_SIZE as i32);
-            let lx = wx.rem_euclid(CHUNK_SIZE as i32);
-            let lz = wz.rem_euclid(CHUNK_SIZE as i32);
-            if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
-                neighbor.chunk.is_opaque_local(lx, wy, lz)
-            } else {
-                Chunk::is_solid_world(wx, wy, wz)
-            }
-        });
+    ) -> GpuChunkMesh {
+        let meshes = chunk.build_meshes(
+            cx,
+            cz,
+            |wx, wy, wz| {
+                if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
+                    return modified.is_opaque();
+                }
+                let ncx = wx.div_euclid(CHUNK_SIZE as i32);
+                let ncz = wz.div_euclid(CHUNK_SIZE as i32);
+                let lx = wx.rem_euclid(CHUNK_SIZE as i32);
+                let lz = wz.rem_euclid(CHUNK_SIZE as i32);
+                if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
+                    neighbor.chunk.is_opaque_local(lx, wy, lz)
+                } else {
+                    Chunk::is_solid_world(wx, wy, wz)
+                }
+            },
+            |wx, wy, wz| {
+                if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
+                    return modified;
+                }
+                if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+                    return BlockType::Air;
+                }
+                let ncx = wx.div_euclid(CHUNK_SIZE as i32);
+                let ncz = wz.div_euclid(CHUNK_SIZE as i32);
+                let lx = wx.rem_euclid(CHUNK_SIZE as i32);
+                let lz = wz.rem_euclid(CHUNK_SIZE as i32);
+                if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
+                    if (lx as u32) < CHUNK_SIZE as u32 && (lz as u32) < CHUNK_SIZE as u32 {
+                        neighbor
+                            .chunk
+                            .get_block(lx as usize, wy as usize, lz as usize)
+                    } else {
+                        Chunk::generated_block(wx, wy, wz)
+                    }
+                } else {
+                    Chunk::generated_block(wx, wy, wz)
+                }
+            },
+        );
 
-        Self::create_gpu_buffers(device, &vertices, &indices)
+        Self::build_gpu_mesh(
+            device,
+            &meshes.vertices,
+            &meshes.indices,
+            &meshes.water_vertices,
+            &meshes.water_indices,
+        )
     }
     fn rebuild_chunk_mesh(&mut self, device: &wgpu::Device, cx: i32, cz: i32) {
         if let Some(loaded) = self.chunks.remove(&(cx, cz)) {
-            let (vertex_buffer, index_buffer, num_indices) = Self::upload_mesh(
+            let mesh = Self::upload_mesh(
                 device,
                 &loaded.chunk,
                 cx,
@@ -386,15 +578,8 @@ impl World {
                 &self.chunks,
                 &self.modified_blocks,
             );
-            self.chunks.insert(
-                (cx, cz),
-                LoadedChunk {
-                    chunk: loaded.chunk,
-                    vertex_buffer,
-                    index_buffer,
-                    num_indices,
-                },
-            );
+            self.chunks
+                .insert((cx, cz), LoadedChunk::with_mesh(loaded.chunk, mesh));
         }
     }
 
@@ -418,6 +603,13 @@ impl World {
             if ok {
                 self.total_blocks = self.total_blocks - old_count + loaded.chunk.solid_count;
                 self.modified_blocks.insert([wx, wy, wz], block);
+                if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
+                    self.modified_by_chunk
+                        .entry(coord)
+                        .or_default()
+                        .insert(key, block);
+                }
+                self.modified_snapshot = None;
                 if block.is_chest() {
                     self.chest_positions.insert([wx, wy, wz]);
                 } else {
@@ -436,6 +628,7 @@ impl World {
         };
 
         if changed {
+            self.schedule_fluid_neighborhood(wx, wy, wz);
             // Текущий чанк перестраиваем первым, соседей — по бюджету в update.
             self.pending_mesh_rebuilds.push(cx, cz);
             if lx == 0 {
@@ -539,24 +732,12 @@ impl World {
                 continue;
             }
 
-            let base_wx = res.cx * CHUNK_SIZE as i32;
-            let base_wz = res.cz * CHUNK_SIZE as i32;
-            let mut had_recent_edits = false;
-            for (&[wx, wy, wz], &block) in &self.modified_blocks {
-                let lx = wx - base_wx;
-                let lz = wz - base_wz;
-                if (lx as u32) < CHUNK_SIZE as u32
-                    && (wy as u32) < CHUNK_HEIGHT as u32
-                    && (lz as u32) < CHUNK_SIZE as u32
-                    && res
-                        .chunk
-                        .set_block(lx as usize, wy as usize, lz as usize, block)
-                {
-                    had_recent_edits = true;
-                }
-            }
+            let had_recent_edits = Self::apply_chunk_edits(
+                &mut res.chunk,
+                self.modified_by_chunk.get(&(res.cx, res.cz)),
+            );
 
-            let (vertex_buffer, index_buffer, num_indices) = if had_recent_edits {
+            let mesh = if had_recent_edits {
                 Self::upload_mesh(
                     device,
                     &res.chunk,
@@ -566,20 +747,19 @@ impl World {
                     &self.modified_blocks,
                 )
             } else {
-                Self::create_gpu_buffers(device, &res.vertices, &res.indices)
+                Self::build_gpu_mesh(
+                    device,
+                    &res.vertices,
+                    &res.indices,
+                    &res.water_vertices,
+                    &res.water_indices,
+                )
             };
 
             self.total_blocks += res.chunk.solid_count;
             add_chunk_torches(&res.chunk, res.cx, res.cz, &mut self.torch_positions);
-            self.chunks.insert(
-                (res.cx, res.cz),
-                LoadedChunk {
-                    chunk: res.chunk,
-                    vertex_buffer,
-                    index_buffer,
-                    num_indices,
-                },
-            );
+            self.chunks
+                .insert((res.cx, res.cz), LoadedChunk::with_mesh(res.chunk, mesh));
             newly_inserted.push((res.cx, res.cz));
         }
 
@@ -633,19 +813,8 @@ impl World {
                     break;
                 }
                 let mut chunk = Chunk::generate(*cx, *cz);
-                let base_wx = *cx * CHUNK_SIZE as i32;
-                let base_wz = *cz * CHUNK_SIZE as i32;
-                for (&[wx, wy, wz], &block) in &self.modified_blocks {
-                    let lx = wx - base_wx;
-                    let lz = wz - base_wz;
-                    if (lx as u32) < CHUNK_SIZE as u32
-                        && (wy as u32) < CHUNK_HEIGHT as u32
-                        && (lz as u32) < CHUNK_SIZE as u32
-                    {
-                        chunk.set_block(lx as usize, wy as usize, lz as usize, block);
-                    }
-                }
-                let (vertex_buffer, index_buffer, num_indices) = Self::upload_mesh(
+                Self::apply_chunk_edits(&mut chunk, self.modified_by_chunk.get(&(*cx, *cz)));
+                let mesh = Self::upload_mesh(
                     device,
                     &chunk,
                     *cx,
@@ -655,21 +824,14 @@ impl World {
                 );
                 self.total_blocks += chunk.solid_count;
                 add_chunk_torches(&chunk, *cx, *cz, &mut self.torch_positions);
-                self.chunks.insert(
-                    (*cx, *cz),
-                    LoadedChunk {
-                        chunk,
-                        vertex_buffer,
-                        index_buffer,
-                        num_indices,
-                    },
-                );
+                self.chunks
+                    .insert((*cx, *cz), LoadedChunk::with_mesh(chunk, mesh));
             }
             return;
         }
 
-        // Один снимок правок на кадр вместо клонирования всей карты под каждую задачу.
-        let snapshot = Arc::new(self.modified_blocks.clone());
+        // Кэшированный снимок правок: клонируется только после правок мира.
+        let snapshot = self.edits_snapshot();
         for (_, (cx, cz)) in missing {
             if self.in_flight.len() >= MAX_IN_FLIGHT_CHUNKS {
                 break;

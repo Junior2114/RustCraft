@@ -19,6 +19,20 @@ var<uniform> uniforms: Uniforms;
 var t_diffuse: texture_2d_array<f32>;
 @group(1) @binding(1)
 var s_diffuse: sampler;
+// Вертикальные анимационные полосы воды (32 кадра) и подводный оверлей.
+// Числовые значения совпадают с `TextureId::Water` (62) и `WaterFlow` (63).
+@group(1) @binding(2)
+var t_water_still: texture_2d<f32>;
+@group(1) @binding(3)
+var t_water_flow: texture_2d<f32>;
+@group(1) @binding(4)
+var t_water_overlay: texture_2d<f32>;
+@group(1) @binding(5)
+var s_water: sampler;
+
+const WATER_STILL_LAYER: u32 = 62u;
+const WATER_FLOW_LAYER: u32 = 63u;
+const WATER_FRAMES: f32 = 32.0;
 
 @group(2) @binding(0)
 var t_shadow: texture_depth_2d;
@@ -84,20 +98,51 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
     }
 
-    // Градиенты считаем от целых `tex_coords`, а не от `fract()`: иначе на
-    // швах жадных квадов производная скачет и мип выбирается неверно.
-    let uv_span = in.uv_rect.zw - in.uv_rect.xy;
-    let tiled_uv = in.uv_rect.xy + fract(in.tex_coords) * uv_span;
-    let ddx = dpdx(in.tex_coords) * uv_span;
-    let ddy = dpdy(in.tex_coords) * uv_span;
-    let tex_color = textureSampleGrad(
-        t_diffuse,
-        s_diffuse,
-        tiled_uv,
-        i32(in.tex_layer),
-        ddx,
-        ddy,
-    );
+    var tex_color: vec4<f32>;
+    if (in.tex_layer == WATER_STILL_LAYER || in.tex_layer == WATER_FLOW_LAYER) {
+        // 32 кадра по вертикали, ~10 кадров/с (2 игровых тика на кадр),
+        // как в анимации воды Minecraft. `tex_coords` уже повёрнуты мешером
+        // под направление течения; по вертикали анимация движется вниз (+v).
+        let frame = u32(floor(max(uniforms.lighting_params.z, 0.0) * 10.0)) % 32u;
+        let local = clamp(fract(in.tex_coords), vec2<f32>(0.0), vec2<f32>(0.9999));
+        let strip_uv = vec2<f32>(local.x, (f32(frame) + local.y) / WATER_FRAMES);
+        let dtex = dpdx(in.tex_coords);
+        let dtex_y = dpdy(in.tex_coords);
+        let ddx = vec2<f32>(dtex.x, dtex.y / WATER_FRAMES);
+        let ddy = vec2<f32>(dtex_y.x, dtex_y.y / WATER_FRAMES);
+        if (in.tex_layer == WATER_STILL_LAYER) {
+            tex_color = textureSampleGrad(
+                t_water_still,
+                s_water,
+                strip_uv,
+                ddx,
+                ddy,
+            );
+        } else {
+            tex_color = textureSampleGrad(
+                t_water_flow,
+                s_water,
+                strip_uv,
+                ddx,
+                ddy,
+            );
+        }
+    } else {
+        // Градиенты считаем от целых `tex_coords`, а не от `fract()`: иначе на
+        // швах жадных квадов производная скачет и мип выбирается неверно.
+        let uv_span = in.uv_rect.zw - in.uv_rect.xy;
+        let tiled_uv = in.uv_rect.xy + fract(in.tex_coords) * uv_span;
+        let ddx = dpdx(in.tex_coords) * uv_span;
+        let ddy = dpdy(in.tex_coords) * uv_span;
+        tex_color = textureSampleGrad(
+            t_diffuse,
+            s_diffuse,
+            tiled_uv,
+            i32(in.tex_layer),
+            ddx,
+            ddy,
+        );
+    }
     if (tex_color.a < 0.5) {
         discard;
     }

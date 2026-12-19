@@ -3,9 +3,109 @@ use crate::{block::BlockType, noise::TerrainNoise};
 
 const WORLD_NOISE: TerrainNoise = TerrainNoise::new(1337);
 
+/// Уровень моря: низменности ниже него превращаются в озёра и прибрежные воды.
+const SEA_LEVEL: i32 = 48;
+/// Радиус, на котором колонка считается берегом (песок вместо травы).
+const SHORE_MARGIN: i32 = 2;
+
+/// Параметры водного столбца: верхний блок воды и дно под ним.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct WaterColumn {
+    pub surface_y: i32,
+    pub bed_y: i32,
+}
+
 impl Chunk {
+    /// Параметры водного столбца по уже посчитанной базовой высоте рельефа.
+    ///
+    /// Вода детерминированно зависит только от мировых координат, поэтому
+    /// одинаково видна и при генерации чанка, и при проверке соседей меша, и
+    /// в физике/рейкасте для ещё не загруженных чанков.
+    fn water_column_from_height(wx: i32, wz: i32, target_h: f32) -> Option<WaterColumn> {
+        let h = target_h.round() as i32;
+        let fx = wx as f32;
+        let fz = wz as f32;
+        let mut best: Option<WaterColumn> = None;
+
+        let mut consider = |surface_y: i32, depth: i32| {
+            let surface_y = surface_y.clamp(2, CHUNK_HEIGHT as i32 - 2);
+            let depth = depth.clamp(1, 12);
+            let bed_y = (surface_y - depth).max(1);
+            if surface_y <= bed_y {
+                return;
+            }
+            let candidate = WaterColumn { surface_y, bed_y };
+            best = Some(match best {
+                Some(cur) if cur.surface_y >= candidate.surface_y => cur,
+                _ => candidate,
+            });
+        };
+
+        // 1. Моря и низменные озёра: всё, что ниже уровня моря, залито водой.
+        if h < SEA_LEVEL {
+            let depth = (3 + (SEA_LEVEL - h) / 6).clamp(3, 8);
+            consider(SEA_LEVEL, depth);
+        }
+
+        // 2. Реки: узкая извилистая полоса вокруг нулевой линии шума.
+        // Домен слегка искривлён вторым шумом, чтобы русло не было прямым.
+        let warp_x = WORLD_NOISE.perlin2d(fx * 0.021 + 91.0, fz * 0.021 - 37.0) * 18.0;
+        let warp_z = WORLD_NOISE.perlin2d(fx * 0.021 - 53.0, fz * 0.021 + 67.0) * 18.0;
+        let river = WORLD_NOISE
+            .perlin2d(
+                (fx + warp_x) * 0.0048 + 211.0,
+                (fz + warp_z) * 0.0048 - 97.0,
+            )
+            .abs();
+        let river_half_width =
+            0.040 + WORLD_NOISE.perlin2d(fx * 0.012 + 19.0, fz * 0.012 + 83.0) * 0.012;
+        if river < river_half_width && h > SEA_LEVEL {
+            let raw_level =
+                53.0 + WORLD_NOISE.perlin2d(fx * 0.0035 + 31.0, fz * 0.0035 + 57.0) * 20.0;
+            let surface_y = (raw_level.round() as i32).clamp(SEA_LEVEL, h - 1);
+            let depth = if river < river_half_width * 0.35 {
+                3
+            } else {
+                2
+            };
+            consider(surface_y, depth);
+        }
+
+        // 3. Озёра в котловинах: пятна шума, где вода лежит на пару блоков
+        // ниже окружающего рельефа. Чем ближе к центру пятна, тем глубже.
+        let lake = WORLD_NOISE.perlin2d(fx * 0.0085 + 123.4, fz * 0.0085 - 77.7);
+        if lake > 0.30 && h > SEA_LEVEL + 1 {
+            let surface_y = h - 2;
+            let depth = if lake > 0.46 {
+                4
+            } else if lake > 0.38 {
+                3
+            } else {
+                1
+            };
+            consider(surface_y, depth);
+        }
+
+        best
+    }
+
+    pub(super) fn water_column(wx: i32, wz: i32) -> Option<WaterColumn> {
+        let (target_h, _) = WORLD_NOISE.column_terrain_params(wx, wz);
+        Self::water_column_from_height(wx, wz, target_h)
+    }
+
+    /// Публичный запрос водного столбца для системы частиц/сохранений/тестов.
+    /// Возвращает `(surface_y, bed_y)`.
+    pub fn water_column_at(wx: i32, wz: i32) -> Option<(i32, i32)> {
+        Self::water_column(wx, wz).map(|w| (w.surface_y, w.bed_y))
+    }
+
+    /// Настоящая опорная высота рельефа (верх твёрдого блока), без воды.
     pub fn terrain_height(wx: i32, wz: i32) -> i32 {
         let (target_h, squash) = WORLD_NOISE.column_terrain_params(wx, wz);
+        if let Some(water) = Self::water_column_from_height(wx, wz, target_h) {
+            return water.bed_y;
+        }
         let max_y = (CHUNK_HEIGHT as i32 - 2).min((target_h as i32) + 18);
         for y in (1..=max_y).rev() {
             if WORLD_NOISE.is_solid_3d(wx, y, wz, target_h, squash) {
@@ -15,12 +115,92 @@ impl Chunk {
         1
     }
 
+    /// Точка спавна на суше рядом с началом координат.
+    pub fn spawn_point() -> (i32, i32, i32) {
+        for radius in 0..48i32 {
+            for dz in -radius..=radius {
+                for dx in -radius..=radius {
+                    if radius > 0 && dx.abs() != radius && dz.abs() != radius {
+                        continue;
+                    }
+                    if Self::water_column(dx, dz).is_some() {
+                        continue;
+                    }
+                    let top = Self::terrain_height(dx, dz);
+                    if top > 4 && !Self::is_sand_surface(dx, dz) {
+                        return (dx, top, dz);
+                    }
+                }
+            }
+        }
+        (0, Self::terrain_height(0, 0), 0)
+    }
+
     pub fn is_solid_world(wx: i32, wy: i32, wz: i32) -> bool {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return false;
         }
         let (target_h, squash) = WORLD_NOISE.column_terrain_params(wx, wz);
+        if let Some(water) = Self::water_column_from_height(wx, wz, target_h) {
+            // Вода и вырезанное над ней пространство не являются опорой,
+            // а дно водоёма всегда остаётся твёрдым.
+            if wy > water.bed_y {
+                return false;
+            }
+            if wy == water.bed_y {
+                return true;
+            }
+        }
         WORLD_NOISE.is_solid_3d(wx, wy, wz, target_h, squash)
+    }
+
+    pub fn is_water_world(wx: i32, wy: i32, wz: i32) -> bool {
+        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+            return false;
+        }
+        let (target_h, _) = WORLD_NOISE.column_terrain_params(wx, wz);
+        Self::water_column_from_height(wx, wz, target_h)
+            .is_some_and(|water| wy > water.bed_y && wy <= water.surface_y)
+    }
+
+    /// Блок сгенерированного мира для ещё не загруженного чанка.
+    pub fn generated_block(wx: i32, wy: i32, wz: i32) -> BlockType {
+        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+            return BlockType::Air;
+        }
+        let (target_h, squash) = WORLD_NOISE.column_terrain_params(wx, wz);
+        if let Some(water) = Self::water_column_from_height(wx, wz, target_h) {
+            if wy > water.surface_y {
+                return BlockType::Air;
+            }
+            if wy > water.bed_y {
+                return BlockType::Water;
+            }
+            if wy == water.bed_y {
+                return BlockType::Sand;
+            }
+            if !WORLD_NOISE.is_solid_3d(wx, wy, wz, target_h, squash) {
+                return BlockType::Air;
+            }
+            return if wy + 2 >= water.bed_y {
+                BlockType::Sand
+            } else {
+                BlockType::Stone
+            };
+        }
+        if !WORLD_NOISE.is_solid_3d(wx, wy, wz, target_h, squash) {
+            return BlockType::Air;
+        }
+        let above_solid = WORLD_NOISE.is_solid_3d(wx, wy + 1, wz, target_h, squash);
+        if above_solid {
+            BlockType::Stone
+        } else if Self::is_sand_surface(wx, wz) {
+            BlockType::Sand
+        } else if (34..=68).contains(&wy) {
+            BlockType::Grass
+        } else {
+            BlockType::Dirt
+        }
     }
 
     fn tree_hash(wx: i32, wz: i32) -> u32 {
@@ -40,10 +220,38 @@ impl Chunk {
         h ^ (h >> 16)
     }
 
+    /// Песчаные биомы/пляжи: пятна на поверхности, где верхние слои
+    /// состоят из песка вместо травы и земли.
+    fn is_sand_surface(wx: i32, wz: i32) -> bool {
+        let n = WORLD_NOISE.perlin2d(wx as f32 * 0.022 + 73.0, wz as f32 * 0.022 - 41.0);
+        n > 0.28
+    }
+
+    /// Материал блока на глубине `depth` от настоящей поверхности колонки.
+    ///
+    /// `depth == 0` — самый верхний твёрдый блок, `depth == 1..=3` — слой
+    /// земли/песка под ним. Всё, что отделено от поверхности пещерой или
+    /// навесом (`depth == u32::MAX`), остаётся камнем: трава и земля больше
+    /// не появляются на потолках и стенах пещер.
+    fn surface_block(wx: i32, wz: i32, top_y: i32, depth: u32, near_water: bool) -> BlockType {
+        if depth > 3 || !(31..=68).contains(&top_y) {
+            return BlockType::Stone;
+        }
+        if near_water || Self::is_sand_surface(wx, wz) {
+            return BlockType::Sand;
+        }
+        if depth == 0 && top_y >= 34 {
+            BlockType::Grass
+        } else {
+            BlockType::Dirt
+        }
+    }
+
     fn grass_hash(wx: i32, wz: i32) -> u32 {
         let mut h = (wx as u32).wrapping_mul(2246822519) ^ (wz as u32).wrapping_mul(3266489917);
         h = (h ^ (h >> 15)).wrapping_mul(668265263);
-        h ^ (h >> 13)
+        h = (h ^ (h >> 13)) ^ (h >> 16);
+        h
     }
 
     /// Плотность короткой травы: луга гуще, открытые каменистые участки реже.
@@ -79,6 +287,17 @@ impl Chunk {
                     continue;
                 }
                 if Self::is_tree_candidate(wx + dx, wz + dz) {
+                    return false;
+                }
+            }
+        }
+
+        if Self::is_sand_surface(wx, wz) || Self::water_column(wx, wz).is_some() {
+            return false;
+        }
+        for dz in -1..=1 {
+            for dx in -1..=1 {
+                if Self::water_column(wx + dx, wz + dz).is_some() {
                     return false;
                 }
             }
@@ -147,34 +366,93 @@ impl Chunk {
         let base_wx = cx * CHUNK_SIZE as i32;
         let base_wz = cz * CHUNK_SIZE as i32;
 
+        // Предвычисляем рельеф и воду для чанка с запасом по краям: это даёт
+        // песчаные пляжи на границах чанков без дополнительных запросов шума.
+        let margin = SHORE_MARGIN as usize;
+        let grid_w = CHUNK_SIZE + margin * 2;
+        let mut grid_params = vec![(0.0f32, 0.0f32); grid_w * grid_w];
+        let mut grid_water = vec![None; grid_w * grid_w];
+        for gz in 0..grid_w {
+            for gx in 0..grid_w {
+                let wx = base_wx + gx as i32 - SHORE_MARGIN;
+                let wz = base_wz + gz as i32 - SHORE_MARGIN;
+                let (target_h, squash) = WORLD_NOISE.column_terrain_params(wx, wz);
+                grid_params[gz * grid_w + gx] = (target_h, squash);
+                grid_water[gz * grid_w + gx] = Self::water_column_from_height(wx, wz, target_h);
+            }
+        }
+        let grid_index = |x: usize, z: usize| (z + margin) * grid_w + (x + margin);
+        let near_water = |x: usize, z: usize| -> bool {
+            let gx = x + margin;
+            let gz = z + margin;
+            for dz in 0..=margin * 2 {
+                for dx in 0..=margin * 2 {
+                    if grid_water[(gz + dz - margin) * grid_w + (gx + dx - margin)].is_some() {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
                 let wx = base_wx + x as i32;
                 let wz = base_wz + z as i32;
-                let (target_h, squash) = WORLD_NOISE.column_terrain_params(wx, wz);
+                let idx = grid_index(x, z);
+                let (target_h, squash) = grid_params[idx];
+
+                if let Some(water) = grid_water[idx] {
+                    // Дно водоёма: верхний слой песка, ниже — песок/камень
+                    // и обычные пещеры под ним. Всё выше дна до поверхности
+                    // воды заполняется водой, а склоны выше воды срезаются.
+                    let bed_y = water.bed_y.min(CHUNK_HEIGHT as i32 - 2).max(1);
+                    for y in 0..=bed_y {
+                        if y == bed_y {
+                            chunk.set_block(x, y as usize, z, BlockType::Sand);
+                        } else if WORLD_NOISE.is_solid_3d(wx, y, wz, target_h, squash) {
+                            let block = if y + 2 >= bed_y {
+                                BlockType::Sand
+                            } else {
+                                BlockType::Stone
+                            };
+                            chunk.set_block(x, y as usize, z, block);
+                        }
+                    }
+                    let surface_y = water.surface_y.min(CHUNK_HEIGHT as i32 - 1);
+                    for y in (bed_y + 1)..=surface_y {
+                        chunk.set_block(x, y as usize, z, BlockType::Water);
+                    }
+                    continue;
+                }
 
                 // Выше этой границы шум гарантированно даёт воздух (та же
                 // оценка используется в `terrain_height`), поэтому не крутим
                 // десятки пустых слоёв с шумом на каждый столбец чанка.
                 let max_y = (target_h as i32 + 18).min(CHUNK_HEIGHT as i32 - 2);
-                let mut air_above = 10u32;
+                let mut top_solid_y: Option<i32> = None;
+                // Глубина от верхнего твёрдого блока; u32::MAX означает, что
+                // между текущим блоком и поверхностью есть воздух (пещера).
+                let mut depth = u32::MAX;
+                let shore = near_water(x, z);
                 for y in (0..=max_y).rev() {
                     let wy = y;
                     if !WORLD_NOISE.is_solid_3d(wx, wy, wz, target_h, squash) {
-                        air_above += 1;
+                        depth = u32::MAX;
                         continue;
                     }
 
-                    let block = if air_above > 0 && (34..=68).contains(&wy) {
-                        BlockType::Grass
-                    } else if air_above > 0 && air_above <= 3 && (31..=68).contains(&wy) {
-                        BlockType::Dirt
+                    let block = if top_solid_y.is_none() {
+                        top_solid_y = Some(wy);
+                        depth = 0;
+                        Self::surface_block(wx, wz, wy, 0, shore)
                     } else {
-                        BlockType::Stone
+                        depth = depth.saturating_add(1);
+                        let top_y = top_solid_y.unwrap_or(wy);
+                        Self::surface_block(wx, wz, top_y, depth, shore)
                     };
 
                     chunk.set_block(x, y as usize, z, block);
-                    air_above = 0;
                 }
             }
         }
@@ -188,40 +466,41 @@ impl Chunk {
             rng
         };
 
-        // Угольная руда: 16 жил на чанк, высота Y = 5..78 (встречается и в скалах/пещерах, и в глубине)
-        for _ in 0..16 {
+        // Руды заметно реже, чем раньше: жил меньше и они компактнее.
+        // Угольная руда: 5 жил на чанк, высота Y = 5..78.
+        for _ in 0..5 {
             let sx = (next_u32() % 14) as i32;
             let sy = 5 + (next_u32() % 74) as i32;
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
-            chunk.generate_ore_vein(s, sx, sy, sz, 6, BlockType::CoalOre);
+            chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::CoalOre);
         }
 
-        // Железная руда: 12 жил на чанк, высота Y = 4..56
-        for _ in 0..12 {
+        // Железная руда: 3 жилы на чанк, высота Y = 4..56.
+        for _ in 0..3 {
             let sx = (next_u32() % 14) as i32;
             let sy = 4 + (next_u32() % 52) as i32;
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
-            chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::IronOre);
+            chunk.generate_ore_vein(s, sx, sy, sz, 3, BlockType::IronOre);
         }
 
-        // Золотая руда: 8 жил на чанк, высота Y = 3..33 (глубоко под землёй)
-        for _ in 0..8 {
+        // Золотая руда: 2 жилы на чанк, высота Y = 3..33.
+        for _ in 0..2 {
             let sx = (next_u32() % 14) as i32;
             let sy = 3 + (next_u32() % 30) as i32;
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
-            chunk.generate_ore_vein(s, sx, sy, sz, 5, BlockType::GoldOre);
+            chunk.generate_ore_vein(s, sx, sy, sz, 3, BlockType::GoldOre);
         }
 
-        // Алмазная руда: 5 жил на чанк, высота Y = 2..17 (самые глубокие слои)
-        for _ in 0..5 {
+        // Алмазная руда: 2 маленькие жилы на чанк, высота Y = 2..17.
+        for _ in 0..2 {
             let sx = (next_u32() % 14) as i32;
             let sy = 2 + (next_u32() % 15) as i32;
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
-            chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::DiamondOre);
+            chunk.generate_ore_vein(s, sx, sy, sz, 2, BlockType::DiamondOre);
         }
 
         // 3. Генерация дубов
@@ -469,5 +748,114 @@ mod tests {
         let a = Chunk::generate(3, -4);
         let b = Chunk::generate(3, -4);
         assert_eq!(a.blocks, b.blocks);
+    }
+
+    #[test]
+    fn generated_world_has_water_sand_and_dry_spawn() {
+        let mut water = 0usize;
+        let mut sand = 0usize;
+        let mut water_columns = 0usize;
+        for cx in -6..=6 {
+            for cz in -6..=6 {
+                let chunk = Chunk::generate(cx, cz);
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let mut has_water = false;
+                        for y in 0..CHUNK_HEIGHT {
+                            match chunk.get_block(x, y, z) {
+                                BlockType::Water => {
+                                    water += 1;
+                                    has_water = true;
+                                }
+                                BlockType::Sand => sand += 1,
+                                _ => {}
+                            }
+                        }
+                        if has_water {
+                            water_columns += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(water > 1000, "в природе не сгенерировалась вода: {water}");
+        assert!(sand > 1000, "в природе не сгенерировался песок: {sand}");
+        assert!(water_columns > 20);
+
+        // Вода должна опираться на дно: непосредственно под водой не воздух.
+        let water_chunk = Chunk::generate(0, 0);
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                for y in 1..CHUNK_HEIGHT {
+                    if water_chunk.get_block(x, y, z) == BlockType::Water
+                        && water_chunk.get_block(x, y - 1, z) != BlockType::Water
+                    {
+                        assert_ne!(
+                            water_chunk.get_block(x, y - 1, z),
+                            BlockType::Air,
+                            "вода висит над воздухом в ({x},{y},{z})"
+                        );
+                    }
+                }
+            }
+        }
+
+        let (sx, sy, sz) = Chunk::spawn_point();
+        assert_eq!(
+            Chunk::generated_block(sx, sy, sz),
+            BlockType::Grass,
+            "спавн не на траве: ({sx},{sy},{sz})"
+        );
+        assert!(
+            matches!(
+                Chunk::generated_block(sx, sy + 1, sz),
+                BlockType::Air | BlockType::ShortGrass
+            ),
+            "спавн засыпан"
+        );
+    }
+
+    #[test]
+    fn generated_world_contains_sea_river_and_lake_water() {
+        let mut sea = 0usize;
+        let mut elevated = 0usize;
+        let mut deep_elevated = 0usize;
+        for wz in (-96..=96).step_by(3) {
+            for wx in (-96..=96).step_by(3) {
+                let Some((surface, bed)) = Chunk::water_column_at(wx, wz) else {
+                    continue;
+                };
+                if surface <= SEA_LEVEL {
+                    sea += 1;
+                } else {
+                    elevated += 1;
+                    if surface - bed >= 4 {
+                        deep_elevated += 1;
+                    }
+                }
+            }
+        }
+        assert!(sea > 50, "не найдено море: {sea}");
+        assert!(
+            elevated > 20,
+            "не найдено рек и озёр выше уровня моря: {elevated}"
+        );
+        assert!(
+            deep_elevated > 0,
+            "не найдено глубоких озёр/русел: {deep_elevated}"
+        );
+    }
+
+    #[test]
+    fn water_and_solid_queries_agree() {
+        for (wx, wz) in [(0, 0), (17, -23), (-41, 62), (100, 100)] {
+            let (surface, bed) = match Chunk::water_column_at(wx, wz) {
+                Some(v) => v,
+                None => continue,
+            };
+            assert!(Chunk::is_water_world(wx, surface, wz));
+            assert!(Chunk::is_solid_world(wx, bed, wz));
+            assert!(!Chunk::is_solid_world(wx, surface, wz));
+        }
     }
 }

@@ -49,6 +49,7 @@ pub struct GameState {
     pub(super) mining_progress: f32,
     pub(super) grass_tick_timer: f32,
     pub(super) grass_tick_counter: u32,
+    pub(super) fluid_tick_timer: f32,
     pub(super) dig_particle_timer: f32,
     /// Таймер эмиссии искр от факелов и случайное состояние для неё.
     pub(super) torch_glow_timer: f32,
@@ -99,12 +100,16 @@ impl GameState {
                 saved.hunger,
             )
         } else {
-            let spawn_y = (Chunk::terrain_height(0, 0) + 1) as f32;
+            let (spawn_x, spawn_y, spawn_z) = Chunk::spawn_point();
             (
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
-                Vec3::new(0.5, spawn_y, 0.5),
+                Vec3::new(
+                    spawn_x as f32 + 0.5,
+                    spawn_y as f32 + 1.0,
+                    spawn_z as f32 + 0.5,
+                ),
                 -45.0_f32.to_radians(),
                 -20.0_f32.to_radians(),
                 0.32,
@@ -164,6 +169,7 @@ impl GameState {
             mining_progress: 0.0,
             grass_tick_timer: 0.0,
             grass_tick_counter: 0,
+            fluid_tick_timer: 0.0,
             dig_particle_timer: 0.0,
             torch_glow_timer: 0.0,
             torch_glow_seed: 0x1234_5678,

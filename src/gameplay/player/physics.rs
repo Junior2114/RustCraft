@@ -70,6 +70,27 @@ impl Player {
         false
     }
 
+    /// Находится ли объём игрока в воде (хотя бы одна клетка в воде).
+    fn touches_water(pos: Vec3, world: &World) -> bool {
+        let eps = 0.001;
+        let min_x = (pos.x - PLAYER_HALF_WIDTH + eps).floor() as i32;
+        let max_x = (pos.x + PLAYER_HALF_WIDTH - eps).floor() as i32;
+        let min_y = (pos.y + eps).floor() as i32;
+        let max_y = (pos.y + PLAYER_HEIGHT - eps).floor() as i32;
+        let min_z = (pos.z - PLAYER_HALF_WIDTH + eps).floor() as i32;
+        let max_z = (pos.z + PLAYER_HALF_WIDTH - eps).floor() as i32;
+        for bx in min_x..=max_x {
+            for by in min_y..=max_y {
+                for bz in min_z..=max_z {
+                    if world.get_block(bx, by, bz).is_water() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub fn update(
         &mut self,
         dt: f32,
@@ -140,6 +161,18 @@ impl Player {
         forward_input = (forward_input + self.touch_move[1]).clamp(-1.0, 1.0);
         strafe_input = (strafe_input + self.touch_move[0]).clamp(-1.0, 1.0);
         let jump_held = self.jump_pressed || self.touch_jump;
+        let in_water = game_mode != GameMode::Spectator
+            && !self.is_flying
+            && Self::touches_water(self.position, world);
+        self.in_water = in_water;
+        self.head_in_water = in_water
+            && world
+                .get_block(
+                    self.position.x.floor() as i32,
+                    (self.position.y + self.current_eye_height).floor() as i32,
+                    self.position.z.floor() as i32,
+                )
+                .is_water();
 
         let forward = self.camera.forward_flat();
         let right = self.camera.right();
@@ -227,7 +260,7 @@ impl Player {
             1.0
         };
 
-        let target_speed = if self.is_flying {
+        let mut target_speed = if self.is_flying {
             if self.is_sprinting {
                 18.5
             } else {
@@ -240,10 +273,16 @@ impl Player {
         } else {
             WALK_SPEED * path_speed_mult
         };
+        // В воде движение заметно медленнее, как в Minecraft.
+        if in_water {
+            target_speed *= 0.52;
+        }
         let target_vel = move_dir * target_speed;
 
         let accel = if self.is_flying {
             10.0
+        } else if in_water {
+            7.0
         } else if self.on_ground {
             18.0
         } else {
@@ -263,6 +302,22 @@ impl Player {
             }
             let target_vy = vertical_input * 8.2;
             self.velocity.y += (target_vy - self.velocity.y) * (10.0 * dt).min(1.0);
+        } else if in_water {
+            // Плавание: удержание прыжка поднимает вверх, без ввода игрок
+            // медленно погружается; падение гасится водой.
+            self.fall_distance = 0.0;
+            if jump_held {
+                self.velocity.y += 24.0 * dt;
+                if self.velocity.y > 3.2 {
+                    self.velocity.y = 3.2;
+                }
+            } else {
+                self.velocity.y -= GRAVITY * 0.28 * dt;
+                if self.velocity.y < -2.2 {
+                    self.velocity.y = -2.2;
+                }
+            }
+            self.velocity.y *= 1.0 - (2.2 * dt).min(1.0);
         } else {
             if jump_held && self.on_ground {
                 self.velocity.y = JUMP_SPEED;
@@ -273,6 +328,18 @@ impl Player {
                 }
             }
             self.velocity.y -= GRAVITY * dt;
+        }
+
+        // Течение воды подталкивает игрока (к перепаду/вдоль потока, а в
+        // падающем столбе — вниз). В стоячей воде вектор течения нулевой.
+        if in_water {
+            let current = world.water_current_at(self.position + Vec3::new(0.0, 0.5, 0.0));
+            if current != Vec3::ZERO {
+                self.velocity += current * 4.5 * dt;
+                if self.velocity.y < -3.5 {
+                    self.velocity.y = -3.5;
+                }
+            }
         }
 
         // Лазание по лестнице: прыжок или движение в стену поднимают игрока,
@@ -345,17 +412,17 @@ impl Player {
         if !Self::collides_with_world(next_y, world) {
             self.position.y = next_y.y;
             self.on_ground = false;
-            if !self.is_flying && self.position.y < prev_y {
+            if !self.is_flying && !in_water && self.position.y < prev_y {
                 self.fall_distance += prev_y - self.position.y;
             }
         } else {
             if self.velocity.y < 0.0 {
                 let fall = self.fall_distance;
                 self.on_ground = true;
-                if !was_on_ground && !self.is_flying && fall > 0.0 {
+                if !was_on_ground && !self.is_flying && !in_water && fall > 0.0 {
                     self.fall_impact = Some(fall);
                 }
-                if !was_on_ground && !self.is_flying && fall > 3.0 {
+                if !was_on_ground && !self.is_flying && !in_water && fall > 3.0 {
                     let dmg = (fall - 3.0).floor() as u8;
                     if self.damage(dmg, game_mode) {
                         self.update_hurt_camera(game_mode);

@@ -23,6 +23,30 @@ static APPLE_LEAVES_DEFS: [BlockDef; 6] = [
     apple_leaves("Дубовые листья с яблоками", TextureId::LeavesApple6),
 ];
 
+static WATER_DEF: BlockDef = BlockDef {
+    name: "Вода",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::Water),
+    is_opaque: false,
+    in_creative: true,
+    drop: None,
+};
+
+static FLOWING_WATER_DEF: BlockDef = BlockDef {
+    name: "Вода",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::Water),
+    is_opaque: false,
+    in_creative: false,
+    drop: None,
+};
+
 impl BlockType {
     pub const fn def(self) -> &'static BlockDef {
         match self {
@@ -734,6 +758,26 @@ impl BlockType {
                 in_creative: false,
                 drop: Some(Self::Ladder),
             },
+            Self::Sand => &BlockDef {
+                name: "Песок",
+                hardness: 0.5,
+                preferred_tool: Some(ToolKind::Shovel),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::Sand),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::Sand),
+            },
+            Self::Water => &WATER_DEF,
+            Self::Water1
+            | Self::Water2
+            | Self::Water3
+            | Self::Water4
+            | Self::Water5
+            | Self::Water6
+            | Self::Water7
+            | Self::WaterFalling => &FLOWING_WATER_DEF,
         }
     }
 }

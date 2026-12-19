@@ -1,4 +1,4 @@
-use super::{Chunk, CHUNK_HEIGHT, CHUNK_SIZE};
+use super::{Chunk, ChunkMeshes, CHUNK_HEIGHT, CHUNK_SIZE};
 use crate::{assets::TextureId, block::BlockType, cube::Vertex, mesh_builder::MeshBuilder};
 
 impl Chunk {
@@ -45,6 +45,40 @@ impl Chunk {
         ]);
     }
 
+    /// Квад воды: текстура берётся из анимационной полосы по `tex_layer`
+    /// (Water — стоячая, WaterFlow — текущая/падающая), `tex_coords` задают
+    /// тайлинг в мировых координатах и поворот направления течения.
+    fn emit_water_quad(
+        vertices: &mut Vec<Vertex>,
+        indices: &mut Vec<u32>,
+        face_idx: usize,
+        positions: [[f32; 3]; 4],
+        tex_coords: [[f32; 2]; 4],
+        tex_layer: u32,
+    ) {
+        let base_vertex = vertices.len() as u32;
+        for i in 0..4 {
+            vertices.push(Vertex {
+                position: positions[i],
+                tex_coords: tex_coords[i],
+                face_id: face_idx as u32,
+                tex_layer,
+                uv_rect: [0.0, 0.0, 1.0, 1.0],
+            });
+        }
+        indices.extend_from_slice(&[
+            base_vertex,
+            base_vertex + 1,
+            base_vertex + 2,
+            base_vertex + 2,
+            base_vertex + 3,
+            base_vertex,
+        ]);
+    }
+
+    /// Совместимая обёртка: возвращает объединённый меш (непрозрачные блоки
+    /// и вода в одном буфере). Игровой рендер использует `build_meshes`,
+    /// чтобы рисовать воду отдельным прозрачным проходом.
     pub fn build_mesh<F>(
         &self,
         chunk_x: i32,
@@ -54,12 +88,35 @@ impl Chunk {
     where
         F: Fn(i32, i32, i32) -> bool,
     {
+        let mut meshes =
+            self.build_meshes(chunk_x, chunk_z, is_world_solid, |_, _, _| BlockType::Air);
+        let base = meshes.vertices.len() as u32;
+        meshes.vertices.extend_from_slice(&meshes.water_vertices);
+        meshes
+            .indices
+            .extend(meshes.water_indices.iter().map(|idx| idx + base));
+        (meshes.vertices, meshes.indices)
+    }
+
+    pub fn build_meshes<F, B>(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+        is_world_opaque: F,
+        world_block: B,
+    ) -> ChunkMeshes
+    where
+        F: Fn(i32, i32, i32) -> bool,
+        B: Fn(i32, i32, i32) -> BlockType,
+    {
         if self.solid_count == 0 {
-            return (Vec::new(), Vec::new());
+            return ChunkMeshes::default();
         }
 
         let mut vertices = Vec::with_capacity(1024);
         let mut indices = Vec::with_capacity(1536);
+        let mut water_vertices = Vec::new();
+        let mut water_indices = Vec::new();
 
         let base_wx = chunk_x * CHUNK_SIZE as i32;
         let base_wz = chunk_z * CHUNK_SIZE as i32;
@@ -71,6 +128,7 @@ impl Chunk {
         let mut cross_blocks: Vec<(i32, i32, i32)> = Vec::new();
         let mut torch_blocks: Vec<(i32, i32, i32)> = Vec::new();
         let mut ladder_blocks: Vec<(i32, i32, i32)> = Vec::new();
+        let mut water_blocks: Vec<(i32, i32, i32)> = Vec::new();
 
         let check_neighbor = |lx: i32, ly: i32, lz: i32| -> bool {
             if (lx as u32) < CHUNK_SIZE as u32
@@ -83,7 +141,21 @@ impl Chunk {
             } else if ly >= CHUNK_HEIGHT as i32 {
                 false
             } else {
-                is_world_solid(base_wx + lx, ly, base_wz + lz)
+                is_world_opaque(base_wx + lx, ly, base_wz + lz)
+            }
+        };
+        // Точный тип блока-соседа (уровень воды, направление течения), в том
+        // числе за границей чанка — через переданный `world_block`.
+        let neighbor_block = |lx: i32, ly: i32, lz: i32| -> BlockType {
+            if (lx as u32) < CHUNK_SIZE as u32
+                && (ly as u32) < CHUNK_HEIGHT as u32
+                && (lz as u32) < CHUNK_SIZE as u32
+            {
+                self.get_block(lx as usize, ly as usize, lz as usize)
+            } else if ly < 0 || ly >= CHUNK_HEIGHT as i32 {
+                BlockType::Air
+            } else {
+                world_block(base_wx + lx, ly, base_wz + lz)
             }
         };
 
@@ -103,6 +175,8 @@ impl Chunk {
                                 torch_blocks.push((x as i32, y as i32, z as i32));
                             } else if block.is_ladder() {
                                 ladder_blocks.push((x as i32, y as i32, z as i32));
+                            } else if block.is_water() {
+                                water_blocks.push((x as i32, y as i32, z as i32));
                             }
                         }
                         if block != BlockType::Air
@@ -110,6 +184,7 @@ impl Chunk {
                             && !block.is_cross_plant()
                             && !block.is_chest()
                             && !block.is_ladder()
+                            && !block.is_water()
                             && !check_neighbor(x as i32, y as i32 + dy, z as i32)
                         {
                             mask[z * CHUNK_SIZE + x] = block;
@@ -207,6 +282,7 @@ impl Chunk {
                             && !block.is_cross_plant()
                             && !block.is_chest()
                             && !block.is_ladder()
+                            && !block.is_water()
                             && !check_neighbor(x as i32, y as i32, z as i32 + dz)
                         {
                             mask[y * CHUNK_SIZE + x] = block;
@@ -305,6 +381,7 @@ impl Chunk {
                             && !block.is_cross_plant()
                             && !block.is_chest()
                             && !block.is_ladder()
+                            && !block.is_water()
                             && !check_neighbor(x as i32 + dx, y as i32, z as i32)
                         {
                             mask[y * CHUNK_SIZE + z] = block;
@@ -413,7 +490,202 @@ impl Chunk {
             );
         }
 
-        (vertices, indices)
+        // 7. ВОДА: отдельный прозрачный меш с высотой поверхности по уровню.
+        // Верх источника — стоячая вода, течение/водопад — поток; UV
+        // поворачиваются так, чтобы анимация шла вдоль направления течения.
+        // Между водой и непрозрачным блоком, а также между двумя блоками
+        // воды с одинаковой/большей высотой грань не рисуется.
+        for (x, y, z) in water_blocks {
+            let block = self.get_block(x as usize, y as usize, z as usize);
+            let is_still = block == BlockType::Water;
+            let tex_layer = if is_still {
+                TextureId::Water.layer()
+            } else {
+                TextureId::WaterFlow.layer()
+            };
+            let height = block.water_surface_height();
+            let x0 = (base_wx + x) as f32;
+            let x1 = x0 + 1.0;
+            let y_bottom = y as f32;
+            let y_top = y_bottom + height;
+            let z0 = (base_wz + z) as f32;
+            let z1 = z0 + 1.0;
+
+            // Горизонтальное направление потока: к соседу с более низкой
+            // поверхностью (больший уровень) или к перепаду вниз.
+            let flow_dir = if is_still || block == BlockType::WaterFalling {
+                (0, 1)
+            } else {
+                let own_level = block.water_level().unwrap_or(7);
+                let mut best: Option<(u8, (i32, i32))> = None;
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let nb = neighbor_block(x + dx, y, z + dz);
+                    let candidate_level = if nb.is_water() {
+                        if nb == BlockType::WaterFalling {
+                            Some(8)
+                        } else {
+                            let level = nb.water_level().unwrap_or(7);
+                            (level > own_level).then_some(level)
+                        }
+                    } else if !nb.is_opaque() {
+                        let below_nb = neighbor_block(x + dx, y - 1, z + dz);
+                        (below_nb == BlockType::Air || below_nb == BlockType::ShortGrass)
+                            .then_some(8)
+                    } else {
+                        None
+                    };
+                    if let Some(level) = candidate_level {
+                        if best.is_none_or(|(cur, _)| level > cur) {
+                            best = Some((level, (dx, dz)));
+                        }
+                    }
+                }
+                best.map_or((0, 1), |(_, dir)| dir)
+            };
+            let flow_dir_f = (flow_dir.0 as f32, flow_dir.1 as f32);
+
+            // Верх (+Y): только если сверху не вода.
+            let above = neighbor_block(x, y + 1, z);
+            if !above.is_water() {
+                let tex_coords = if is_still {
+                    [[x0, z0], [x0, z1], [x1, z1], [x1, z0]]
+                } else {
+                    // Поворачиваем плоскость текстуры: +v вдоль направления
+                    // течения, +u — перпендикулярно.
+                    let map = |wx: f32, wz: f32| -> [f32; 2] {
+                        let s = -flow_dir_f.1 * wx + flow_dir_f.0 * wz;
+                        let t = flow_dir_f.0 * wx + flow_dir_f.1 * wz;
+                        [s, t]
+                    };
+                    [map(x0, z0), map(x0, z1), map(x1, z1), map(x1, z0)]
+                };
+                Self::emit_water_quad(
+                    &mut water_vertices,
+                    &mut water_indices,
+                    0,
+                    [
+                        [x0, y_top, z0],
+                        [x0, y_top, z1],
+                        [x1, y_top, z1],
+                        [x1, y_top, z0],
+                    ],
+                    tex_coords,
+                    tex_layer,
+                );
+            }
+
+            // Низ (-Y): только если снизу не вода и не непрозрачный блок.
+            let below = neighbor_block(x, y - 1, z);
+            if !below.is_water() && !below.is_opaque() {
+                Self::emit_water_quad(
+                    &mut water_vertices,
+                    &mut water_indices,
+                    1,
+                    [
+                        [x0, y_bottom, z1],
+                        [x0, y_bottom, z0],
+                        [x1, y_bottom, z0],
+                        [x1, y_bottom, z1],
+                    ],
+                    [[x0, z1], [x0, z0], [x1, z0], [x1, z1]],
+                    tex_layer,
+                );
+            }
+
+            // Боковые грани: 2=+Z, 3=-Z, 4=+X, 5=-X. Вертикальная v растёт
+            // вниз (минус мировая Y), поэтому анимация потока идёт вниз.
+            for (face_idx, dx, dz) in [(2usize, 0, 1), (3, 0, -1), (4, 1, 0), (5, -1, 0)] {
+                let nb = neighbor_block(x + dx, y, z + dz);
+                if nb.is_opaque() {
+                    continue;
+                }
+                let side_bottom = if nb.is_water() {
+                    let nh = nb.water_surface_height();
+                    if nh >= height {
+                        continue;
+                    }
+                    y_bottom + nh
+                } else {
+                    y_bottom
+                };
+                if side_bottom >= y_top - 1e-4 {
+                    continue;
+                }
+                let (positions, tex_coords) = match face_idx {
+                    2 => (
+                        [
+                            [x0, side_bottom, z1],
+                            [x1, side_bottom, z1],
+                            [x1, y_top, z1],
+                            [x0, y_top, z1],
+                        ],
+                        [
+                            [x0, -side_bottom],
+                            [x1, -side_bottom],
+                            [x1, -y_top],
+                            [x0, -y_top],
+                        ],
+                    ),
+                    3 => (
+                        [
+                            [x1, side_bottom, z0],
+                            [x0, side_bottom, z0],
+                            [x0, y_top, z0],
+                            [x1, y_top, z0],
+                        ],
+                        [
+                            [x1, -side_bottom],
+                            [x0, -side_bottom],
+                            [x0, -y_top],
+                            [x1, -y_top],
+                        ],
+                    ),
+                    4 => (
+                        [
+                            [x1, side_bottom, z1],
+                            [x1, side_bottom, z0],
+                            [x1, y_top, z0],
+                            [x1, y_top, z1],
+                        ],
+                        [
+                            [z1, -side_bottom],
+                            [z0, -side_bottom],
+                            [z0, -y_top],
+                            [z1, -y_top],
+                        ],
+                    ),
+                    _ => (
+                        [
+                            [x0, side_bottom, z0],
+                            [x0, side_bottom, z1],
+                            [x0, y_top, z1],
+                            [x0, y_top, z0],
+                        ],
+                        [
+                            [z0, -side_bottom],
+                            [z1, -side_bottom],
+                            [z1, -y_top],
+                            [z0, -y_top],
+                        ],
+                    ),
+                };
+                Self::emit_water_quad(
+                    &mut water_vertices,
+                    &mut water_indices,
+                    face_idx,
+                    positions,
+                    tex_coords,
+                    tex_layer,
+                );
+            }
+        }
+
+        ChunkMeshes {
+            vertices,
+            indices,
+            water_vertices,
+            water_indices,
+        }
     }
 
     /// Детерминированная высота растения (9..16 пикселей) по координатам.
@@ -630,6 +902,116 @@ mod tests {
             }
         }
         assert!(seen.len() > 1, "heights are all equal: {seen:?}");
+    }
+
+    #[test]
+    fn water_geometry_is_built_into_separate_transparent_mesh() {
+        let mut found = None;
+        'search: for cx in -4..=4 {
+            for cz in -4..=4 {
+                let chunk = Chunk::generate(cx, cz);
+                if chunk.blocks.iter().any(|b| b.is_water()) {
+                    found = Some((cx, cz, chunk));
+                    break 'search;
+                }
+            }
+        }
+        let (cx, cz, chunk) = found.expect("в сгенерированных чанках должна быть вода");
+        let meshes = chunk.build_meshes(cx, cz, |_, _, _| false, |_, _, _| BlockType::Air);
+        assert!(!meshes.water_vertices.is_empty());
+        assert_eq!(meshes.water_vertices.len() % 4, 0);
+        assert_eq!(meshes.water_indices.len() % 6, 0);
+        assert!(
+            !meshes.vertices.is_empty(),
+            "суша тоже должна попасть в меш"
+        );
+    }
+
+    #[test]
+    fn water_mesh_uses_level_height_and_flow_rotates_uv() {
+        use crate::world::chunk::{CHUNK_HEIGHT, CHUNK_SIZE, CHUNK_VOLUME};
+        let mut chunk = Chunk {
+            blocks: vec![BlockType::Air; CHUNK_VOLUME],
+            min_surface_y: 9,
+            max_surface_y: 11,
+            solid_count: 0,
+        };
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                chunk.set_block(x, 9, z, BlockType::Stone);
+            }
+        }
+        // Источник -> уровень 1 (течёт на восток к уровню 2) -> уровень 2.
+        chunk.set_block(4, 10, 5, BlockType::Water);
+        chunk.set_block(5, 10, 5, BlockType::Water1);
+        chunk.set_block(6, 10, 5, BlockType::Water2);
+        let meshes = chunk.build_meshes(0, 0, |_, _, _| false, |_, _, _| BlockType::Air);
+        let water = &meshes.water_vertices;
+
+        let source_top: Vec<_> = water
+            .iter()
+            .filter(|v| {
+                v.face_id == 0
+                    && (v.position[1] - (10.0 + 8.0 / 9.0)).abs() < 1e-4
+                    && (4.0..=5.0).contains(&v.position[0])
+                    && (5.0..=6.0).contains(&v.position[2])
+            })
+            .collect();
+        assert_eq!(source_top.len(), 4, "у источника должна быть верхняя грань");
+        assert!((source_top[0].position[1] - (10.0 + 8.0 / 9.0)).abs() < 1e-4);
+        assert!(source_top
+            .iter()
+            .all(|v| v.tex_layer == TextureId::Water.layer()));
+        assert!(source_top.iter().all(|v| v.face_id == 0));
+
+        let flow_top: Vec<_> = water
+            .iter()
+            .filter(|v| {
+                v.face_id == 0
+                    && (v.position[1] - (10.0 + 7.0 / 9.0)).abs() < 1e-4
+                    && (5.0..=6.0).contains(&v.position[0])
+                    && (5.0..=6.0).contains(&v.position[2])
+            })
+            .collect();
+        assert_eq!(
+            flow_top.len(),
+            4,
+            "у текущей воды должна быть верхняя грань"
+        );
+        assert!((flow_top[0].position[1] - (10.0 + 7.0 / 9.0)).abs() < 1e-4);
+        assert!(flow_top
+            .iter()
+            .all(|v| v.tex_layer == TextureId::WaterFlow.layer()));
+        // Направление потока на восток: v растёт вдоль +X, u вдоль +Z.
+        for v in &flow_top {
+            assert!((v.tex_coords[0] - v.position[2]).abs() < 1e-4);
+            assert!((v.tex_coords[1] - v.position[0]).abs() < 1e-4);
+        }
+
+        let level2_top: Vec<_> = water
+            .iter()
+            .filter(|v| {
+                v.face_id == 0
+                    && (v.position[1] - (10.0 + 6.0 / 9.0)).abs() < 1e-4
+                    && (6.0..=7.0).contains(&v.position[0])
+                    && (5.0..=6.0).contains(&v.position[2])
+            })
+            .collect();
+        assert!(!level2_top.is_empty());
+        assert!((level2_top[0].position[1] - (10.0 + 6.0 / 9.0)).abs() < 1e-4);
+        // Горизонтальные грани между разными уровнями не рисуются как полный куб:
+        // боковая грань уровня 1 над уровнем 2 поднимается только на разницу высот.
+        let lip = water.iter().find(|v| {
+            v.face_id == 4
+                && (v.position[0] - 6.0).abs() < 1e-4
+                && (v.position[2] - 6.0).abs() < 1e-4
+                && v.position[1] > 10.0
+                && v.position[1] < 11.0
+        });
+        if let Some(v) = lip {
+            assert!(v.position[1] >= 10.0 + 6.0 / 9.0 - 1e-4);
+        }
+        let _ = CHUNK_HEIGHT;
     }
 
     #[test]

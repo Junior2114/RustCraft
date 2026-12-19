@@ -163,9 +163,27 @@ impl DroppedItemSystem {
                 continue;
             }
 
-            item.vel.y -= 18.0 * dt;
-            item.vel.x *= (1.0 - 3.5 * dt).max(0.0);
-            item.vel.z *= (1.0 - 3.5 * dt).max(0.0);
+            let item_block = world.get_block(
+                item.pos.x.floor() as i32,
+                item.pos.y.floor() as i32,
+                item.pos.z.floor() as i32,
+            );
+            let in_water = item_block.is_water();
+            if in_water {
+                // Предметы в воде всплывают, тормозятся и плывут по течению.
+                item.vel.y += (0.8 - item.vel.y) * (4.0 * dt).min(1.0);
+                let current = world.water_current_at(item.pos);
+                if current != Vec3::ZERO {
+                    item.vel += current * 4.0 * dt;
+                }
+                let drag = (1.0 - 4.5 * dt).max(0.0);
+                item.vel.x *= drag;
+                item.vel.z *= drag;
+            } else {
+                item.vel.y -= 18.0 * dt;
+                item.vel.x *= (1.0 - 3.5 * dt).max(0.0);
+                item.vel.z *= (1.0 - 3.5 * dt).max(0.0);
+            }
 
             // Ось X с учётом полуширины хитбокса
             let next_x = Vec3::new(item.pos.x + item.vel.x * dt, item.pos.y, item.pos.z);

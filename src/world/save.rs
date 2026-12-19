@@ -1,6 +1,7 @@
 use crate::{
     block::BlockType,
     chest::ChestState,
+    chunk::CHUNK_HEIGHT,
     furnace::FurnaceState,
     items::{Hotbar, ItemStack},
     player::{GameMode, DEFAULT_MAX_HEALTH, DEFAULT_MAX_HUNGER},
@@ -9,7 +10,7 @@ use glam::Vec3;
 use std::{
     collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{mpsc, OnceLock},
 };
@@ -45,6 +46,18 @@ const MAGIC_WORLD: &[u8; 8] = b"RCRAFT06";
 
 const MAGIC_SETTINGS_V1: &[u8; 8] = b"RCSETT01";
 const MAGIC_SETTINGS: &[u8; 8] = b"RCSETT02";
+
+/// Верхний предел размера файлов сохранения. Защищает от чтения
+/// многогигабайтных/подменённых файлов в память и от OOM при загрузке.
+const MAX_WORLD_SAVE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SETTINGS_BYTES: usize = 4 * 1024;
+/// Максимальная координата игрока в сохранении (как мировой барьер MC).
+/// Ограничивает точность f32 и исключает переполнения при расчёте чанков.
+const MAX_WORLD_COORD: f32 = 30_000_000.0;
+/// Верхняя граница таймеров печи из файла (сек). Нормальные значения
+/// намного меньше (максимум топлива — 80 с), защищает от «вечной» печи.
+const MAX_SAVED_TIMER_SECS: f32 = 600.0;
+const MAX_SECTION_INITIAL_CAPACITY: usize = 4096;
 
 /// Минимальный размер записи в таблицах сохранения — используется для
 /// проверки счётчиков до выделения памяти под `HashMap`.
@@ -333,6 +346,9 @@ fn write_world_file(buf: &[u8], target: &Path, backup: &Path) {
         let _ = fs::remove_file(&tmp_file);
         return;
     }
+    // Сохраняем временный файл на диск до атомарной замены, чтобы после
+    // внезапного выключения не подхватить пустой/частичный world.dat.
+    let _ = file.sync_all();
     drop(file);
 
     // Резервная копия предыдущего состояния перед заменой.
@@ -348,49 +364,61 @@ fn write_world_file(buf: &[u8], target: &Path, backup: &Path) {
 /// поставленных в очередь автосохранений, поэтому новое состояние не будет
 /// перезаписано более старым.
 pub fn save_world(data: &WorldSaveData<'_>) {
-    let bytes = encode_world(data);
-    let target = save_path();
-    let backup = backup_path();
     if let Some(tx) = save_worker() {
         let (done_tx, done_rx) = mpsc::sync_channel(1);
-        if tx
-            .send(SaveJob::Write {
-                bytes,
-                target,
-                backup,
-                done: Some(done_tx),
-            })
-            .is_ok()
-        {
-            let _ = done_rx.recv();
+        let job = SaveJob::Write {
+            bytes: encode_world(data),
+            target: save_path(),
+            backup: backup_path(),
+            done: Some(done_tx),
+        };
+        match tx.send(job) {
+            Ok(()) => {
+                let _ = done_rx.recv();
+                return;
+            }
+            Err(err) => {
+                // Поток записи завершился — пишем синхронно без повторной
+                // сериализации и без потери данных.
+                let SaveJob::Write {
+                    bytes,
+                    target,
+                    backup,
+                    ..
+                } = err.0;
+                write_world_file(&bytes, &target, &backup);
+                return;
+            }
         }
-        return;
     }
-    let bytes = encode_world(data);
-    write_world_file(&bytes, &target, &backup);
+    write_world_file(&encode_world(data), &save_path(), &backup_path());
 }
 
 /// Неблокирующее сохранение для периодического автосейва: сериализация
 /// занимает микросекунды, а запись и резервная копия уходят в фоновый поток.
 pub fn save_world_async(data: &WorldSaveData<'_>) {
-    let bytes = encode_world(data);
-    let target = save_path();
-    let backup = backup_path();
     if let Some(tx) = save_worker() {
-        if tx
-            .send(SaveJob::Write {
-                bytes,
-                target,
-                backup,
-                done: None,
-            })
-            .is_ok()
-        {
-            return;
+        let job = SaveJob::Write {
+            bytes: encode_world(data),
+            target: save_path(),
+            backup: backup_path(),
+            done: None,
+        };
+        match tx.send(job) {
+            Ok(()) => return,
+            Err(err) => {
+                let SaveJob::Write {
+                    bytes,
+                    target,
+                    backup,
+                    ..
+                } = err.0;
+                write_world_file(&bytes, &target, &backup);
+                return;
+            }
         }
     }
-    let bytes = encode_world(data);
-    write_world_file(&bytes, &save_path(), &backup_path());
+    write_world_file(&encode_world(data), &save_path(), &backup_path());
 }
 
 /// Переносит временный файл на место цели. На Unix `rename` атомарен и
@@ -414,9 +442,14 @@ fn backup_path() -> PathBuf {
 }
 
 pub fn load_world() -> Option<SavedWorld> {
-    let primary = read_save_file(&save_path());
-    let backup = read_save_file(&backup_path());
-    load_world_from(primary, backup)
+    // Резервную копию читаем только если основной файл отсутствует или битый:
+    // это экономит диск и память при обычном запуске.
+    if let Some(data) = read_save_file(&save_path()) {
+        if let Some(world) = load_world_from(Some(data), None) {
+            return Some(world);
+        }
+    }
+    load_world_from(None, read_save_file(&backup_path()))
 }
 
 /// Пробует основной файл, и только если его не удалось разобрать —
@@ -428,7 +461,26 @@ fn load_world_from(primary: Option<Vec<u8>>, backup: Option<Vec<u8>>) -> Option<
 }
 
 fn read_save_file(path: &Path) -> Option<Vec<u8>> {
-    fs::read(path).ok()
+    read_limited(path, MAX_WORLD_SAVE_BYTES)
+}
+
+/// Читает файл целиком, но не больше `limit` байт. Размер проверяется и по
+/// метаданным, и по фактически прочитанным байтам (защита от гонки/спецфайлов).
+fn read_limited(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    let mut file = fs::File::open(path).ok()?;
+    let declared = file.metadata().ok()?.len();
+    if declared > limit as u64 {
+        return None;
+    }
+    let mut data = Vec::with_capacity(declared as usize);
+    Read::by_ref(&mut file)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut data)
+        .ok()?;
+    if data.len() > limit {
+        return None;
+    }
+    Some(data)
 }
 
 fn parse_world(data: &[u8]) -> Option<SavedWorld> {
@@ -457,6 +509,16 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         return None;
     }
     let time_of_day = time_of_day.rem_euclid(1.0);
+    // Нормализуем координаты и углы: битый/враждебный файл не должен
+    // приводить к огромным координатам, потере точности f32 и NaN-камере.
+    let player_pos = Vec3::new(
+        player_pos.x.clamp(-MAX_WORLD_COORD, MAX_WORLD_COORD),
+        player_pos.y.clamp(-MAX_WORLD_COORD, MAX_WORLD_COORD),
+        player_pos.z.clamp(-MAX_WORLD_COORD, MAX_WORLD_COORD),
+    );
+    let yaw = yaw.rem_euclid(std::f32::consts::TAU);
+    let max_pitch = 89.0_f32.to_radians();
+    let pitch = pitch.clamp(-max_pitch, max_pitch);
 
     let game_mode = match r.read_u8()? {
         1 => GameMode::Creative,
@@ -495,12 +557,17 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     if block_count > r.remaining() / MODIFIED_BLOCK_BYTES {
         return None;
     }
-    let mut modified_blocks = HashMap::with_capacity(block_count);
+    // Не резервируем память под весь счётчик: файл может состоять из
+    // дубликатов одного ключа и раздувать HashMap.
+    let mut modified_blocks = HashMap::with_capacity(block_count.min(MAX_SECTION_INITIAL_CAPACITY));
     for _ in 0..block_count {
         let x = r.read_i32()?;
         let y = r.read_i32()?;
         let z = r.read_i32()?;
         let block_id = r.read_u8()?;
+        if (y as u32) >= CHUNK_HEIGHT as u32 {
+            continue;
+        }
         if let Some(block) = BlockType::from_u8(block_id) {
             modified_blocks.insert([x, y, z], block);
         }
@@ -512,7 +579,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         if furnace_count > r.remaining() / FURNACE_ENTRY_BYTES {
             return None;
         }
-        furnaces.reserve(furnace_count);
+        furnaces.reserve(furnace_count.min(MAX_SECTION_INITIAL_CAPACITY));
         for _ in 0..furnace_count {
             let x = r.read_i32()?;
             let y = r.read_i32()?;
@@ -520,9 +587,14 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
             let input = r.read_slot_v2()?;
             let fuel = r.read_slot_v2()?;
             let output = r.read_slot_v2()?;
-            let burn_time = read_non_negative_f32(&mut r)?;
-            let max_burn_time = read_non_negative_f32(&mut r)?;
-            let cook_time = read_non_negative_f32(&mut r)?;
+            let raw_burn_time = read_non_negative_f32(&mut r)?;
+            let raw_max_burn_time = read_non_negative_f32(&mut r)?;
+            let cook_time = read_non_negative_f32(&mut r)?.min(MAX_SAVED_TIMER_SECS);
+            let max_burn_time = raw_max_burn_time.min(MAX_SAVED_TIMER_SECS);
+            let burn_time = raw_burn_time.min(MAX_SAVED_TIMER_SECS).min(max_burn_time);
+            if (y as u32) >= CHUNK_HEIGHT as u32 {
+                continue;
+            }
             furnaces.insert(
                 [x, y, z],
                 FurnaceState {
@@ -543,7 +615,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         if chest_count > r.remaining() / CHEST_ENTRY_BYTES {
             return None;
         }
-        chests.reserve(chest_count);
+        chests.reserve(chest_count.min(MAX_SECTION_INITIAL_CAPACITY));
         for _ in 0..chest_count {
             let x = r.read_i32()?;
             let y = r.read_i32()?;
@@ -551,6 +623,9 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
             let mut chest = ChestState::default();
             for slot in &mut chest.slots {
                 *slot = r.read_slot_v2()?;
+            }
+            if (y as u32) >= CHUNK_HEIGHT as u32 {
+                continue;
             }
             chests.insert([x, y, z], chest);
         }
@@ -628,7 +703,7 @@ pub fn save_settings(settings: &GameSettings) {
 }
 
 pub fn load_settings() -> GameSettings {
-    let Ok(data) = fs::read(settings_path()) else {
+    let Some(data) = read_limited(&settings_path(), MAX_SETTINGS_BYTES) else {
         return GameSettings::default();
     };
     parse_settings(&data)
@@ -1029,5 +1104,73 @@ mod tests {
         assert_eq!(loaded.health, 13);
         assert!(load_world_from(Some(corrupt), None).is_none());
         assert!(load_world_from(None, Some(valid)).is_some());
+    }
+
+    #[test]
+    fn oversized_files_are_not_loaded() {
+        let path = std::env::temp_dir().join(format!(
+            "rustcraft_limit_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        fs::write(&path, vec![0u8; 64]).unwrap();
+        assert!(read_limited(&path, 64).is_some());
+        assert!(read_limited(&path, 63).is_none());
+        assert!(read_limited(&path, 1024).is_some());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn hostile_coords_and_furnace_timers_are_clamped() {
+        let hotbar = Hotbar::default();
+        let modified = HashMap::from([
+            ([1, 2, 3], BlockType::Torch),
+            ([7, CHUNK_HEIGHT as i32 + 5, 7], BlockType::Stone),
+        ]);
+        let mut furnaces = HashMap::new();
+        furnaces.insert(
+            [4, 5, 6],
+            FurnaceState {
+                input: None,
+                fuel: None,
+                output: None,
+                burn_time: f32::MAX,
+                max_burn_time: f32::MAX,
+                cook_time: f32::MAX,
+            },
+        );
+        furnaces.insert([10, CHUNK_HEIGHT as i32 + 1, 10], FurnaceState::default());
+        let mut chests = HashMap::new();
+        chests.insert([9, CHUNK_HEIGHT as i32 + 2, 9], ChestState::default());
+        let mut data = empty_world_data(&hotbar, &modified, &furnaces, &chests);
+        data.player_pos = Vec3::new(f32::MAX, -f32::MAX, 123_456_789.0);
+
+        let bytes = encode_world(&data);
+        let loaded = parse_world(&bytes).expect("сохранение должно читаться");
+        assert!(loaded.player_pos.x <= MAX_WORLD_COORD);
+        assert!(loaded.player_pos.y >= -MAX_WORLD_COORD);
+        assert!(loaded.player_pos.z <= MAX_WORLD_COORD);
+        assert!(!(loaded.yaw < 0.0 || loaded.yaw >= std::f32::consts::TAU));
+        assert!(loaded.pitch.abs() <= 89.0_f32.to_radians() + 1e-4);
+
+        let furnace = loaded.furnaces.get(&[4, 5, 6]).expect("печь потеряна");
+        assert!(furnace.burn_time <= MAX_SAVED_TIMER_SECS);
+        assert!(furnace.max_burn_time <= MAX_SAVED_TIMER_SECS);
+        assert!(furnace.cook_time <= MAX_SAVED_TIMER_SECS);
+        assert!(furnace.burn_time <= furnace.max_burn_time);
+        assert!(!loaded
+            .furnaces
+            .contains_key(&[10, CHUNK_HEIGHT as i32 + 1, 10]));
+        assert!(!loaded.chests.contains_key(&[9, CHUNK_HEIGHT as i32 + 2, 9]));
+        assert_eq!(
+            loaded.modified_blocks.get(&[1, 2, 3]),
+            Some(&BlockType::Torch)
+        );
+        assert!(!loaded
+            .modified_blocks
+            .contains_key(&[7, CHUNK_HEIGHT as i32 + 5, 7]));
     }
 }

@@ -73,6 +73,8 @@ pub struct CameraUniformParams<'a> {
     pub break_state: [f32; 4],
     pub brightness: f32,
     pub sky_exposure: f32,
+    /// Секунды с запуска: используется для анимации воды.
+    pub elapsed_time: f32,
     pub point_lights: &'a PointLightSet,
 }
 
@@ -228,6 +230,7 @@ impl Camera {
             break_state,
             brightness,
             sky_exposure,
+            elapsed_time,
             point_lights,
         } = params;
         let max_dist = (render_distance as f32) * 16.0;
@@ -263,7 +266,12 @@ impl Camera {
             ],
             sun_dir: [sun_dir.x, sun_dir.y, sun_dir.z, daylight],
             break_state,
-            lighting_params: [sky_exposure.clamp(0.0, 1.0), emissive_count, 0.0, 0.0],
+            lighting_params: [
+                sky_exposure.clamp(0.0, 1.0),
+                emissive_count,
+                elapsed_time,
+                0.0,
+            ],
             light_positions,
             light_colors,
             light_params: [light_count, 0.0, 0.0, 0.0],

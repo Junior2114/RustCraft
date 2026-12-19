@@ -90,6 +90,8 @@ impl Frustum {
 
 pub struct Renderer {
     render_pipeline: wgpu::RenderPipeline,
+    water_pipeline: wgpu::RenderPipeline,
+    water_overlay_pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
 
@@ -272,6 +274,19 @@ impl Renderer {
             &texture_bind_group_layout,
             &shadow_sample_bind_group_layout,
         );
+        let water_pipeline = pipelines::create_water_pipeline(
+            device,
+            surface_format,
+            &uniform_bind_group_layout,
+            &texture_bind_group_layout,
+            &shadow_sample_bind_group_layout,
+        );
+        let water_overlay_pipeline = pipelines::create_water_overlay_pipeline(
+            device,
+            surface_format,
+            &uniform_bind_group_layout,
+            &texture_bind_group_layout,
+        );
         let shadow_pipeline =
             pipelines::create_shadow_pipeline(device, &shadow_light_bind_group_layout);
         let sky_pipeline =
@@ -333,6 +348,8 @@ impl Renderer {
 
         Self {
             render_pipeline,
+            water_pipeline,
+            water_overlay_pipeline,
             shadow_pipeline,
             sky_pipeline,
             uniform_buffer,
@@ -702,6 +719,30 @@ impl Renderer {
                 render_pass.draw_indexed(0..game.particles.num_indices, 0, 0..1);
             }
 
+            // Прозрачный проход воды поверх всей непрозрачной геометрии.
+            render_pass.set_pipeline(&self.water_pipeline);
+            for (&(cx, cz), loaded) in &game.world.chunks {
+                if loaded.water_num_indices == 0 {
+                    continue;
+                }
+                let min = Vec3::new(
+                    cx as f32 * CHUNK_SIZE as f32,
+                    0.0,
+                    cz as f32 * CHUNK_SIZE as f32,
+                );
+                let max =
+                    min + Vec3::new(CHUNK_SIZE as f32, CHUNK_HEIGHT as f32, CHUNK_SIZE as f32);
+                if !frustum.intersects_aabb(min, max) {
+                    continue;
+                }
+                render_pass.set_vertex_buffer(0, loaded.water_vertex_buffer.slice(..));
+                render_pass.set_index_buffer(
+                    loaded.water_index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                render_pass.draw_indexed(0..loaded.water_num_indices, 0, 0..1);
+            }
+
             let outline_indices = self.outline_num_indices.get();
             if outline_indices > 0 {
                 render_pass.set_vertex_buffer(0, self.outline_vertex_buffer.slice(..));
@@ -751,6 +792,30 @@ impl Renderer {
                 wgpu::IndexFormat::Uint32,
             );
             hand_pass.draw_indexed(0..game.hand_model.num_indices.get(), 0, 0..1);
+        }
+
+        // 4. UNDERWATER OVERLAY PASS
+        if game.player.head_in_water {
+            let mut overlay_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Underwater Overlay Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+            overlay_pass.set_pipeline(&self.water_overlay_pipeline);
+            overlay_pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+            overlay_pass.set_bind_group(1, &self.diffuse_texture.bind_group, &[]);
+            overlay_pass.draw(0..3, 0..1);
         }
     }
 
