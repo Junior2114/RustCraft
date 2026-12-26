@@ -21,14 +21,22 @@ const SHAPELESS_RECIPES: &[ShapelessRecipe] = &[
         ingredients: &[BlockType::BirchLog],
         result: (BlockType::BirchPlanks, 4),
     },
+    ShapelessRecipe {
+        ingredients: &[BlockType::SpruceLog],
+        result: (BlockType::SprucePlanks, 4),
+    },
 ];
 
 /// Доски любой породы взаимозаменяемы в рецептах (как тег `#planks` в Minecraft).
 #[inline]
 fn same_ingredient(a: BlockType, b: BlockType) -> bool {
-    a == b
-        || (matches!(a, BlockType::OakPlanks | BlockType::BirchPlanks)
-            && matches!(b, BlockType::OakPlanks | BlockType::BirchPlanks))
+    let is_planks = |b: BlockType| {
+        matches!(
+            b,
+            BlockType::OakPlanks | BlockType::BirchPlanks | BlockType::SprucePlanks
+        )
+    };
+    a == b || (is_planks(a) && is_planks(b))
 }
 
 const SHAPED_RECIPES: &[ShapedRecipe] = &[

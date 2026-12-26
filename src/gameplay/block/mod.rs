@@ -226,6 +226,12 @@ pub enum BlockType {
     CowSpawnEgg = 95,
     /// Яйцо спавна курицы.
     ChickenSpawnEgg = 96,
+    /// Еловое бревно: растёт в тайге.
+    SpruceLog = 97,
+    /// Еловые листья.
+    SpruceLeaves = 98,
+    /// Еловые доски: крафтятся из елового бревна.
+    SprucePlanks = 99,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -270,7 +276,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 59] = [
+    pub const ALL: [BlockType; 62] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -330,6 +336,9 @@ impl BlockType {
         Self::SheepSpawnEgg,
         Self::CowSpawnEgg,
         Self::ChickenSpawnEgg,
+        Self::SpruceLog,
+        Self::SpruceLeaves,
+        Self::SprucePlanks,
     ];
 
     /// Течущие варианты воды по уровню 1..7.
@@ -444,6 +453,9 @@ impl BlockType {
             94 => Some(Self::SheepSpawnEgg),
             95 => Some(Self::CowSpawnEgg),
             96 => Some(Self::ChickenSpawnEgg),
+            97 => Some(Self::SpruceLog),
+            98 => Some(Self::SpruceLeaves),
+            99 => Some(Self::SprucePlanks),
             _ => None,
         }
     }
@@ -461,7 +473,10 @@ impl BlockType {
             | Self::Leaves
             | Self::BirchPlanks
             | Self::BirchLog
-            | Self::BirchLeaves => Some(CreativeCategory::Blocks),
+            | Self::BirchLeaves
+            | Self::SprucePlanks
+            | Self::SpruceLog
+            | Self::SpruceLeaves => Some(CreativeCategory::Blocks),
             Self::CoalOre
             | Self::IronOre
             | Self::GoldOre
@@ -568,10 +583,10 @@ impl BlockType {
         )
     }
 
-    /// Бревно дерева (дуб или берёза).
+    /// Бревно дерева (дуб, берёза или ель).
     #[inline]
     pub const fn is_log(self) -> bool {
-        matches!(self, Self::OakLog | Self::BirchLog)
+        matches!(self, Self::OakLog | Self::BirchLog | Self::SpruceLog)
     }
 
     /// Рудный блок, который подсвечивается в режиме срубки.
@@ -664,6 +679,12 @@ impl BlockType {
     #[inline]
     pub const fn is_birch_leaves(self) -> bool {
         matches!(self, Self::BirchLeaves) || self.is_birch_apple_leaves()
+    }
+
+    /// Еловая листва.
+    #[inline]
+    pub const fn is_spruce_leaves(self) -> bool {
+        matches!(self, Self::SpruceLeaves)
     }
 
     /// Сколько яблок висит на листве (1..4), если это листва с яблоками.
@@ -1353,7 +1374,10 @@ mod tests {
         assert_eq!(BlockType::from_u8(94), Some(BlockType::SheepSpawnEgg));
         assert_eq!(BlockType::from_u8(95), Some(BlockType::CowSpawnEgg));
         assert_eq!(BlockType::from_u8(96), Some(BlockType::ChickenSpawnEgg));
-        assert_eq!(BlockType::from_u8(97), None);
+        assert_eq!(BlockType::from_u8(97), Some(BlockType::SpruceLog));
+        assert_eq!(BlockType::from_u8(98), Some(BlockType::SpruceLeaves));
+        assert_eq!(BlockType::from_u8(99), Some(BlockType::SprucePlanks));
+        assert_eq!(BlockType::from_u8(100), None);
         assert!(BlockType::SheepSpawnEgg.is_spawn_egg());
         assert!(BlockType::CowSpawnEgg.is_spawn_egg());
         assert!(BlockType::ChickenSpawnEgg.is_spawn_egg());

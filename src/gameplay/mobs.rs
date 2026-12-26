@@ -1,7 +1,6 @@
-use crate::{
-    assets::TextureId, block::BlockType, cube::Vertex, mesh_builder::MeshBuilder, world::World,
-};
-use glam::{Mat4, Vec3};
+use super::mob_models::{append_chicken, append_cow, append_sheep};
+use crate::{block::BlockType, cube::Vertex, world::World};
+use glam::Vec3;
 use wgpu::util::DeviceExt;
 
 const MAX_MOBS: usize = if cfg!(target_os = "android") { 32 } else { 64 };
@@ -9,8 +8,14 @@ const MAX_MOBS: usize = if cfg!(target_os = "android") { 32 } else { 64 };
 const MAX_MOB_QUADS: usize = MAX_MOBS * 96;
 /// Сколько мобов стараемся держать рядом с игроком.
 const NEARBY_MOBS_TARGET: usize = 16;
+/// Гравитация в блоках/с² (как в Minecraft: 0.08 блока за тик²).
+const GRAVITY: f32 = 32.0;
 /// Скорость прыжка: хватает, чтобы запрыгнуть на 1 блок.
-const JUMP_SPEED: f32 = 6.8;
+const JUMP_SPEED: f32 = 8.5;
+/// Высота шага мобов, как в Minecraft (0.6 блока).
+const STEP_HEIGHT: f32 = 0.6;
+/// Падение курицы медленное, как в Minecraft.
+const CHICKEN_FALL_SPEED: f32 = -3.0;
 
 /// Виды мобов.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -33,6 +38,8 @@ impl MobKind {
         }
     }
 
+    /// Половина ширины хитбокса (ванильные размеры: овца и корова 0.9,
+    /// курица 0.4).
     #[inline]
     const fn half_width(self) -> f32 {
         match self {
@@ -42,12 +49,13 @@ impl MobKind {
         }
     }
 
+    /// Высота хитбокса (ванильные размеры: овца 1.3, корова 1.4, курица 0.7).
     #[inline]
     const fn height(self) -> f32 {
         match self {
-            Self::Sheep => 1.35,
+            Self::Sheep => 1.3,
             Self::Cow => 1.4,
-            Self::Chicken => 0.9,
+            Self::Chicken => 0.7,
         }
     }
 
@@ -57,6 +65,33 @@ impl MobKind {
             Self::Sheep => 1.1,
             Self::Cow => 1.0,
             Self::Chicken => 1.25,
+        }
+    }
+
+    /// Гравитация вида: курица падает медленнее.
+    #[inline]
+    const fn gravity(self) -> f32 {
+        match self {
+            Self::Chicken => 16.0,
+            _ => GRAVITY,
+        }
+    }
+
+    /// Начальная скорость прыжка: хватает ровно на 1 блок.
+    #[inline]
+    const fn jump_speed(self) -> f32 {
+        match self {
+            Self::Chicken => 6.2,
+            _ => JUMP_SPEED,
+        }
+    }
+
+    /// Максимальная скорость падения.
+    #[inline]
+    const fn terminal_fall(self) -> f32 {
+        match self {
+            Self::Chicken => CHICKEN_FALL_SPEED,
+            _ => -40.0,
         }
     }
 }
@@ -186,10 +221,7 @@ impl MobSystem {
     }
 
     fn push_mob(&mut self, kind: MobKind, pos: Vec3, yaw: f32) -> usize {
-        if self.mobs.len() >= MAX_MOBS {
-            self.mobs.remove(0);
-        }
-        self.mobs.push(Mob {
+        let mob = Mob {
             kind,
             pos,
             vel: Vec3::ZERO,
@@ -197,18 +229,39 @@ impl MobSystem {
             target_yaw: yaw,
             walk_phase: 0.0,
             walking: false,
-            wander_timer: 1.0 + (yaw.abs() % 2.0),
+            wander_timer: 0.1 + (yaw.abs() % 1.0),
             on_ground: true,
             sheared: false,
             wool_timer: 0.0,
             anim_time: yaw,
-        });
+        };
+        if self.mobs.len() >= MAX_MOBS {
+            // Заменяем самого дальнего моба: новые рядом с игроком важнее.
+            let oldest = self
+                .mobs
+                .iter()
+                .enumerate()
+                .max_by(|a, b| {
+                    a.1.pos
+                        .distance_squared(pos)
+                        .total_cmp(&b.1.pos.distance_squared(pos))
+                })
+                .map(|(i, _)| i)
+                .unwrap_or(0);
+            self.mobs[oldest] = mob;
+            return oldest;
+        }
+        self.mobs.push(mob);
         self.mobs.len() - 1
     }
 
     /// Создаёт моба в заданной точке (например, яйцом спавна).
     pub fn spawn_at(&mut self, kind: MobKind, pos: Vec3, yaw: f32) -> usize {
-        self.push_mob(kind, pos, yaw)
+        let index = self.push_mob(kind, pos, yaw);
+        // Не даём новому мобу появиться внутри игрока.
+        self.mobs[index].walking = false;
+        self.mobs[index].wander_timer = 0.5;
+        index
     }
 
     /// Ищет траву с двумя свободными клетками сверху в кольце вокруг игрока.
@@ -286,7 +339,137 @@ impl MobSystem {
         Some(mob.pos)
     }
 
-    pub fn update(&mut self, queue: &wgpu::Queue, dt: f32, world: &World, player_pos: Vec3) {
+    /// Блок впереди обрывается вниз больше чем на 3 блока или там вода.
+    /// Как в Minecraft, животные не идут в пропасть и в воду.
+    fn cliff_ahead(feet: Vec3, world: &World) -> bool {
+        let x = feet.x.floor() as i32;
+        let z = feet.z.floor() as i32;
+        let y0 = feet.y.floor() as i32;
+        if world.get_block(x, y0, z).is_water() || world.get_block(x, y0 - 1, z).is_water() {
+            return true;
+        }
+        for dy in 0..=3 {
+            if world.is_solid(x, y0 - dy, z) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Двигает моб по оси с учётом шага 0.6 блока.
+    fn move_axis(
+        kind: MobKind,
+        pos: &mut Vec3,
+        axis: usize,
+        delta: f32,
+        on_ground: bool,
+        world: &World,
+    ) -> bool {
+        if delta == 0.0 {
+            return false;
+        }
+        let mut next = *pos;
+        next[axis] += delta;
+        if !Self::collides(kind, next, world) {
+            *pos = next;
+            return false;
+        }
+        if on_ground {
+            // Шаг вверх, как в Minecraft: невысокое препятствие (до 0.6)
+            // моб переступает без прыжка.
+            let stepped = Vec3::new(pos.x, pos.y + STEP_HEIGHT, pos.z);
+            let mut target = stepped;
+            target[axis] += delta;
+            if !Self::collides(kind, stepped, world) && !Self::collides(kind, target, world) {
+                *pos = target;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Раздвигает мобов, если они пересекаются, и возвращает толчок игроку.
+    fn separate(mobs: &mut [Mob], player_pos: Vec3, world: &World) -> Vec3 {
+        let n = mobs.len();
+        let mut deltas = vec![Vec3::ZERO; n];
+        for i in 0..n {
+            let a = &mobs[i];
+            let ahw = a.kind.half_width();
+            let ah = a.kind.height();
+            for j in (i + 1)..n {
+                let b = &mobs[j];
+                let bhw = b.kind.half_width();
+                let bh = b.kind.height();
+                if a.pos.y >= b.pos.y + bh || b.pos.y >= a.pos.y + ah {
+                    continue;
+                }
+                let dx = a.pos.x - b.pos.x;
+                let dz = a.pos.z - b.pos.z;
+                let overlap_x = ahw + bhw - dx.abs();
+                let overlap_z = ahw + bhw - dz.abs();
+                if overlap_x <= 0.0 || overlap_z <= 0.0 {
+                    continue;
+                }
+                if overlap_x < overlap_z {
+                    let push = overlap_x * 0.5 * dx.signum();
+                    deltas[i].x += push;
+                    deltas[j].x -= push;
+                } else {
+                    let push = overlap_z * 0.5 * dz.signum();
+                    deltas[i].z += push;
+                    deltas[j].z -= push;
+                }
+            }
+        }
+
+        // Толчок от игрока (как столкновение сущностей в Minecraft).
+        const PLAYER_HW: f32 = 0.3;
+        const PLAYER_H: f32 = 1.8;
+        let mut player_push = Vec3::ZERO;
+        for i in 0..n {
+            let mob = &mobs[i];
+            let mhw = mob.kind.half_width();
+            let mh = mob.kind.height();
+            if mob.pos.y >= player_pos.y + PLAYER_H || player_pos.y >= mob.pos.y + mh {
+                continue;
+            }
+            let dx = mob.pos.x - player_pos.x;
+            let dz = mob.pos.z - player_pos.z;
+            let overlap_x = mhw + PLAYER_HW - dx.abs();
+            let overlap_z = mhw + PLAYER_HW - dz.abs();
+            if overlap_x <= 0.0 || overlap_z <= 0.0 {
+                continue;
+            }
+            if overlap_x < overlap_z {
+                let push = overlap_x * 0.5 * dx.signum();
+                deltas[i].x += push;
+                player_push.x -= push;
+            } else {
+                let push = overlap_z * 0.5 * dz.signum();
+                deltas[i].z += push;
+                player_push.z -= push;
+            }
+        }
+        for (i, delta) in deltas.into_iter().enumerate() {
+            if delta == Vec3::ZERO {
+                continue;
+            }
+            let next = mobs[i].pos + delta;
+            if !Self::collides(mobs[i].kind, next, world) {
+                mobs[i].pos = next;
+            }
+        }
+        player_push
+    }
+
+    /// Обновляет мобов. Возвращает горизонтальный толчок для игрока.
+    pub fn update(
+        &mut self,
+        queue: &wgpu::Queue,
+        dt: f32,
+        world: &World,
+        player_pos: Vec3,
+    ) -> Vec3 {
         let mut seed = self.rng_state;
 
         self.spawn_timer -= dt;
@@ -311,6 +494,9 @@ impl MobSystem {
                 }
             }
 
+            let to_player = player_pos - mob.pos;
+            let player_dist = Vec3::new(to_player.x, 0.0, to_player.z).length();
+
             mob.wander_timer -= dt;
             if mob.wander_timer <= 0.0 {
                 mob.wander_timer = 1.5 + rand_f32(&mut seed) * 3.5;
@@ -318,6 +504,10 @@ impl MobSystem {
                 if mob.walking {
                     mob.target_yaw = rand_f32(&mut seed) * std::f32::consts::TAU;
                 }
+            }
+            // Спокойный моб рядом с игроком поворачивается к нему, как в Minecraft.
+            if !mob.walking && player_dist < 8.0 && player_dist > 0.01 {
+                mob.target_yaw = to_player.x.atan2(to_player.z);
             }
 
             let mut dyaw = mob.target_yaw - mob.yaw;
@@ -331,46 +521,94 @@ impl MobSystem {
 
             let dir = Vec3::new(-mob.yaw.sin(), 0.0, -mob.yaw.cos());
             let speed = mob.kind.walk_speed();
-            let wish = if mob.walking { dir * speed } else { Vec3::ZERO };
-            let blend = (6.0 * dt).min(1.0);
-            mob.vel.x += (wish.x - mob.vel.x) * blend;
-            mob.vel.z += (wish.z - mob.vel.z) * blend;
+            let mut wish = if mob.walking { dir * speed } else { Vec3::ZERO };
 
-            mob.vel.y = (mob.vel.y - 18.0 * dt).max(-40.0);
-
-            let mut blocked = false;
-            let next_x = Vec3::new(mob.pos.x + mob.vel.x * dt, mob.pos.y, mob.pos.z);
-            if !Self::collides(mob.kind, next_x, world) {
-                mob.pos.x = next_x.x;
-            } else {
-                mob.vel.x = 0.0;
-                blocked = true;
-            }
-            let next_z = Vec3::new(mob.pos.x, mob.pos.y, mob.pos.z + mob.vel.z * dt);
-            if !Self::collides(mob.kind, next_z, world) {
-                mob.pos.z = next_z.z;
-            } else {
-                mob.vel.z = 0.0;
-                blocked = true;
-            }
-            if blocked {
-                // Если на земле — пробуем запрыгнуть на препятствие.
-                if mob.on_ground {
-                    mob.vel.y = JUMP_SPEED;
-                    mob.on_ground = false;
-                } else if mob.vel.y <= 0.0 {
+            // Не идём в обрыв или воду: разворачиваемся.
+            if mob.walking && mob.on_ground {
+                let ahead = Vec3::new(
+                    mob.pos.x + dir.x * 0.65,
+                    mob.pos.y,
+                    mob.pos.z + dir.z * 0.65,
+                );
+                if Self::cliff_ahead(ahead, world) {
+                    mob.target_yaw += std::f32::consts::PI;
                     mob.walking = false;
-                    mob.wander_timer = mob.wander_timer.min(1.0);
+                    mob.wander_timer = 0.3;
+                    wish = Vec3::ZERO;
                 }
             }
 
-            let next_y = Vec3::new(mob.pos.x, mob.pos.y + mob.vel.y * dt, mob.pos.z);
-            if !Self::collides(mob.kind, next_y, world) {
-                mob.pos.y = next_y.y;
+            let blend = (if mob.on_ground { 8.0 } else { 2.5 } * dt).min(1.0);
+            mob.vel.x += (wish.x - mob.vel.x) * blend;
+            mob.vel.z += (wish.z - mob.vel.z) * blend;
+
+            mob.vel.y = (mob.vel.y - mob.kind.gravity() * dt).max(mob.kind.terminal_fall());
+
+            let blocked_x = Self::move_axis(
+                mob.kind,
+                &mut mob.pos,
+                0,
+                mob.vel.x * dt,
+                mob.on_ground,
+                world,
+            );
+            let blocked_z = Self::move_axis(
+                mob.kind,
+                &mut mob.pos,
+                2,
+                mob.vel.z * dt,
+                mob.on_ground,
+                world,
+            );
+            let blocked = blocked_x || blocked_z;
+            if blocked {
+                // Автопрыжок на препятствие в 1 блок, если сверху свободно.
+                let step_free = !Self::collides(
+                    mob.kind,
+                    Vec3::new(mob.pos.x, mob.pos.y + 1.05, mob.pos.z),
+                    world,
+                );
+                let ahead_x = mob.pos.x + dir.x * 0.35;
+                let ahead_z = mob.pos.z + dir.z * 0.35;
+                let top_free = !Self::collides(
+                    mob.kind,
+                    Vec3::new(ahead_x, mob.pos.y + 1.05, ahead_z),
+                    world,
+                );
+                if mob.on_ground && step_free && top_free {
+                    mob.vel.y = mob.kind.jump_speed();
+                    mob.on_ground = false;
+                    // Сохраняем движение вперёд, чтобы перелететь блок.
+                    mob.vel.x = dir.x * speed;
+                    mob.vel.z = dir.z * speed;
+                } else {
+                    mob.vel.x = 0.0;
+                    mob.vel.z = 0.0;
+                    if !mob.on_ground && mob.vel.y <= 0.0 {
+                        mob.walking = false;
+                        mob.wander_timer = mob.wander_timer.min(1.0);
+                    }
+                }
+            }
+
+            let next_y = mob.pos.y + mob.vel.y * dt;
+            if !Self::collides(mob.kind, Vec3::new(mob.pos.x, next_y, mob.pos.z), world) {
+                mob.pos.y = next_y;
                 mob.on_ground = false;
             } else {
-                if mob.vel.y < 0.0 && mob.pos.y > next_y.y {
-                    mob.pos.y = next_y.y.floor() + 1.0;
+                if mob.vel.y < 0.0 {
+                    // Приземляемся на верхний твёрдый блок под ногами.
+                    let mut y = next_y;
+                    let old_y = mob.pos.y;
+                    let mut tries = 0;
+                    while tries < 8
+                        && y < old_y
+                        && Self::collides(mob.kind, Vec3::new(mob.pos.x, y, mob.pos.z), world)
+                    {
+                        y = y.floor() + 1.0;
+                        tries += 1;
+                    }
+                    mob.pos.y = y.min(old_y);
                     mob.on_ground = true;
                 }
                 mob.vel.y = 0.0;
@@ -382,9 +620,11 @@ impl MobSystem {
         }
         self.rng_state = seed;
 
+        let player_push = Self::separate(&mut self.mobs, player_pos, world);
+
         if self.mobs.is_empty() {
             self.num_indices = 0;
-            return;
+            return player_push;
         }
 
         let mut vertices = std::mem::take(&mut self.scratch_vertices);
@@ -394,7 +634,7 @@ impl MobSystem {
                 / mob.kind.walk_speed())
             .clamp(0.0, 1.0);
             match mob.kind {
-                MobKind::Sheep => Self::append_sheep(
+                MobKind::Sheep => append_sheep(
                     &mut vertices,
                     mob.pos,
                     mob.yaw,
@@ -402,10 +642,8 @@ impl MobSystem {
                     moving,
                     mob.sheared,
                 ),
-                MobKind::Cow => {
-                    Self::append_cow(&mut vertices, mob.pos, mob.yaw, mob.walk_phase, moving)
-                }
-                MobKind::Chicken => Self::append_chicken(
+                MobKind::Cow => append_cow(&mut vertices, mob.pos, mob.yaw, mob.walk_phase, moving),
+                MobKind::Chicken => append_chicken(
                     &mut vertices,
                     mob.pos,
                     mob.yaw,
@@ -426,355 +664,7 @@ impl MobSystem {
             queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
         }
         self.scratch_vertices = vertices;
-    }
-
-    fn append_sheep(
-        vertices: &mut Vec<Vertex>,
-        pos: Vec3,
-        yaw: f32,
-        walk_phase: f32,
-        moving: f32,
-        sheared: bool,
-    ) {
-        let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw);
-        let skin = TextureId::Sheep.layer();
-        let wool = TextureId::SheepWool.layer();
-
-        let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
-            let e = 0.04;
-            [
-                (x + e) / 64.0,
-                (y + e) / 32.0,
-                (x + w - e) / 64.0,
-                (y + h - e) / 32.0,
-            ]
-        };
-
-        // Тело: 8×16×6 пикселей в текстуре (uv 28,8), лежит вдоль Z.
-        // UV-раскладка стандартная: верх/низ 8×6, грани 6×16 и 8×16.
-        let body_uvs = [
-            uv(34.0, 8.0, 8.0, 6.0),   // верх (+Y)
-            uv(42.0, 8.0, 8.0, 6.0),   // низ (-Y)
-            uv(48.0, 14.0, 8.0, 16.0), // перед (+Z)
-            uv(34.0, 14.0, 8.0, 16.0), // зад (-Z)
-            uv(42.0, 14.0, 6.0, 16.0), // право (+X)
-            uv(28.0, 14.0, 6.0, 16.0), // лево (-X)
-        ];
-        let body_mat = root * Mat4::from_translation(Vec3::new(0.0, 0.95, 0.0));
-        MeshBuilder::push_box(
-            vertices,
-            body_mat,
-            Vec3::new(0.25, 0.1875, 0.5),
-            body_uvs,
-            skin,
-        );
-        if !sheared {
-            MeshBuilder::push_box(
-                vertices,
-                body_mat,
-                Vec3::new(0.30, 0.24, 0.55),
-                body_uvs,
-                wool,
-            );
-        }
-
-        // Голова: у кожи коробка 6×6×8 (uv 0,0), морда смотрит в -Z.
-        let head_mat = root * Mat4::from_translation(Vec3::new(0.0, 1.02, -0.62));
-        let head_uvs = [
-            uv(8.0, 0.0, 6.0, 8.0),  // верх (+Y)
-            uv(14.0, 0.0, 6.0, 8.0), // низ (-Y)
-            uv(22.0, 8.0, 6.0, 6.0), // затылок (+Z)
-            uv(8.0, 8.0, 6.0, 6.0),  // морда (-Z)
-            uv(14.0, 8.0, 8.0, 6.0), // левая щека (+X)
-            uv(0.0, 8.0, 8.0, 6.0),  // правая щека (-X)
-        ];
-        MeshBuilder::push_box(
-            vertices,
-            head_mat,
-            Vec3::new(0.1875, 0.1875, 0.25),
-            head_uvs,
-            skin,
-        );
-        if !sheared {
-            // Шерстяной колпак 6×6×6 чуть сзади, чтобы морда оставалась видна.
-            let head_wool_uvs = [
-                uv(6.0, 0.0, 6.0, 6.0),
-                uv(12.0, 0.0, 6.0, 6.0),
-                uv(18.0, 6.0, 6.0, 6.0),
-                uv(6.0, 6.0, 6.0, 6.0),
-                uv(12.0, 6.0, 6.0, 6.0),
-                uv(0.0, 6.0, 6.0, 6.0),
-            ];
-            let wool_mat = root * Mat4::from_translation(Vec3::new(0.0, 1.02, -0.56));
-            MeshBuilder::push_box(vertices, wool_mat, Vec3::splat(0.215), head_wool_uvs, wool);
-        }
-
-        // Четыре ноги: 4×12×4 пикселя, качаются при ходьбе.
-        let leg_uvs = [
-            uv(4.0, 16.0, 4.0, 4.0),
-            uv(8.0, 16.0, 4.0, 4.0),
-            uv(12.0, 20.0, 4.0, 12.0),
-            uv(4.0, 20.0, 4.0, 12.0),
-            uv(8.0, 20.0, 4.0, 12.0),
-            uv(0.0, 20.0, 4.0, 12.0),
-        ];
-        let leg_wool_uvs = [
-            uv(4.0, 16.0, 4.0, 4.0),
-            uv(8.0, 16.0, 4.0, 4.0),
-            uv(12.0, 20.0, 4.0, 6.0),
-            uv(4.0, 20.0, 4.0, 6.0),
-            uv(8.0, 20.0, 4.0, 6.0),
-            uv(0.0, 20.0, 4.0, 6.0),
-        ];
-        let swing = walk_phase.sin() * 0.55 * moving;
-        let legs = [
-            (-0.19, -0.32, swing),
-            (0.19, -0.32, -swing),
-            (-0.19, 0.32, -swing),
-            (0.19, 0.32, swing),
-        ];
-        for (lx, lz, angle) in legs {
-            let leg_mat = root
-                * Mat4::from_translation(Vec3::new(lx, 0.75, lz))
-                * Mat4::from_rotation_x(angle);
-            let center = leg_mat * Mat4::from_translation(Vec3::new(0.0, -0.375, 0.0));
-            MeshBuilder::push_box(
-                vertices,
-                center,
-                Vec3::new(0.125, 0.375, 0.125),
-                leg_uvs,
-                skin,
-            );
-            if !sheared {
-                let wool_mat = leg_mat * Mat4::from_translation(Vec3::new(0.0, -0.1875, 0.0));
-                MeshBuilder::push_box(
-                    vertices,
-                    wool_mat,
-                    Vec3::new(0.16, 0.1875, 0.16),
-                    leg_wool_uvs,
-                    wool,
-                );
-            }
-        }
-    }
-
-    fn append_cow(vertices: &mut Vec<Vertex>, pos: Vec3, yaw: f32, walk_phase: f32, moving: f32) {
-        let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw);
-        let layer = TextureId::Cow.layer();
-
-        let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
-            let e = 0.04;
-            [
-                (x + e) / 64.0,
-                (y + e) / 64.0,
-                (x + w - e) / 64.0,
-                (y + h - e) / 64.0,
-            ]
-        };
-
-        // Тело: 12×18×10 пикселей в текстуре (uv 18,4), лежит вдоль Z.
-        let body_uvs = [
-            uv(28.0, 4.0, 12.0, 10.0),  // верх (+Y)
-            uv(40.0, 4.0, 12.0, 10.0),  // низ (-Y)
-            uv(50.0, 14.0, 12.0, 18.0), // перед (+Z)
-            uv(28.0, 14.0, 12.0, 18.0), // зад (-Z)
-            uv(40.0, 14.0, 10.0, 18.0), // право (+X)
-            uv(18.0, 14.0, 10.0, 18.0), // лево (-X)
-        ];
-        let body_mat = root * Mat4::from_translation(Vec3::new(0.0, 1.0, 0.0));
-        MeshBuilder::push_box(
-            vertices,
-            body_mat,
-            Vec3::new(0.375, 0.3125, 0.5625),
-            body_uvs,
-            layer,
-        );
-
-        // Голова: 8×8×6 пикселей (uv 0,0), морда смотрит в -Z.
-        let head_uvs = [
-            uv(6.0, 0.0, 8.0, 6.0),  // верх (+Y)
-            uv(14.0, 0.0, 8.0, 6.0), // низ (-Y)
-            uv(20.0, 6.0, 8.0, 8.0), // затылок (+Z)
-            uv(6.0, 6.0, 8.0, 8.0),  // морда (-Z)
-            uv(14.0, 6.0, 6.0, 8.0), // левая щека (+X)
-            uv(0.0, 6.0, 6.0, 8.0),  // правая щека (-X)
-        ];
-        let head_mat = root * Mat4::from_translation(Vec3::new(0.0, 1.05, -0.72));
-        MeshBuilder::push_box(
-            vertices,
-            head_mat,
-            Vec3::new(0.25, 0.25, 0.1875),
-            head_uvs,
-            layer,
-        );
-
-        // Четыре ноги: 4×12×4 пикселя (uv 0,16).
-        let leg_uvs = [
-            uv(4.0, 16.0, 4.0, 4.0),
-            uv(8.0, 16.0, 4.0, 4.0),
-            uv(12.0, 20.0, 4.0, 12.0),
-            uv(4.0, 20.0, 4.0, 12.0),
-            uv(8.0, 20.0, 4.0, 12.0),
-            uv(0.0, 20.0, 4.0, 12.0),
-        ];
-        let swing = walk_phase.sin() * 0.5 * moving;
-        let legs = [
-            (-0.25, -0.38, swing),
-            (0.25, -0.38, -swing),
-            (-0.25, 0.38, -swing),
-            (0.25, 0.38, swing),
-        ];
-        for (lx, lz, angle) in legs {
-            let leg_mat = root
-                * Mat4::from_translation(Vec3::new(lx, 0.75, lz))
-                * Mat4::from_rotation_x(angle);
-            let center = leg_mat * Mat4::from_translation(Vec3::new(0.0, -0.375, 0.0));
-            MeshBuilder::push_box(
-                vertices,
-                center,
-                Vec3::new(0.125, 0.375, 0.125),
-                leg_uvs,
-                layer,
-            );
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn append_chicken(
-        vertices: &mut Vec<Vertex>,
-        pos: Vec3,
-        yaw: f32,
-        walk_phase: f32,
-        moving: f32,
-        anim_time: f32,
-        on_ground: bool,
-    ) {
-        let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw);
-        let layer = TextureId::Chicken.layer();
-
-        let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
-            let e = 0.04;
-            [
-                (x + e) / 64.0,
-                (y + e) / 32.0,
-                (x + w - e) / 64.0,
-                (y + h - e) / 32.0,
-            ]
-        };
-
-        // Тело: 6×8×6 пикселей (uv 0,9).
-        let body_uvs = [
-            uv(6.0, 9.0, 6.0, 6.0),   // верх (+Y)
-            uv(12.0, 9.0, 6.0, 6.0),  // низ (-Y)
-            uv(18.0, 15.0, 6.0, 8.0), // перед (+Z)
-            uv(6.0, 15.0, 6.0, 8.0),  // зад (-Z)
-            uv(12.0, 15.0, 6.0, 8.0), // право (+X)
-            uv(0.0, 15.0, 6.0, 8.0),  // лево (-X)
-        ];
-        let body_mat = root * Mat4::from_translation(Vec3::new(0.0, 0.5, 0.0));
-        MeshBuilder::push_box(
-            vertices,
-            body_mat,
-            Vec3::new(0.1875, 0.25, 0.1875),
-            body_uvs,
-            layer,
-        );
-
-        // Голова: 4×6×3 пикселя (uv 0,0), морда смотрит в -Z.
-        let head_uvs = [
-            uv(3.0, 0.0, 4.0, 3.0),  // верх (+Y)
-            uv(7.0, 0.0, 4.0, 3.0),  // низ (-Y)
-            uv(10.0, 3.0, 4.0, 6.0), // затылок (+Z)
-            uv(3.0, 3.0, 4.0, 6.0),  // морда (-Z)
-            uv(7.0, 3.0, 3.0, 6.0),  // левая щека (+X)
-            uv(0.0, 3.0, 3.0, 6.0),  // правая щека (-X)
-        ];
-        let head_mat = root * Mat4::from_translation(Vec3::new(0.0, 0.75, -0.28125));
-        MeshBuilder::push_box(
-            vertices,
-            head_mat,
-            Vec3::new(0.125, 0.1875, 0.09375),
-            head_uvs,
-            layer,
-        );
-
-        // Клюв: 4×2×2 пикселя (uv 14,0).
-        let beak_uvs = [
-            uv(16.0, 0.0, 4.0, 2.0),
-            uv(20.0, 0.0, 4.0, 2.0),
-            uv(22.0, 2.0, 4.0, 2.0),
-            uv(16.0, 2.0, 4.0, 2.0),
-            uv(20.0, 2.0, 2.0, 2.0),
-            uv(14.0, 2.0, 2.0, 2.0),
-        ];
-        let beak_mat = root * Mat4::from_translation(Vec3::new(0.0, 0.75, -0.4375));
-        MeshBuilder::push_box(
-            vertices,
-            beak_mat,
-            Vec3::new(0.125, 0.0625, 0.0625),
-            beak_uvs,
-            layer,
-        );
-
-        // Сережка под клювом: 2×2×2 пикселя (uv 14,4).
-        let wattle_uvs = [
-            uv(16.0, 4.0, 2.0, 2.0),
-            uv(18.0, 4.0, 2.0, 2.0),
-            uv(20.0, 6.0, 2.0, 2.0),
-            uv(16.0, 6.0, 2.0, 2.0),
-            uv(18.0, 6.0, 2.0, 2.0),
-            uv(14.0, 6.0, 2.0, 2.0),
-        ];
-        let wattle_mat = root * Mat4::from_translation(Vec3::new(0.0, 0.625, -0.375));
-        MeshBuilder::push_box(vertices, wattle_mat, Vec3::splat(0.0625), wattle_uvs, layer);
-
-        // Крылья: 1×4×6 пикселей (uv 24,13).
-        let wing_uvs = [
-            uv(30.0, 13.0, 1.0, 6.0),
-            uv(31.0, 13.0, 1.0, 6.0),
-            uv(36.0, 19.0, 1.0, 4.0),
-            uv(30.0, 19.0, 1.0, 4.0),
-            uv(31.0, 19.0, 6.0, 4.0),
-            uv(24.0, 19.0, 6.0, 4.0),
-        ];
-        // Крылья поднимаются: медленно в покое, часто в прыжке и полёте.
-        let lift = if on_ground {
-            0.14 + 0.34 * (0.5 + 0.5 * (anim_time * 2.5).sin())
-        } else {
-            0.30 + 0.80 * (0.5 + 0.5 * (anim_time * 18.0).sin())
-        };
-        for sx in [-1.0_f32, 1.0] {
-            let pivot = root * Mat4::from_translation(Vec3::new(sx * 0.1875, 0.6875, 0.0));
-            let wing_mat = pivot
-                * Mat4::from_rotation_z(sx * lift)
-                * Mat4::from_translation(Vec3::new(sx * 0.03125, -0.125, 0.0));
-            MeshBuilder::push_box(
-                vertices,
-                wing_mat,
-                Vec3::new(0.03125, 0.125, 0.1875),
-                wing_uvs,
-                layer,
-            );
-        }
-
-        // Ноги: 3×5×3 пикселя. В текстуре жёлтый цвет только полоской (uv 32,1).
-        let leg_uv = uv(32.0, 1.0, 2.0, 2.0);
-        let leg_uvs = [leg_uv; 6];
-        let swing = walk_phase.sin() * 0.6 * moving;
-        let legs = [(-0.08, 0.0, swing), (0.08, 0.0, -swing)];
-        for (lx, lz, angle) in legs {
-            let leg_mat = root
-                * Mat4::from_translation(Vec3::new(lx, 0.3125, lz))
-                * Mat4::from_rotation_x(angle);
-            let center = leg_mat * Mat4::from_translation(Vec3::new(0.0, -0.15625, 0.0));
-            MeshBuilder::push_box(
-                vertices,
-                center,
-                Vec3::new(0.09375, 0.15625, 0.09375),
-                leg_uvs,
-                layer,
-            );
-        }
+        player_push
     }
 }
 

@@ -24,10 +24,12 @@ impl Material {
             | BlockType::CompactedDirt
             | BlockType::Sand
             | BlockType::ShortGrass => Self::Dirt,
-            BlockType::Leaves | BlockType::BirchLeaves => Self::Leaf,
+            BlockType::Leaves | BlockType::BirchLeaves | BlockType::SpruceLeaves => Self::Leaf,
             BlockType::OakLog
             | BlockType::BirchLog
+            | BlockType::SpruceLog
             | BlockType::BirchPlanks
+            | BlockType::SprucePlanks
             | BlockType::OakPlanks
             | BlockType::CraftingTable
             | BlockType::Chest

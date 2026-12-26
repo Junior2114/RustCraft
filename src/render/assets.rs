@@ -144,6 +144,14 @@ pub enum TextureId {
     CowSpawnEgg = 96,
     /// Яйцо спавна курицы.
     ChickenSpawnEgg = 97,
+    /// Боковая грань елового бревна.
+    SpruceLogSide = 98,
+    /// Верх/низ елового бревна.
+    SpruceLogTop = 99,
+    /// Еловые листья.
+    SpruceLeaves = 100,
+    /// Еловые доски.
+    SprucePlanks = 101,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -167,7 +175,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 98] = [
+    pub const ALL: [TextureId; 102] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -266,6 +274,10 @@ impl TextureId {
         Self::SheepSpawnEgg,
         Self::CowSpawnEgg,
         Self::ChickenSpawnEgg,
+        Self::SpruceLogSide,
+        Self::SpruceLogTop,
+        Self::SpruceLeaves,
+        Self::SprucePlanks,
     ];
 
     #[inline]
@@ -642,6 +654,26 @@ impl Assets {
                 false,
                 false,
             ),
+            TextureId::SpruceLogSide => load_raw(
+                include_bytes!("../../textures/spruce_log.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceLogTop => load_raw(
+                include_bytes!("../../textures/spruce_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceLeaves => load_raw(
+                include_bytes!("../../textures/spruce_leaves.png"),
+                false,
+                false,
+            ),
+            TextureId::SprucePlanks => load_raw(
+                include_bytes!("../../textures/spruce_planks.png"),
+                false,
+                false,
+            ),
             other => {
                 let small = Self::build_small_icon(other);
                 image::imageops::resize(&small, 256, 256, FilterType::Nearest)
@@ -1011,6 +1043,34 @@ impl Assets {
             }
             TextureId::BirchPlanks => Self::iso_single(
                 include_bytes!("../../textures/birch_planks.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceLogSide => {
+                let top = Self::load_tile(
+                    include_bytes!("../../textures/spruce_log_top.png"),
+                    false,
+                    false,
+                );
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/spruce_log.png"),
+                    false,
+                    false,
+                );
+                Self::render_iso_cube(&top, &side, &side)
+            }
+            TextureId::SpruceLogTop => Self::iso_single(
+                include_bytes!("../../textures/spruce_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceLeaves => Self::iso_single(
+                include_bytes!("../../textures/spruce_leaves.png"),
+                false,
+                false,
+            ),
+            TextureId::SprucePlanks => Self::iso_single(
+                include_bytes!("../../textures/spruce_planks.png"),
                 false,
                 false,
             ),

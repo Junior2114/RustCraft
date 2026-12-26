@@ -982,6 +982,43 @@ impl BlockType {
                 in_creative: true,
                 drop: Some(Self::ChickenSpawnEgg),
             },
+            Self::SpruceLog => &BlockDef {
+                name: "Еловое бревно",
+                hardness: 2.0,
+                preferred_tool: Some(ToolKind::Axe),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeTopBottom {
+                    top: TextureId::SpruceLogTop,
+                    bottom: TextureId::SpruceLogTop,
+                    side: TextureId::SpruceLogSide,
+                },
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::SpruceLog),
+            },
+            Self::SpruceLeaves => &BlockDef {
+                name: "Еловые листья",
+                hardness: 0.2,
+                preferred_tool: None,
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::SpruceLeaves),
+                is_opaque: false,
+                in_creative: true,
+                drop: None,
+            },
+            Self::SprucePlanks => &BlockDef {
+                name: "Еловые доски",
+                hardness: 2.0,
+                preferred_tool: Some(ToolKind::Axe),
+                min_tier: None,
+                tool_info: None,
+                visual: BlockVisual::CubeAll(TextureId::SprucePlanks),
+                is_opaque: true,
+                in_creative: true,
+                drop: Some(Self::SprucePlanks),
+            },
         }
     }
 }

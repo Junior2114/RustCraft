@@ -1,71 +1,10 @@
+pub(super) use super::super::biome::grass_tint_at;
+use super::super::biome::{biome_of, surface_block, Biome, WORLD_NOISE};
 use super::{Chunk, CHUNK_HEIGHT, CHUNK_SIZE};
 use crate::{
     block::BlockType,
-    noise::{TerrainColumn, TerrainNoise, SEA_LEVEL},
+    noise::{TerrainColumn, SEA_LEVEL},
 };
-
-const WORLD_NOISE: TerrainNoise = TerrainNoise::new(1337);
-
-/// Биом колонки. Доступные блоки (трава, земля, песок, камень, дубы)
-/// различают биомы рельефом, верхним слоем и плотностью растительности.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Biome {
-    Ocean,
-    Beach,
-    Plains,
-    Forest,
-    BirchForest,
-    Desert,
-    Mountains,
-}
-
-/// Определяет биом по климату и высоте, как ванильные climate-параметры.
-fn biome_of(col: &TerrainColumn) -> Biome {
-    let h = col.target_height;
-    if h < SEA_LEVEL as f32 {
-        return Biome::Ocean;
-    }
-    if h > 96.0 {
-        return Biome::Mountains;
-    }
-    // Узкая полоса у уровня моря — песчаные пляжи.
-    if h <= SEA_LEVEL as f32 + 3.0 {
-        return Biome::Beach;
-    }
-    // Жарко и сухо — пустыня.
-    if col.temperature > 0.05 && col.humidity < 0.02 {
-        return Biome::Desert;
-    }
-    // Влажно и прохладно — берёзовый лес; тепло и влажно — обычный лес.
-    if col.humidity > 0.05 {
-        if col.temperature < -0.02 {
-            Biome::BirchForest
-        } else {
-            Biome::Forest
-        }
-    } else {
-        Biome::Plains
-    }
-}
-
-/// Плавный переход 0..1: используется для смешивания цвета травы.
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
-/// Цветовой множитель травы в точке мира: в берёзовом лесу трава чуть
-/// желтее и темнее, а на границе биомов цвет меняется плавно (без резкой
-/// границы по клеткам).
-pub(super) fn grass_tint_at(wx: f32, wz: f32) -> [f32; 3] {
-    let temp = WORLD_NOISE.temperature_at(wx, wz);
-    let humid = WORLD_NOISE.humidity_at(wx, wz);
-    let humid_w = smoothstep(0.02, 0.105, humid);
-    let cold_w = 1.0 - smoothstep(-0.07, 0.025, temp);
-    let w = humid_w * cold_w;
-    // Берёза: чуть меньше красного и синего, чуть больше жёлтого.
-    [1.0 - 0.08 * w, 1.0 - 0.02 * w, 1.0 - 0.22 * w]
-}
 
 /// Параметры водного столбца: верхний блок воды и дно под ним.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,30 +61,6 @@ fn underwater_bed_block(wx: i32, wz: i32, water: WaterColumn) -> BlockType {
     }
 }
 
-/// Материал верхнего слоя суши на глубине `depth` от настоящей поверхности.
-///
-/// `depth == 0` — самый верхний твёрдый блок, `1..=3` — подстилающие слои.
-/// `depth > 3` (или `u32::MAX` для потолков пещер) — камень: трава и песок
-/// не появляются на стенах и потолках пещер.
-fn surface_block(top_y: i32, depth: u32, biome: Biome) -> BlockType {
-    if depth > 3 {
-        return BlockType::Stone;
-    }
-    match biome {
-        Biome::Desert | Biome::Beach => BlockType::Sand,
-        // Голые каменные вершины выше границы леса.
-        Biome::Mountains if top_y >= 100 => BlockType::Stone,
-        Biome::Ocean => BlockType::Stone,
-        Biome::Plains | Biome::Forest | Biome::BirchForest | Biome::Mountains => {
-            if depth == 0 {
-                BlockType::Grass
-            } else {
-                BlockType::Dirt
-            }
-        }
-    }
-}
-
 impl Chunk {
     pub(super) fn water_column(wx: i32, wz: i32) -> Option<WaterColumn> {
         let col = WORLD_NOISE.column_info(wx, wz);
@@ -187,7 +102,7 @@ impl Chunk {
                     }
                     if !matches!(
                         biome_of(&col),
-                        Biome::Plains | Biome::Forest | Biome::BirchForest
+                        Biome::Plains | Biome::Forest | Biome::BirchForest | Biome::Taiga
                     ) {
                         continue;
                     }
@@ -323,6 +238,7 @@ impl Chunk {
         match biome_of(&col) {
             Biome::Forest => 180,
             Biome::BirchForest => 150,
+            Biome::Taiga => 110,
             Biome::Plains => 300,
             _ => 0,
         }
@@ -379,7 +295,7 @@ impl Chunk {
         let col = WORLD_NOISE.column_info(wx, wz);
         if !matches!(
             biome_of(&col),
-            Biome::Forest | Biome::BirchForest | Biome::Plains
+            Biome::Forest | Biome::BirchForest | Biome::Taiga | Biome::Plains
         ) {
             return false;
         }
@@ -579,19 +495,24 @@ impl Chunk {
                     continue;
                 }
 
-                let is_birch = biome_of(&WORLD_NOISE.column_info(wx, wz)) == Biome::BirchForest;
-                let (log, leaf, trunk_h) = if is_birch {
+                let biome = biome_of(&WORLD_NOISE.column_info(wx, wz));
+                let hash = Self::tree_hash(wx, wz);
+                let is_spruce = biome == Biome::Taiga;
+                let is_birch = biome == Biome::BirchForest;
+                let (log, leaf, trunk_h) = if is_spruce {
+                    (
+                        BlockType::SpruceLog,
+                        BlockType::SpruceLeaves,
+                        6 + (hash % 4) as i32,
+                    )
+                } else if is_birch {
                     (
                         BlockType::BirchLog,
                         BlockType::BirchLeaves,
-                        5 + (Self::tree_hash(wx, wz) % 3) as i32,
+                        5 + (hash % 3) as i32,
                     )
                 } else {
-                    (
-                        BlockType::OakLog,
-                        BlockType::Leaves,
-                        4 + (Self::tree_hash(wx, wz) % 3) as i32,
-                    )
+                    (BlockType::OakLog, BlockType::Leaves, 4 + (hash % 3) as i32)
                 };
 
                 let ground_y = Self::terrain_height(wx, wz);
@@ -605,6 +526,47 @@ impl Chunk {
                     {
                         chunk.set_block(tx as usize, ly as usize, tz as usize, log);
                     }
+                }
+
+                if is_spruce {
+                    // Ель: конусная крона вдоль верхней части ствола.
+                    // Чем ниже ярус, тем шире он, но не больше 2 блоков.
+                    let ground_leaf_y = ground_y + 3;
+                    for ly in (ground_leaf_y.max(ground_y + 1))..=top_y + 1 {
+                        if ly < 0 || ly >= CHUNK_HEIGHT as i32 {
+                            continue;
+                        }
+                        let from_top = top_y + 1 - ly;
+                        let radius: i32 = match from_top {
+                            0 => 0,
+                            1 | 2 => 1,
+                            _ => 2,
+                        };
+                        for dz in -radius..=radius {
+                            for dx in -radius..=radius {
+                                if radius == 2 && dx.abs() == 2 && dz.abs() == 2 {
+                                    continue;
+                                }
+                                let lx = tx + dx;
+                                let lz = tz + dz;
+                                if (lx as u32) < CHUNK_SIZE as u32
+                                    && (lz as u32) < CHUNK_SIZE as u32
+                                {
+                                    let cur =
+                                        chunk.get_block(lx as usize, ly as usize, lz as usize);
+                                    if cur == BlockType::Air {
+                                        chunk.set_block(
+                                            lx as usize,
+                                            ly as usize,
+                                            lz as usize,
+                                            leaf,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    continue;
                 }
 
                 for dy in -2..=1 {
@@ -994,6 +956,50 @@ mod tests {
             }
         }
         assert!(!cold_has_oak, "в берёзовом лесу вырос дуб");
+    }
+
+    #[test]
+    fn taiga_biome_generates_spruce_trees() {
+        let mut spruce_logs = 0usize;
+        let mut spruce_leaves = 0usize;
+        let mut wrong_log_in_taiga = 0usize;
+        for cz in -8..=8 {
+            for cx in -8..=8 {
+                let chunk = Chunk::generate(cx, cz);
+                for z in 0..CHUNK_SIZE {
+                    for x in 0..CHUNK_SIZE {
+                        let wx = cx * CHUNK_SIZE as i32 + x as i32;
+                        let wz = cz * CHUNK_SIZE as i32 + z as i32;
+                        let biome = biome_of(&WORLD_NOISE.column_info(wx, wz));
+                        for y in 1..CHUNK_HEIGHT {
+                            match chunk.get_block(x, y, z) {
+                                BlockType::SpruceLog => {
+                                    spruce_logs += 1;
+                                    assert_eq!(
+                                        biome,
+                                        Biome::Taiga,
+                                        "ель выросла вне тайги на ({wx},{y},{wz})"
+                                    );
+                                }
+                                BlockType::SpruceLeaves => spruce_leaves += 1,
+                                BlockType::OakLog | BlockType::BirchLog
+                                    if biome == Biome::Taiga =>
+                                {
+                                    wrong_log_in_taiga += 1;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(spruce_logs > 20, "не найдено елей: {spruce_logs}");
+        assert!(
+            spruce_leaves > spruce_logs * 2,
+            "у елей мало листвы: брёвен {spruce_logs}, листвы {spruce_leaves}"
+        );
+        assert_eq!(wrong_log_in_taiga, 0, "в тайге выросли дубы или берёзы");
     }
 
     #[test]

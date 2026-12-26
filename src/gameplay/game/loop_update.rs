@@ -163,8 +163,17 @@ impl GameState {
         if self.hotbar.pickups_total > pickups_before {
             self.audio.play(SoundEvent::Pickup);
         }
-        self.mobs
+        let mut push = self
+            .mobs
             .update(queue, dt, &self.world, self.player.position);
+        // Мобы толкают игрока, как сущности в Minecraft.
+        if push != glam::Vec3::ZERO && self.game_mode != GameMode::Spectator {
+            push.y = 0.0;
+            let candidate = self.player.position + push;
+            if !self.player.collides_at(candidate, &self.world) {
+                self.player.position = candidate;
+            }
+        }
         self.spawn_torch_embers(dt);
         self.particles.update(queue, dt, &self.world);
 

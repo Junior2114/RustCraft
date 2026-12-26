@@ -6,5 +6,6 @@ pub mod furnace;
 pub mod game;
 pub mod items;
 pub mod lighting;
+mod mob_models;
 pub mod mobs;
 pub mod player;

@@ -51,6 +51,36 @@ pub fn tree_blocks_with(
         return Vec::new();
     };
     let top_y = top[1];
+
+    // Ель: конусная крона тянется вдоль всего ствола. Собираем еловую
+    // листву в радиусе 2 блоков от любого бревна (радиус кроны ели).
+    if log == BlockType::SpruceLog {
+        let mut leaves = Vec::new();
+        let min_y = logs.iter().map(|p| p[1]).min().unwrap_or(top_y);
+        for y in min_y..=top_y + 2 {
+            for dy_log in logs.iter() {
+                for dz in -2..=2i32 {
+                    for dx in -2..=2i32 {
+                        let pos = [dy_log[0] + dx, y, dy_log[2] + dz];
+                        if logs.contains(&pos) || leaves.contains(&pos) {
+                            continue;
+                        }
+                        if block_at(pos).is_spruce_leaves() {
+                            leaves.push(pos);
+                            if leaves.len() >= MAX_TREE_LEAVES {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut result: Vec<[i32; 3]> = logs.into_iter().collect();
+        result.sort_unstable();
+        result.extend(leaves);
+        return result;
+    }
+
     let is_leaf = |b: BlockType| match log {
         BlockType::OakLog => b.is_oak_leaves(),
         BlockType::BirchLog => b.is_birch_leaves(),

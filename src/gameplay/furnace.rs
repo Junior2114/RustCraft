@@ -29,6 +29,8 @@ impl FurnaceState {
             BlockType::OakLog => Some(15.0),        // 1.5 предмета
             BlockType::BirchPlanks => Some(15.0),   // 1.5 предмета
             BlockType::BirchLog => Some(15.0),      // 1.5 предмета
+            BlockType::SprucePlanks => Some(15.0),  // 1.5 предмета
+            BlockType::SpruceLog => Some(15.0),     // 1.5 предмета
             BlockType::CraftingTable => Some(15.0), // 1.5 предмета
             BlockType::Stick => Some(5.0),          // 0.5 предмета
             BlockType::WoodenPickaxe | BlockType::WoodenAxe | BlockType::WoodenShovel => Some(10.0), // 1 предмет
@@ -44,6 +46,7 @@ impl FurnaceState {
             BlockType::Cobblestone => Some(BlockType::Stone),
             BlockType::OakLog => Some(BlockType::Coal), // древесный уголь
             BlockType::BirchLog => Some(BlockType::Coal), // древесный уголь
+            BlockType::SpruceLog => Some(BlockType::Coal), // древесный уголь
             _ => None,
         }
     }
