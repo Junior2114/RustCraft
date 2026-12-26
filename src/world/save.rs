@@ -572,6 +572,12 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
             modified_blocks.insert([x, y, z], block);
         }
     }
+    // Текущая вода (уровни 1..7 и падающий столб) в сохранение не пишется:
+    // как в Minecraft, она выводится заново из источников при загрузке чанка.
+    // Старые сохранения успели накопить десятки тысяч таких клеток, и при
+    // загрузке мира они заливали очередь тика жидкости — поставленный игроком
+    // источник ждал своей очереди десятки секунд.
+    modified_blocks.retain(|_, &mut block| !(block.is_water() && block != BlockType::Water));
 
     let mut furnaces = HashMap::new();
     if is_v6 || is_v5 || is_v4 {

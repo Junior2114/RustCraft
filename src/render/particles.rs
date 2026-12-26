@@ -365,6 +365,7 @@ impl ParticleSystem {
                         face_id: *face_id,
                         tex_layer: p.tex_layer,
                         uv_rect: p.uv_rect,
+                        tint: [1.0, 1.0, 1.0, 1.0],
                     });
                 }
             }

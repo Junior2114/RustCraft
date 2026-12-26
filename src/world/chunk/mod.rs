@@ -7,6 +7,30 @@ pub const CHUNK_SIZE: usize = 16;
 pub const CHUNK_HEIGHT: usize = 128;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE;
 
+/// Мировые координаты XZ → координаты чанка, в котором они лежат.
+///
+/// Деление евклидово: `-1` попадает в чанк `-1`, а не `0`. Это единственное
+/// место с формулой разбиения на чанк — раньше она дублировалась в десятках
+/// вызовов, и расхождение любого из них давало невидимую ошибку меша.
+#[inline]
+pub fn chunk_coord_xz(wx: i32, wz: i32) -> (i32, i32) {
+    let size = CHUNK_SIZE as i32;
+    (wx.div_euclid(size), wz.div_euclid(size))
+}
+
+/// Мировые координаты XZ → локальные координаты внутри чанка (`0..CHUNK_SIZE`).
+#[inline]
+pub fn local_coord_xz(wx: i32, wz: i32) -> (i32, i32) {
+    let size = CHUNK_SIZE as i32;
+    (wx.rem_euclid(size), wz.rem_euclid(size))
+}
+
+/// Отступ плоскости лестницы от стены (половина пикселя).
+pub(crate) const LADDER_WALL_OFFSET: f32 = 0.5 / 16.0;
+/// Горизонтальные границы крестовины короткой травы внутри блока.
+pub(crate) const CROSS_PLANT_MIN: f32 = 0.05;
+pub(crate) const CROSS_PLANT_MAX: f32 = 0.95;
+
 /// Результат построения геометрии чанка: непрозрачная часть и отдельный
 /// прозрачный меш воды (рисуется вторым проходом с alpha-blending).
 #[derive(Default)]

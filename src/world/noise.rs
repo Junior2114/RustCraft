@@ -1,3 +1,28 @@
+/// Уровень моря, как в оригинальном Minecraft (первый воздух над водой).
+pub const SEA_LEVEL: i32 = 63;
+
+/// Сдвиг начала координат шума: выбран так, чтобы область спавна была
+/// разнообразной (лес, равнины, пляжи, океан, озёра, пустыни и горы рядом).
+const WORLD_SHIFT_X: i32 = -600;
+const WORLD_SHIFT_Z: i32 = 360;
+
+/// Итоговые параметры колонки мира, вычисляемые из шума.
+#[derive(Clone, Copy, Debug)]
+pub struct TerrainColumn {
+    /// Итоговая поверхность рельефа (с учётом речных долин и озёрных чаш).
+    pub target_height: f32,
+    /// Фактор вертикальной плотности 3D-шума.
+    pub squash: f32,
+    /// Континентальность: <0 — океан, >0 — суша.
+    pub continentalness: f32,
+    /// Температура биома.
+    pub temperature: f32,
+    /// Влажность биома.
+    pub humidity: f32,
+    /// Уровень воды в озёрной котловине (если колонка внутри озера).
+    pub lake_level: Option<i32>,
+}
+
 pub struct TerrainNoise {
     perm: [u8; 512],
 }
@@ -172,34 +197,100 @@ impl TerrainNoise {
         points[points.len() - 1].1
     }
 
-    /// Параметры рельефа колонки (базовая высота и фактор 3D-уступов)
-    pub fn column_terrain_params(&self, wx: i32, wz: i32) -> (f32, f32) {
-        let x = wx as f32;
-        let z = wz as f32;
+    /// Плавный переход 0..1 (smoothstep), как в ванильных сплайнах.
+    #[inline]
+    fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+        let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
 
-        let cont = self.fbm2d(x * 0.0028 + 13.0, z * 0.0028 - 29.0, 4);
-        let erosion = self.fbm2d(x * 0.0042 - 71.0, z * 0.0042 + 43.0, 4);
-        let weird = self.fbm2d(x * 0.0075 + 19.0, z * 0.0075 + 83.0, 4);
+    /// Сила речной долины в точке: 1 на оси русла, 0 вне поймы.
+    /// Как в Minecraft, русло задаётся извилистым нулём шума (abs).
+    pub fn river_strength(&self, wx: i32, wz: i32) -> f32 {
+        let x = (wx + WORLD_SHIFT_X) as f32;
+        let z = (wz + WORLD_SHIFT_Z) as f32;
+        // Искривляем домен, чтобы река не была прямой.
+        let warp_x = self.perlin2d(x * 0.006 + 91.0, z * 0.006 - 37.0) * 28.0;
+        let warp_z = self.perlin2d(x * 0.006 - 53.0, z * 0.006 + 67.0) * 28.0;
+        let river = self
+            .perlin2d((x + warp_x) * 0.0022 + 211.0, (z + warp_z) * 0.0022 - 97.0)
+            .abs();
+        let half_width = 0.016 + self.perlin2d(x * 0.01 + 19.0, z * 0.01 + 83.0) * 0.0045;
+        let outer = half_width * 2.4;
+        if river >= outer {
+            0.0
+        } else {
+            Self::smoothstep(0.0, 1.0, 1.0 - river / outer)
+        }
+    }
+
+    /// Температура биома (чем больше — тем жарче).
+    pub fn temperature(&self, wx: i32, wz: i32) -> f32 {
+        self.temperature_at(wx as f32, wz as f32)
+    }
+
+    /// Температура в дробной точке: нужна для плавных переходов цвета
+    /// (например, травы на границах биомов).
+    pub fn temperature_at(&self, wx: f32, wz: f32) -> f32 {
+        self.fbm2d(
+            (wx + WORLD_SHIFT_X as f32) * 0.0070 + 7.0,
+            (wz + WORLD_SHIFT_Z as f32) * 0.0070 - 53.0,
+            3,
+        )
+    }
+
+    /// Влажность биома (чем больше — тем влажнее, гуще леса).
+    pub fn humidity(&self, wx: i32, wz: i32) -> f32 {
+        self.humidity_at(wx as f32, wz as f32)
+    }
+
+    /// Влажность в дробной точке для плавных переходов цвета.
+    pub fn humidity_at(&self, wx: f32, wz: f32) -> f32 {
+        self.fbm2d(
+            (wx + WORLD_SHIFT_X as f32) * 0.0065 - 29.0,
+            (wz + WORLD_SHIFT_Z as f32) * 0.0065 + 61.0,
+            3,
+        )
+    }
+
+    /// Полные параметры колонки: рельеф, климат и уровень озера (если колонка
+    /// лежит в озёрной котловине выше уровня моря).
+    ///
+    /// `target_height` — это уже итоговая поверхность с учётом речных долин и
+    /// озёрных чаш, поэтому 3D-плотность (`is_solid_3d`) и вода согласованы.
+    pub fn column_info(&self, wx: i32, wz: i32) -> TerrainColumn {
+        let x = (wx + WORLD_SHIFT_X) as f32;
+        let z = (wz + WORLD_SHIFT_Z) as f32;
+        let cont = self.fbm2d(x * 0.0045 + 41.0, z * 0.0045 - 17.0, 4);
+        let erosion = self.fbm2d(x * 0.0075 - 71.0, z * 0.0075 + 43.0, 4);
+        let weird = self.fbm2d(x * 0.0105 + 19.0, z * 0.0105 + 83.0, 4);
         let pv = 1.0 - (3.0 * weird.abs() - 1.0).abs();
 
+        // Высоты в духе ванильного Minecraft: глубокий океан (~30),
+        // побережье у уровня моря (63), равнины 67..72, холмы и горы до ~118.
         let base_offset = Self::spline(
             cont,
             &[
-                (-0.6, 38.0),
-                (-0.15, 44.0),
-                (0.15, 49.0),
-                (0.45, 60.0),
-                (0.75, 76.0),
+                (-0.50, 28.0),
+                (-0.30, 40.0),
+                (-0.15, 52.0),
+                (-0.06, 60.0),
+                (0.00, 64.0),
+                (0.08, 67.5),
+                (0.20, 71.0),
+                (0.35, 77.0),
+                (0.50, 86.0),
             ],
         );
 
         let ridge_boost = Self::spline(
             pv,
             &[
-                (-1.0, -3.0),
-                (-0.2, 0.0),
-                (0.25, 6.0),
-                (0.65, 18.0),
+                (-1.0, -4.0),
+                (-0.3, 0.0),
+                (0.2, 5.0),
+                (0.55, 14.0),
+                (0.85, 24.0),
                 (1.0, 30.0),
             ],
         );
@@ -207,17 +298,64 @@ impl TerrainNoise {
         let flat_factor = Self::spline(
             erosion,
             &[
-                (-0.7, 1.25), // Горы и скалы
-                (-0.1, 0.80), // Холмы
-                (0.35, 0.30), // Равнины
-                (0.75, 0.14), // Ровные луга
+                (-0.55, 1.35), // Горы и скалы
+                (-0.15, 0.85), // Холмы
+                (0.05, 0.55),  // Равнины
+                (0.25, 0.30),  // Луга
+                (0.55, 0.16),  // Плоские плато
             ],
         );
 
-        let target_height = base_offset + ridge_boost * flat_factor;
-        // Более плотный вертикальный градиент (0.09 .. 0.24), чтобы поверхность не рассыпалась на микрощели
-        let density_squash = (0.11 / flat_factor.max(0.35)).clamp(0.085, 0.25);
-        (target_height, density_squash)
+        // Хребты появляются только вдали от берега: у океана рельеф пологий.
+        let inland = Self::smoothstep(-0.04, 0.18, cont);
+        let mut target_height = (base_offset + ridge_boost * flat_factor * inland).min(118.0);
+
+        // 1. Речные долины: плавно опускаем рельеф к руслу чуть ниже уровня
+        //    моря. Там, где итоговая высота < SEA_LEVEL, генератор зальёт воду
+        //    до уровня моря — река сама соединится с океаном.
+        let river = self.river_strength(wx, wz);
+        if river > 0.0 {
+            const RIVER_BED: f32 = SEA_LEVEL as f32 - 5.0;
+            // Ограничиваем глубину вреза (22 блока), чтобы реки в горах
+            // превращались в ущелья, а не в вертикальные колодцы.
+            let carve = (target_height - RIVER_BED).clamp(0.0, 22.0) * river;
+            target_height -= carve;
+        }
+
+        // 2. Озёра в котловинах выше уровня моря: разреженные пятна шума,
+        //    чаша плавно углубляется к центру, а гладь лежит на общем уровне.
+        let mut lake_level = None;
+        if target_height > SEA_LEVEL as f32 + 1.5 {
+            let lake_noise = self.perlin2d(x * 0.0085 + 123.4, z * 0.0085 - 77.7);
+            const LAKE_THRESHOLD: f32 = 0.42;
+            if lake_noise > LAKE_THRESHOLD {
+                let strength = Self::smoothstep(LAKE_THRESHOLD, LAKE_THRESHOLD + 0.14, lake_noise);
+                let low = self.perlin2d(x * 0.0028 + 301.0, z * 0.0028 - 113.0);
+                // Квантуем уровень, чтобы вся чаша имела одну горизонтальную гладь.
+                let raw_level = SEA_LEVEL as f32 + 3.0 + (low.clamp(-0.6, 0.6) + 0.6) * 16.0;
+                let level = ((raw_level * 0.5).round() * 2.0) as i32;
+                if target_height > level as f32 + 1.5 {
+                    let carved = level as f32 - 1.0 - 3.0 * strength;
+                    target_height = target_height.min(carved);
+                    lake_level = Some(level);
+                }
+            }
+        }
+
+        TerrainColumn {
+            target_height,
+            squash: (0.11 / flat_factor.max(0.35)).clamp(0.085, 0.25),
+            continentalness: cont,
+            temperature: self.temperature(wx, wz),
+            humidity: self.humidity(wx, wz),
+            lake_level,
+        }
+    }
+
+    /// Параметры рельефа колонки (итоговая высота и фактор 3D-уступов).
+    pub fn column_terrain_params(&self, wx: i32, wz: i32) -> (f32, f32) {
+        let info = self.column_info(wx, wz);
+        (info.target_height, info.squash)
     }
 
     /// 3D-плотность мира + широкие пещеры Minecraft (галереи 4-7 блоков и большие подземные залы)
@@ -289,10 +427,10 @@ impl TerrainNoise {
     }
 
     pub fn height_at(&self, wx: i32, wz: i32) -> usize {
-        let (target_h, squash) = self.column_terrain_params(wx, wz);
-        let top_search = (target_h as i32 + 18).min(126);
+        let info = self.column_info(wx, wz);
+        let top_search = (info.target_height as i32 + 18).min(126);
         for y in (1..=top_search).rev() {
-            if self.is_solid_3d(wx, y, wz, target_h, squash) {
+            if self.is_solid_3d(wx, y, wz, info.target_height, info.squash) {
                 return (y + 1) as usize;
             }
         }

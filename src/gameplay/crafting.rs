@@ -12,10 +12,24 @@ struct ShapelessRecipe {
     result: (BlockType, u8),
 }
 
-const SHAPELESS_RECIPES: &[ShapelessRecipe] = &[ShapelessRecipe {
-    ingredients: &[BlockType::OakLog],
-    result: (BlockType::OakPlanks, 4),
-}];
+const SHAPELESS_RECIPES: &[ShapelessRecipe] = &[
+    ShapelessRecipe {
+        ingredients: &[BlockType::OakLog],
+        result: (BlockType::OakPlanks, 4),
+    },
+    ShapelessRecipe {
+        ingredients: &[BlockType::BirchLog],
+        result: (BlockType::BirchPlanks, 4),
+    },
+];
+
+/// Доски любой породы взаимозаменяемы в рецептах (как тег `#planks` в Minecraft).
+#[inline]
+fn same_ingredient(a: BlockType, b: BlockType) -> bool {
+    a == b
+        || (matches!(a, BlockType::OakPlanks | BlockType::BirchPlanks)
+            && matches!(b, BlockType::OakPlanks | BlockType::BirchPlanks))
+}
 
 const SHAPED_RECIPES: &[ShapedRecipe] = &[
     // Палки (2 доски вертикально в любом месте сетки 2x2 или 3x3)
@@ -79,6 +93,13 @@ const SHAPED_RECIPES: &[ShapedRecipe] = &[
         pattern: &["CC", "CS", " S"],
         keys: &[('C', BlockType::Cobblestone), ('S', BlockType::Stick)],
         result: (BlockType::StoneAxe, 1),
+        mirror: true,
+    },
+    // Ножницы: два железных слитка по диагонали.
+    ShapedRecipe {
+        pattern: &["I ", " I"],
+        keys: &[('I', BlockType::IronIngot)],
+        result: (BlockType::Shears, 1),
         mirror: true,
     },
     // Железная лопата
@@ -179,6 +200,41 @@ const SHAPED_RECIPES: &[ShapedRecipe] = &[
         result: (BlockType::GoldenApple, 1),
         mirror: false,
     },
+    // Ведро: 3 железных слитка (V-образно) -> 1 ведро
+    ShapedRecipe {
+        pattern: &["I I", " I "],
+        keys: &[('I', BlockType::IronIngot)],
+        result: (BlockType::EmptyBucket, 1),
+        mirror: false,
+    },
+    // Железный шлем: 5 слитков (верхняя строка + по бокам)
+    ShapedRecipe {
+        pattern: &["III", "I I"],
+        keys: &[('I', BlockType::IronIngot)],
+        result: (BlockType::IronHelmet, 1),
+        mirror: false,
+    },
+    // Железный нагрудник: 8 слитков кольцом
+    ShapedRecipe {
+        pattern: &["III", "I I", "III"],
+        keys: &[('I', BlockType::IronIngot)],
+        result: (BlockType::IronChestplate, 1),
+        mirror: false,
+    },
+    // Железные поножи: 7 слитков
+    ShapedRecipe {
+        pattern: &["III", "I I", "I I"],
+        keys: &[('I', BlockType::IronIngot)],
+        result: (BlockType::IronLeggings, 1),
+        mirror: false,
+    },
+    // Железные ботинки: 4 слитка (2x2)
+    ShapedRecipe {
+        pattern: &["I I", "I I"],
+        keys: &[('I', BlockType::IronIngot)],
+        result: (BlockType::IronBoots, 1),
+        mirror: false,
+    },
 ];
 
 fn lookup_key(keys: &[(char, BlockType)], ch: char) -> Option<BlockType> {
@@ -212,7 +268,7 @@ fn matches_shaped(
 
             match lookup_key(recipe.keys, ch) {
                 Some(expected) => match cell {
-                    Some(stack) if stack.block == expected && stack.count >= 1 => {}
+                    Some(stack) if same_ingredient(stack.block, expected) && stack.count >= 1 => {}
                     _ => return false,
                 },
                 None => {
@@ -238,7 +294,7 @@ fn matches_shapeless(grid: &[Option<ItemStack>; 9], recipe: &ShapelessRecipe) ->
     }
 
     for &req in recipe.ingredients {
-        if let Some(pos) = present.iter().position(|&b| b == req) {
+        if let Some(pos) = present.iter().position(|&b| same_ingredient(b, req)) {
             present.swap_remove(pos);
         } else {
             return false;
@@ -450,10 +506,73 @@ mod tests {
     }
 
     #[test]
+    fn birch_log_makes_planks_and_planks_are_interchangeable() {
+        // Берёзовое бревно -> 4 берёзовых доски.
+        let log = grid(&[(0, BlockType::BirchLog)]);
+        assert_eq!(
+            find_recipe_output(&log).map(|s| (s.block, s.count)),
+            Some((BlockType::BirchPlanks, 4))
+        );
+
+        // Палки собираются из берёзовых досок так же, как из дубовых.
+        let sticks = grid(&[(0, BlockType::BirchPlanks), (3, BlockType::BirchPlanks)]);
+        assert_eq!(
+            find_recipe_output(&sticks).map(|s| (s.block, s.count)),
+            Some((BlockType::Stick, 4))
+        );
+
+        // Доски разных пород можно смешивать (как тег #planks в Minecraft).
+        let mixed = grid(&[(0, BlockType::OakPlanks), (3, BlockType::BirchPlanks)]);
+        assert_eq!(
+            find_recipe_output(&mixed).map(|s| (s.block, s.count)),
+            Some((BlockType::Stick, 4))
+        );
+    }
+
+    #[test]
     fn every_creative_block_has_valid_id() {
         for block in BlockType::ALL {
             assert_eq!(BlockType::from_u8(block as u8), Some(block));
         }
+    }
+
+    /// Ведро и железная броня: сверяем геометрию каждой раскладки, иначе
+    /// рецепт собирается «не той формой» и игрок не может его повторить.
+    #[test]
+    fn crafts_bucket_and_every_iron_armor_piece() {
+        let craft = |positions: &[usize]| {
+            let items: Vec<(usize, BlockType)> = positions
+                .iter()
+                .map(|&index| (index, BlockType::IronIngot))
+                .collect();
+            find_recipe_output(&grid(&items)).map(|stack| (stack.block, stack.count))
+        };
+
+        assert_eq!(
+            craft(&[0, 2, 4]),
+            Some((BlockType::EmptyBucket, 1)),
+            "ведро: «I I» / « I »"
+        );
+        assert_eq!(
+            craft(&[0, 1, 2, 3, 5]),
+            Some((BlockType::IronHelmet, 1)),
+            "шлем: «III» / «I I»"
+        );
+        assert_eq!(
+            craft(&[0, 1, 2, 3, 5, 6, 7, 8]),
+            Some((BlockType::IronChestplate, 1)),
+            "нагрудник: «III» / «I I» / «III»"
+        );
+        assert_eq!(
+            craft(&[0, 1, 2, 3, 5, 6, 8]),
+            Some((BlockType::IronLeggings, 1)),
+            "поножи: «III» / «I I» / «I I»"
+        );
+        assert_eq!(
+            craft(&[0, 2, 3, 5]),
+            Some((BlockType::IronBoots, 1)),
+            "ботинки: «I I» / «I I»"
+        );
     }
 }
 

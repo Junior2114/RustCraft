@@ -45,6 +45,7 @@ struct VertexInput {
     @location(2) face_id: u32,
     @location(3) tex_layer: u32,
     @location(4) uv_rect: vec4<f32>,
+    @location(5) tint: vec4<f32>,
 };
 
 struct VertexOutput {
@@ -55,6 +56,7 @@ struct VertexOutput {
     @location(3) @interpolate(flat) face_id: u32,
     @location(4) @interpolate(flat) tex_layer: u32,
     @location(5) @interpolate(flat) uv_rect: vec4<f32>,
+    @location(6) tint: vec3<f32>,
 };
 
 @vertex
@@ -65,6 +67,7 @@ fn vs_main(model: VertexInput) -> VertexOutput {
     out.face_id = model.face_id;
     out.tex_layer = model.tex_layer;
     out.uv_rect = model.uv_rect;
+    out.tint = model.tint.rgb;
     out.clip_position = uniforms.view_proj * vec4<f32>(model.position, 1.0);
 
     let light_space = uniforms.light_view_proj * vec4<f32>(model.position, 1.0);
@@ -93,9 +96,13 @@ fn calc_shadow(shadow_pos: vec3<f32>) -> f32 {
 }
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    // Контур блока под прицелом (face_id = 6): яркая подсветка рёбер.
+    // Контур блока под прицелом (face_id = 6 — чёрный), белая рамка
+    // выбранного дерева/руды в режиме срубки (face_id = 7).
     if (in.face_id == 6u) {
         return vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    }
+    if (in.face_id == 7u) {
+        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
     }
 
     var tex_color: vec4<f32>;
@@ -146,6 +153,8 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     if (tex_color.a < 0.5) {
         discard;
     }
+    // Плавный биомный оттенок (например, трава в берёзовом лесу).
+    tex_color = vec4<f32>(tex_color.rgb * in.tint, tex_color.a);
 
     var face_light = 1.0;
     if (in.face_id == 1u) {

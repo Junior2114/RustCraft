@@ -88,6 +88,52 @@ pub enum TextureId {
     WaterFlow = 63,
     /// Подводный оверлей (water_overlay.png, синий).
     WaterOverlay = 64,
+    /// Пустое ведро (серое ведро, сгенерировано программно).
+    EmptyBucket = 65,
+    /// Ведро с водой (синее ведро, сгенерировано программно).
+    WaterBucket = 66,
+    /// Железный шлем (серый шлем, сгенерировано программно).
+    IronHelmet = 67,
+    /// Железный нагрудник (серая кираса, сгенерировано программно).
+    IronChestplate = 68,
+    /// Железные поножи (серые поножи, сгенерировано программно).
+    IronLeggings = 69,
+    /// Железные ботинки (серые ботинки, сгенерировано программно).
+    IronBoots = 70,
+    /// Боковая грань берёзового бревна.
+    BirchLogSide = 71,
+    /// Верх/низ берёзового бревна.
+    BirchLogTop = 72,
+    /// Берёзовые листья.
+    BirchLeaves = 73,
+    /// Берёзовые доски.
+    BirchPlanks = 74,
+    /// Берёзовые листья с яблоком (текстуры генерируются процедурно).
+    BirchLeavesApple = 75,
+    BirchLeavesApple2 = 76,
+    BirchLeavesApple3 = 77,
+    BirchLeavesApple4 = 78,
+    BirchLeavesApple5 = 79,
+    BirchLeavesApple6 = 80,
+    /// Текстуры котла.
+    CauldronTop = 81,
+    CauldronSide = 82,
+    CauldronBottom = 83,
+    CauldronInner = 84,
+    /// Дубовые листья с тремя и четырьмя яблоками.
+    LeavesAppleThree = 85,
+    LeavesAppleFour = 86,
+    /// Берёзовые листья с тремя и четырьмя яблоками.
+    BirchLeavesAppleThree = 87,
+    BirchLeavesAppleFour = 88,
+    /// Текстура тела овцы (64×32, ванильная).
+    Sheep = 89,
+    /// Текстура шерстяного слоя овцы (64×32, ванильная).
+    SheepWool = 90,
+    /// Ножницы — плоский предмет для стрижки овец.
+    Shears = 91,
+    /// Белая шерсть — блок, выпадает при стрижке овцы.
+    WhiteWool = 92,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -111,7 +157,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 65] = [
+    pub const ALL: [TextureId; 93] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -177,6 +223,34 @@ impl TextureId {
         Self::Water,
         Self::WaterFlow,
         Self::WaterOverlay,
+        Self::EmptyBucket,
+        Self::WaterBucket,
+        Self::IronHelmet,
+        Self::IronChestplate,
+        Self::IronLeggings,
+        Self::IronBoots,
+        Self::BirchLogSide,
+        Self::BirchLogTop,
+        Self::BirchLeaves,
+        Self::BirchPlanks,
+        Self::BirchLeavesApple,
+        Self::BirchLeavesApple2,
+        Self::BirchLeavesApple3,
+        Self::BirchLeavesApple4,
+        Self::BirchLeavesApple5,
+        Self::BirchLeavesApple6,
+        Self::CauldronTop,
+        Self::CauldronSide,
+        Self::CauldronBottom,
+        Self::CauldronInner,
+        Self::LeavesAppleThree,
+        Self::LeavesAppleFour,
+        Self::BirchLeavesAppleThree,
+        Self::BirchLeavesAppleFour,
+        Self::Sheep,
+        Self::SheepWool,
+        Self::Shears,
+        Self::WhiteWool,
     ];
 
     #[inline]
@@ -330,6 +404,57 @@ impl Assets {
                 let bytes = Self::apple_leaves_bytes(id).unwrap_or(&[]);
                 load_raw(bytes, false, false)
             }
+            TextureId::LeavesAppleThree | TextureId::LeavesAppleFour => {
+                let tile = Self::load_oak_multi_apple_tile(id == TextureId::LeavesAppleFour);
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
+            TextureId::BirchLeavesApple
+            | TextureId::BirchLeavesApple2
+            | TextureId::BirchLeavesApple3
+            | TextureId::BirchLeavesApple4
+            | TextureId::BirchLeavesApple5
+            | TextureId::BirchLeavesApple6
+            | TextureId::BirchLeavesAppleThree
+            | TextureId::BirchLeavesAppleFour => {
+                let variant = Self::birch_apple_variant_index(id);
+                let tile = Self::load_birch_apple_leaves_tile(variant);
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
+            TextureId::CauldronTop => load_raw(
+                include_bytes!("../../textures/cauldron_top.png"),
+                false,
+                false,
+            ),
+            TextureId::CauldronSide => load_raw(
+                include_bytes!("../../textures/cauldron_side.png"),
+                false,
+                false,
+            ),
+            TextureId::CauldronBottom => load_raw(
+                include_bytes!("../../textures/cauldron_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::CauldronInner => load_raw(
+                include_bytes!("../../textures/cauldron_inner.png"),
+                false,
+                false,
+            ),
+            TextureId::Sheep => image::load_from_memory(include_bytes!("../../textures/sheep.png"))
+                .expect("sheep.png")
+                .resize_exact(256, 256, FilterType::Nearest)
+                .to_rgba8(),
+            TextureId::SheepWool => {
+                image::load_from_memory(include_bytes!("../../textures/sheep_wool.png"))
+                    .expect("sheep_wool.png")
+                    .resize_exact(256, 256, FilterType::Nearest)
+                    .to_rgba8()
+            }
+            TextureId::WhiteWool => load_raw(
+                include_bytes!("../../textures/white_wool.png"),
+                false,
+                false,
+            ),
             // Legacy-слой: раньше здесь был атлас grass.jpg, теперь это та же
             // боковая грань, что и GrassSide (оставлен для совместимости id).
             TextureId::Grass | TextureId::GrassSide => load_raw(
@@ -348,10 +473,10 @@ impl Assets {
             TextureId::Dirt => load_raw(include_bytes!("../../textures/dirt.png"), false, false),
             TextureId::Stone => load_raw(include_bytes!("../../textures/stone.png"), false, false),
             TextureId::OakLogSide => {
-                load_raw(include_bytes!("../../textures/oak_log.jpg"), true, false)
+                load_raw(include_bytes!("../../textures/oak_log.png"), false, false)
             }
             TextureId::OakLogTop => load_raw(
-                include_bytes!("../../textures/oak_log_top.jpeg"),
+                include_bytes!("../../textures/oak_log_top.png"),
                 false,
                 false,
             ),
@@ -473,6 +598,23 @@ impl Assets {
                 let tile = Self::load_water_overlay_tile();
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
+            TextureId::BirchLogSide => {
+                load_raw(include_bytes!("../../textures/birch_log.png"), false, false)
+            }
+            TextureId::BirchLogTop => load_raw(
+                include_bytes!("../../textures/birch_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchLeaves => {
+                let tile = Self::load_birch_leaves_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
+            TextureId::BirchPlanks => load_raw(
+                include_bytes!("../../textures/birch_planks.png"),
+                false,
+                false,
+            ),
             other => {
                 let small = Self::build_small_icon(other);
                 image::imageops::resize(&small, 256, 256, FilterType::Nearest)
@@ -491,6 +633,50 @@ impl Assets {
                 let bytes = Self::apple_leaves_bytes(id).unwrap_or(&[]);
                 Self::iso_single(bytes, false, false)
             }
+            TextureId::LeavesAppleThree | TextureId::LeavesAppleFour => {
+                let tile = Self::load_oak_multi_apple_tile(id == TextureId::LeavesAppleFour);
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
+            TextureId::BirchLeavesApple
+            | TextureId::BirchLeavesApple2
+            | TextureId::BirchLeavesApple3
+            | TextureId::BirchLeavesApple4
+            | TextureId::BirchLeavesApple5
+            | TextureId::BirchLeavesApple6
+            | TextureId::BirchLeavesAppleThree
+            | TextureId::BirchLeavesAppleFour => {
+                let variant = Self::birch_apple_variant_index(id);
+                let tile = Self::load_birch_apple_leaves_tile(variant);
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
+            TextureId::CauldronTop => Self::iso_single(
+                include_bytes!("../../textures/cauldron_top.png"),
+                false,
+                false,
+            ),
+            TextureId::CauldronSide => {
+                let top = Self::load_tile(
+                    include_bytes!("../../textures/cauldron_top.png"),
+                    false,
+                    false,
+                );
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/cauldron_side.png"),
+                    false,
+                    false,
+                );
+                Self::render_iso_cube(&top, &side, &side)
+            }
+            TextureId::CauldronBottom => Self::iso_single(
+                include_bytes!("../../textures/cauldron_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::CauldronInner => Self::iso_single(
+                include_bytes!("../../textures/cauldron_inner.png"),
+                false,
+                false,
+            ),
             // Legacy-иконка: тот же куб, что у GrassSide.
             TextureId::Grass | TextureId::GrassSide => {
                 let top = Self::load_grass_top_tile();
@@ -531,16 +717,16 @@ impl Assets {
             }
             TextureId::OakLogSide => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/oak_log_top.jpeg"),
+                    include_bytes!("../../textures/oak_log_top.png"),
                     false,
                     false,
                 );
                 let side =
-                    Self::load_tile(include_bytes!("../../textures/oak_log.jpg"), true, false);
+                    Self::load_tile(include_bytes!("../../textures/oak_log.png"), false, false);
                 Self::render_iso_cube(&top, &side, &side)
             }
             TextureId::OakLogTop => Self::iso_single(
-                include_bytes!("../../textures/oak_log_top.jpeg"),
+                include_bytes!("../../textures/oak_log_top.png"),
                 false,
                 false,
             ),
@@ -759,6 +945,59 @@ impl Assets {
                 let tile = Self::load_water_overlay_tile();
                 image::imageops::resize(&tile, 32, 32, FilterType::Nearest)
             }
+            TextureId::EmptyBucket => {
+                Self::load_clean_sprite(include_bytes!("../../textures/bucket.png"))
+            }
+            TextureId::WaterBucket => {
+                Self::load_clean_sprite(include_bytes!("../../textures/water_bucket.png"))
+            }
+            TextureId::IronHelmet => {
+                Self::load_clean_sprite(include_bytes!("../../textures/iron_helmet.png"))
+            }
+            TextureId::IronChestplate => {
+                Self::load_clean_sprite(include_bytes!("../../textures/iron_chestplate.png"))
+            }
+            TextureId::IronLeggings => {
+                Self::load_clean_sprite(include_bytes!("../../textures/iron_leggings.png"))
+            }
+            TextureId::IronBoots => {
+                Self::load_clean_sprite(include_bytes!("../../textures/iron_boots.png"))
+            }
+            TextureId::BirchLogSide => {
+                let top = Self::load_tile(
+                    include_bytes!("../../textures/birch_log_top.png"),
+                    false,
+                    false,
+                );
+                let side =
+                    Self::load_tile(include_bytes!("../../textures/birch_log.png"), false, false);
+                Self::render_iso_cube(&top, &side, &side)
+            }
+            TextureId::BirchLogTop => Self::iso_single(
+                include_bytes!("../../textures/birch_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchLeaves => {
+                let tile = Self::load_birch_leaves_tile();
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
+            TextureId::BirchPlanks => Self::iso_single(
+                include_bytes!("../../textures/birch_planks.png"),
+                false,
+                false,
+            ),
+            TextureId::Sheep | TextureId::SheepWool => {
+                RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]))
+            }
+            TextureId::Shears => {
+                Self::load_clean_sprite(include_bytes!("../../textures/shears.png"))
+            }
+            TextureId::WhiteWool => Self::iso_single(
+                include_bytes!("../../textures/white_wool.png"),
+                false,
+                false,
+            ),
         }
     }
 
@@ -996,6 +1235,103 @@ impl Assets {
         }
     }
 
+    fn birch_apple_variant_index(id: TextureId) -> usize {
+        match id {
+            TextureId::BirchLeavesAppleThree => 6,
+            TextureId::BirchLeavesAppleFour => 7,
+            _ => (id as u32 - TextureId::BirchLeavesApple as u32) as usize,
+        }
+    }
+
+    /// Процедурная текстура берёзовых листьев с яблоком: берём окрашенную
+    /// листву и рисуем поверх пиксельное яблоко (или до четырёх) в разных местах.
+    fn load_birch_apple_leaves_tile(variant: usize) -> RgbaImage {
+        let mut tile = Self::load_birch_leaves_tile();
+        let apples: &[(u32, u32)] = match variant % 8 {
+            0 => &[(2, 2)],
+            1 => &[(9, 2)],
+            2 => &[(2, 9)],
+            3 => &[(9, 9)],
+            4 => &[(5, 6)],
+            5 => &[(2, 3), (9, 8)],
+            6 => &[(2, 2), (9, 2), (5, 8)],
+            _ => &[(2, 2), (9, 2), (2, 9), (9, 9)],
+        };
+        for &(ox, oy) in apples {
+            Self::draw_pixel_apple(&mut tile, ox, oy);
+        }
+        tile
+    }
+
+    /// Дубовые листья с тремя или четырьмя яблоками: берём готовую текстуру с
+    /// двумя яблоками и дорисовываем недостающие в свободных углах.
+    fn load_oak_multi_apple_tile(four: bool) -> RgbaImage {
+        let mut tile = image::load_from_memory(include_bytes!("../../textures/leaves_apple6.png"))
+            .expect("leaves_apple6.png")
+            .resize_exact(16, 16, FilterType::Nearest)
+            .to_rgba8();
+        Self::draw_pixel_apple(&mut tile, 9, 2);
+        if four {
+            Self::draw_pixel_apple(&mut tile, 1, 9);
+        }
+        tile
+    }
+
+    /// Рисует маленькое яблоко 5×5 (с черенком и листиком) в точке (ox, oy).
+    fn draw_pixel_apple(tile: &mut RgbaImage, ox: u32, oy: u32) {
+        const RED: Rgba<u8> = Rgba([196, 36, 30, 255]);
+        const BRIGHT: Rgba<u8> = Rgba([236, 92, 76, 255]);
+        const DARK: Rgba<u8> = Rgba([146, 24, 22, 255]);
+        const STEM: Rgba<u8> = Rgba([92, 62, 24, 255]);
+        const LEAF: Rgba<u8> = Rgba([56, 122, 32, 255]);
+        let (w, h) = tile.dimensions();
+        let mut put = |dx: u32, dy: u32, color: Rgba<u8>| {
+            let x = ox + dx;
+            let y = oy + dy;
+            if x < w && y < h {
+                tile.put_pixel(x, y, color);
+            }
+        };
+        put(2, 0, STEM);
+        put(3, 0, LEAF);
+        for dx in 1..=3 {
+            put(dx, 1, RED);
+        }
+        put(1, 2, BRIGHT);
+        put(2, 2, BRIGHT);
+        put(3, 2, RED);
+        put(4, 2, RED);
+        for dx in 0..=4 {
+            put(dx, 3, RED);
+        }
+        put(0, 3, DARK);
+        put(4, 3, DARK);
+        put(1, 4, RED);
+        put(2, 4, DARK);
+        put(3, 4, RED);
+    }
+
+    /// Текстура берёзовых листьев приходит серой (как в ванильном ресурспаке),
+    /// поэтому её нужно окрасить: берёза светлее и чуть желтее дуба.
+    fn load_birch_leaves_tile() -> RgbaImage {
+        let raw = image::load_from_memory(include_bytes!("../../textures/birch_leaves.png"))
+            .expect("birch_leaves.png")
+            .to_rgba8();
+        let mut tile = image::imageops::resize(&raw, 16, 16, FilterType::Nearest);
+        for p in tile.pixels_mut() {
+            if p[3] < 128 {
+                *p = Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / (3.0 * 255.0);
+            p[0] = (lum * 117.0).min(255.0) as u8;
+            p[1] = (lum * 237.0).min(255.0) as u8;
+            p[2] = (lum * 68.0).min(255.0) as u8;
+            p[3] = 255;
+        }
+        tile
+    }
+
     fn iso_single(bytes: &[u8], crop_oak: bool, remove_white: bool) -> RgbaImage {
         let tile = Self::load_tile(bytes, crop_oak, remove_white);
         Self::render_iso_cube(&tile, &tile, &tile)
@@ -1150,6 +1486,8 @@ mod tests {
         assert_eq!(TextureId::FurnaceFrontOn.layer(), 27);
         assert_eq!(TextureId::Torch.layer(), 47);
         assert_eq!(TextureId::TorchFlame.layer(), 49);
+        assert_eq!(TextureId::Water.layer(), 62);
+        assert_eq!(TextureId::WaterFlow.layer(), 63);
         for (idx, id) in TextureId::ALL.iter().enumerate() {
             assert_eq!(*id as u32, idx as u32, "{id:?} вне порядка ALL");
         }
@@ -1158,6 +1496,8 @@ mod tests {
         assert!(!shader.contains("in.tex_layer == 47u"));
         assert!(!shader.contains("in.tex_layer == 49u"));
         assert!(shader.contains("uniforms.emissive_layers"));
+        assert!(shader.contains("const WATER_STILL_LAYER: u32 = 62u"));
+        assert!(shader.contains("const WATER_FLOW_LAYER: u32 = 63u"));
         let (layers, count) = *crate::camera::emissive_uniform_data();
         assert_eq!(count, 3.0);
         assert_eq!(layers[0][0], 27.0);
@@ -1232,6 +1572,36 @@ mod tests {
     }
 
     #[test]
+    fn birch_apple_leaves_textures_are_procedural_and_varied() {
+        let base = Assets::load_birch_leaves_tile();
+        let mut seen = std::collections::HashSet::new();
+        for variant in 0..6 {
+            let tile = Assets::load_birch_apple_leaves_tile(variant);
+            assert_eq!(tile.dimensions(), (16, 16));
+            let red = tile
+                .pixels()
+                .filter(|p| p[3] == 255 && p[0] > 150 && p[0] > p[1] + 80)
+                .count();
+            assert!(
+                red >= 8,
+                "вариант {variant}: мало красных пикселей яблока: {red}"
+            );
+            assert_ne!(tile.as_raw(), base.as_raw());
+            assert!(
+                seen.insert(tile.as_raw().clone()),
+                "варианты не должны повторяться"
+            );
+        }
+        let icon = Assets::build_small_icon(TextureId::BirchLeavesApple);
+        assert_eq!(icon.dimensions(), (32, 32));
+        assert!(icon.pixels().filter(|p| p[3] > 0).count() > 300);
+        assert_eq!(
+            Assets::build_gpu_layer(TextureId::BirchLeavesApple).dimensions(),
+            (256, 256)
+        );
+    }
+
+    #[test]
     fn chest_icon_is_rendered_as_iso_model() {
         let icon = Assets::render_chest_icon();
         assert_eq!(icon.dimensions(), (32, 32));
@@ -1240,6 +1610,40 @@ mod tests {
         // Сундук 14×14 пикселей не должен занимать всю иконку целиком.
         assert!(opaque < 32 * 32);
     }
+    #[test]
+    fn birch_leaves_are_tinted_green_and_differ_from_oak() {
+        let avg = |img: &RgbaImage| -> (f32, f32, f32) {
+            let (mut r, mut g, mut b, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for p in img.pixels() {
+                if p[3] > 128 {
+                    r += p[0] as f32;
+                    g += p[1] as f32;
+                    b += p[2] as f32;
+                    n += 1.0;
+                }
+            }
+            let n = n.max(1.0);
+            (r / n, g / n, b / n)
+        };
+        let birch_img = Assets::load_birch_leaves_tile();
+        let oak_img = Assets::load_tile(include_bytes!("../../textures/leaves.webp"), false, true);
+        let (br, bg, bb) = avg(&birch_img);
+        let (or, og, ob) = avg(&oak_img);
+        assert!(
+            bg > br + 20.0 && bg > bb + 20.0,
+            "берёзовые листья должны быть зелёными: ({br:.0}, {bg:.0}, {bb:.0})"
+        );
+        assert!(
+            (br - or).abs() + (bg - og).abs() + (bb - ob).abs() > 5.0,
+            "берёза должна чуть отличаться от дуба"
+        );
+        assert!(
+            (br - or).abs() + (bg - og).abs() + (bb - ob).abs() < 120.0,
+            "берёза должна быть близка по цвету к дубу"
+        );
+        assert!(br > or, "берёза должна быть чуть светлее дуба");
+    }
+
     #[test]
     fn water_texture_strips_and_overlay_are_valid() {
         let still = Assets::load_water_still_strip();

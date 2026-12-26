@@ -74,7 +74,9 @@ pub struct ChestQuad {
 /// Строит локальную геометрию сундука (без боковых стенок-дублей).
 /// Возвращает слой атласа и квады; используется рендером в мире, в руке,
 /// у выпавших предметов и для изометрической иконки инвентаря.
-pub fn local_quads(open: f32, half: Option<ChestHalf>) -> (u32, Vec<ChestQuad>) {
+/// Возвращает фиксированный массив (18 квадов: корпус 6 + крышка 6 + замок 6),
+/// чтобы не аллоцировать Vec на каждый сундук каждый кадр.
+pub fn local_quads(open: f32, half: Option<ChestHalf>) -> (u32, [ChestQuad; 18]) {
     // Все размеры и позиции — в ванильных пикселях модели (1/16 блока),
     // уже относительно центра блока по X/Z и земли по Y.
     let (layer, body_min, body_dims, lid_min, lid_dims, latch_min, latch_dims) = match half {
@@ -107,71 +109,81 @@ pub fn local_quads(open: f32, half: Option<ChestHalf>) -> (u32, Vec<ChestQuad>) 
         ),
     };
 
-    let mut quads = Vec::with_capacity(18);
-    let push_vanilla_box = |quads: &mut Vec<ChestQuad>, min: Vec3, dims: Vec3, u: f32, v: f32| {
-        let max = min + dims;
-        let (x0, y0, z0) = (min.x, min.y, min.z);
-        let (x1, y1, z1) = (max.x, max.y, max.z);
-        let corners_px: [[Vec3; 4]; 6] = [
-            // +Y
-            [
-                Vec3::new(x0, y1, z0),
-                Vec3::new(x0, y1, z1),
-                Vec3::new(x1, y1, z1),
-                Vec3::new(x1, y1, z0),
-            ],
-            // -Y
-            [
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x1, y0, z1),
-            ],
-            // +Z
-            [
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x1, y0, z1),
-                Vec3::new(x1, y1, z1),
-                Vec3::new(x0, y1, z1),
-            ],
-            // -Z
-            [
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x0, y1, z0),
-                Vec3::new(x1, y1, z0),
-            ],
-            // +X
-            [
-                Vec3::new(x1, y0, z1),
-                Vec3::new(x1, y0, z0),
-                Vec3::new(x1, y1, z0),
-                Vec3::new(x1, y1, z1),
-            ],
-            // -X
-            [
-                Vec3::new(x0, y0, z0),
-                Vec3::new(x0, y0, z1),
-                Vec3::new(x0, y1, z1),
-                Vec3::new(x0, y1, z0),
-            ],
-        ];
-        let rects = box_face_rects(u, v, dims.x, dims.y, dims.z);
-        let uvs = [TOP_UVS, BOTTOM_UVS, SIDE_UVS, SIDE_UVS, SIDE_UVS, SIDE_UVS];
-        for face in 0..6 {
-            let corners = std::array::from_fn(|i| corners_px[face][i] / 16.0);
-            quads.push(ChestQuad {
-                corners,
-                face_id: face as u32,
-                uv_rect: rects[face],
-                tex_coords: uvs[face],
-            });
-        }
+    let empty_quad = ChestQuad {
+        corners: [Vec3::ZERO; 4],
+        face_id: 0,
+        uv_rect: [0.0; 4],
+        tex_coords: [[0.0; 2]; 4],
     };
+    let mut quads = [empty_quad; 18];
+    let mut n = 0;
+
+    let push_vanilla_box =
+        |quads: &mut [ChestQuad], n: &mut usize, min: Vec3, dims: Vec3, u: f32, v: f32| {
+            let max = min + dims;
+            let (x0, y0, z0) = (min.x, min.y, min.z);
+            let (x1, y1, z1) = (max.x, max.y, max.z);
+            let corners_px: [[Vec3; 4]; 6] = [
+                // +Y
+                [
+                    Vec3::new(x0, y1, z0),
+                    Vec3::new(x0, y1, z1),
+                    Vec3::new(x1, y1, z1),
+                    Vec3::new(x1, y1, z0),
+                ],
+                // -Y
+                [
+                    Vec3::new(x0, y0, z1),
+                    Vec3::new(x0, y0, z0),
+                    Vec3::new(x1, y0, z0),
+                    Vec3::new(x1, y0, z1),
+                ],
+                // +Z
+                [
+                    Vec3::new(x0, y0, z1),
+                    Vec3::new(x1, y0, z1),
+                    Vec3::new(x1, y1, z1),
+                    Vec3::new(x0, y1, z1),
+                ],
+                // -Z
+                [
+                    Vec3::new(x1, y0, z0),
+                    Vec3::new(x0, y0, z0),
+                    Vec3::new(x0, y1, z0),
+                    Vec3::new(x1, y1, z0),
+                ],
+                // +X
+                [
+                    Vec3::new(x1, y0, z1),
+                    Vec3::new(x1, y0, z0),
+                    Vec3::new(x1, y1, z0),
+                    Vec3::new(x1, y1, z1),
+                ],
+                // -X
+                [
+                    Vec3::new(x0, y0, z0),
+                    Vec3::new(x0, y0, z1),
+                    Vec3::new(x0, y1, z1),
+                    Vec3::new(x0, y1, z0),
+                ],
+            ];
+            let rects = box_face_rects(u, v, dims.x, dims.y, dims.z);
+            let uvs = [TOP_UVS, BOTTOM_UVS, SIDE_UVS, SIDE_UVS, SIDE_UVS, SIDE_UVS];
+            for face in 0..6 {
+                let corners = std::array::from_fn(|i| corners_px[face][i] / 16.0);
+                quads[*n] = ChestQuad {
+                    corners,
+                    face_id: face as u32,
+                    uv_rect: rects[face],
+                    tex_coords: uvs[face],
+                };
+                *n += 1;
+            }
+        };
 
     // В ванильной модели основание лежит на земле (y 0..10), крышка 9..14
     // и на 1 пиксель перекрывает корпус, замок — 7..11 и выступает вперёд.
-    push_vanilla_box(&mut quads, body_min, body_dims, 0.0, 19.0);
+    push_vanilla_box(&mut quads, &mut n, body_min, body_dims, 0.0, 19.0);
 
     // Крышка и замок вращаются вокруг ванильной точки PartPose.offset(0, 9, 1),
     // то есть заднего верхнего ребра: локально (-8, 9, -7) пикселей.
@@ -181,16 +193,20 @@ pub fn local_quads(open: f32, half: Option<ChestHalf>) -> (u32, Vec<ChestQuad>) 
         * Mat4::from_rotation_x(angle)
         * Mat4::from_translation(-pivot);
 
-    let mut lid_quads = Vec::with_capacity(12);
-    push_vanilla_box(&mut lid_quads, lid_min, lid_dims, 0.0, 0.0);
-    push_vanilla_box(&mut lid_quads, latch_min, latch_dims, 0.0, 0.0);
-    for mut quad in lid_quads {
+    let mut lid_quads = [empty_quad; 12];
+    let mut lid_n = 0;
+    push_vanilla_box(&mut lid_quads, &mut lid_n, lid_min, lid_dims, 0.0, 0.0);
+    push_vanilla_box(&mut lid_quads, &mut lid_n, latch_min, latch_dims, 0.0, 0.0);
+    for quad in lid_quads.iter().take(lid_n) {
+        let mut quad = *quad;
         quad.corners = quad
             .corners
             .map(|corner| lid_rotation.transform_point3(corner));
-        quads.push(quad);
+        quads[n] = quad;
+        n += 1;
     }
 
+    debug_assert_eq!(n, 18, "ожидалось ровно 18 квадов сундука");
     (layer, quads)
 }
 

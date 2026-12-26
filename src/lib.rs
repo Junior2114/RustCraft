@@ -6,7 +6,7 @@ mod render;
 mod ui;
 mod world;
 
-pub use gameplay::{block, chest, crafting, dropped_items, furnace, game, items, player};
+pub use gameplay::{block, chest, crafting, dropped_items, furnace, game, items, mobs, player};
 pub use render::{
     assets, camera, chest_model, cube, first_person_hand, gpu, mesh_builder, particles, pipelines,
     renderer, steve, texture,

@@ -2,6 +2,8 @@ use super::GameState;
 use crate::{
     audio::{Material, SoundEvent},
     block::BlockType,
+    chunk::CHUNK_HEIGHT,
+    items::ItemStack,
     player::GameMode,
 };
 use glam::Vec3;
@@ -25,7 +27,57 @@ impl GameState {
             .spawn_break(BlockType::Apple, coord, seed ^ 0x00A9_91E5);
     }
 
-    fn on_block_removed(&mut self, device: &wgpu::Device, coord: [i32; 3], seed: u32) {
+    /// Роняет столько яблок, сколько их висит на листве (1..4), с лёгкой
+    /// задержкой подбора, чтобы яблоки успели вылететь из кроны.
+    fn drop_apple_leaves(&mut self, coord: [i32; 3], block: BlockType, seed: u32) {
+        let count = block.apple_count().unwrap_or(1) as u32;
+        self.trigger_apple_drop_feedback(coord, seed);
+        for i in 0..count {
+            let item_seed = seed.wrapping_add(i.wrapping_mul(0x45D9_F3B));
+            self.dropped_items.spawn_with_delay(
+                BlockType::Apple,
+                coord,
+                item_seed,
+                0.65 + i as f32 * 0.12,
+            );
+        }
+    }
+
+    /// Срубает всё дерево целиком: ствол, листву и яблоки на ней.
+    /// `drop_loot = false` в творческом режиме — блоки просто исчезают.
+    fn break_tree(
+        &mut self,
+        hit_coord: [i32; 3],
+        log_block: BlockType,
+        held_tool: Option<BlockType>,
+        seed: u32,
+        drop_loot: bool,
+    ) {
+        let blocks = self.world.tree_blocks(hit_coord);
+        self.audio
+            .play(SoundEvent::BlockBreak(Material::of(log_block)));
+        for (idx, pos) in blocks.into_iter().enumerate() {
+            let block = self.world.get_block(pos[0], pos[1], pos[2]);
+            if block == BlockType::Air {
+                continue;
+            }
+            let item_seed = seed.wrapping_add((idx as u32).wrapping_mul(0x9E37_79B1));
+            self.particles.spawn_break(block, pos, item_seed);
+            if drop_loot {
+                if block.is_log() {
+                    if let Some(drop) = block.drop_item_with_tool(held_tool) {
+                        self.dropped_items.spawn(drop, pos, item_seed);
+                    }
+                } else if block.is_apple_leaves() {
+                    self.drop_apple_leaves(pos, block, item_seed);
+                }
+            }
+            self.on_block_removed(pos, item_seed);
+            self.world.set_block(pos[0], pos[1], pos[2], BlockType::Air);
+        }
+    }
+
+    fn on_block_removed(&mut self, coord: [i32; 3], seed: u32) {
         // Сам разрушенный блок выпадает через `drop_item_with_tool`; здесь
         // обрабатываем только зависимые блоки, иначе лестница выпадала дважды.
         // Факел или трава на разрушенном блоке опоры выпадают предметом.
@@ -33,7 +85,7 @@ impl GameState {
         let above_block = self.world.get_block(above[0], above[1], above[2]);
         if above_block == BlockType::Torch || above_block.is_cross_plant() {
             self.world
-                .set_block(device, above[0], above[1], above[2], BlockType::Air);
+                .set_block(above[0], above[1], above[2], BlockType::Air);
             self.dropped_items.spawn(above_block, above, seed);
         }
         // Лестницы, прикреплённые к разрушенному блоку, падают предметом.
@@ -41,8 +93,7 @@ impl GameState {
             let p = [coord[0] + normal[0], coord[1], coord[2] + normal[2]];
             let ladder = self.world.get_block(p[0], p[1], p[2]);
             if ladder.ladder_facing() == Some((normal[0], normal[2])) {
-                self.world
-                    .set_block(device, p[0], p[1], p[2], BlockType::Air);
+                self.world.set_block(p[0], p[1], p[2], BlockType::Air);
                 self.dropped_items.spawn(BlockType::Ladder, p, seed);
             }
         }
@@ -65,7 +116,7 @@ impl GameState {
         }
     }
 
-    pub fn set_mining(&mut self, device: &wgpu::Device, mining: bool) {
+    pub fn set_mining(&mut self, mining: bool) {
         if self.game_mode == GameMode::Spectator {
             self.is_mining = false;
             return;
@@ -80,12 +131,12 @@ impl GameState {
             // Взмах рукой на старте добычи (если цель не блок — это свинг в воздух).
             self.audio.play(SoundEvent::Swing);
             if self.game_mode == GameMode::Creative {
-                self.update_mining(device, 0.0);
+                self.update_mining(0.0);
             }
         }
     }
 
-    pub(super) fn update_mining(&mut self, device: &wgpu::Device, dt: f32) {
+    pub(super) fn update_mining(&mut self, dt: f32) {
         if !self.is_mining {
             return;
         }
@@ -108,16 +159,15 @@ impl GameState {
                 .world
                 .get_block(hit.block[0], hit.block[1], hit.block[2]);
             let seed = (self.elapsed_time * 1000.0) as u32;
-            self.particles.spawn_break(block, hit.block, seed);
-            self.audio.play(SoundEvent::BlockBreak(Material::of(block)));
-            self.on_block_removed(device, hit.block, seed);
-            self.world.set_block(
-                device,
-                hit.block[0],
-                hit.block[1],
-                hit.block[2],
-                BlockType::Air,
-            );
+            if self.feller_mode && block.is_log() {
+                self.break_tree(hit.block, block, None, seed, false);
+            } else {
+                self.particles.spawn_break(block, hit.block, seed);
+                self.audio.play(SoundEvent::BlockBreak(Material::of(block)));
+                self.on_block_removed(hit.block, seed);
+                self.world
+                    .set_block(hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
+            }
             self.is_mining = false;
             self.mining_block = None;
             self.mining_progress = 0.0;
@@ -152,57 +202,83 @@ impl GameState {
         self.mining_progress += dt / break_time;
         if self.mining_progress >= 1.0 {
             let seed = (self.elapsed_time * 1000.0) as u32;
-            self.particles.spawn_break(block, hit.block, seed);
-            self.audio.play(SoundEvent::BlockBreak(Material::of(block)));
+            if self.feller_mode && block.is_log() {
+                self.break_tree(hit.block, block, held_tool, seed, true);
+            } else {
+                self.particles.spawn_break(block, hit.block, seed);
+                self.audio.play(SoundEvent::BlockBreak(Material::of(block)));
 
-            if let Some(drop) = block.drop_item_with_tool(held_tool) {
-                if drop == BlockType::Apple {
-                    self.trigger_apple_drop_feedback(hit.block, seed);
-                    self.dropped_items
-                        .spawn_with_delay(drop, hit.block, seed, 0.65);
-                } else {
-                    self.dropped_items.spawn(drop, hit.block, seed);
+                if let Some(drop) = block.drop_item_with_tool(held_tool) {
+                    if block.is_apple_leaves() {
+                        self.drop_apple_leaves(hit.block, block, seed);
+                    } else if drop == BlockType::Apple {
+                        self.trigger_apple_drop_feedback(hit.block, seed);
+                        self.dropped_items
+                            .spawn_with_delay(drop, hit.block, seed, 0.65);
+                    } else {
+                        self.dropped_items.spawn(drop, hit.block, seed);
+                    }
+                } else if block == BlockType::Leaves {
+                    // Как в Java Edition: дубовые листья с шансом 1/200 роняют яблоко.
+                    let mut hash = seed
+                        ^ (hit.block[0] as u32).wrapping_mul(73_856_093)
+                        ^ (hit.block[1] as u32).wrapping_mul(19_349_663)
+                        ^ (hit.block[2] as u32).wrapping_mul(83_492_791);
+                    hash ^= hash >> 13;
+                    hash = hash.wrapping_mul(1_274_126_177);
+                    hash ^= hash >> 16;
+                    if hash.is_multiple_of(200) {
+                        let drop_seed = seed ^ 0x5A17;
+                        self.trigger_apple_drop_feedback(hit.block, drop_seed);
+                        self.dropped_items.spawn_with_delay(
+                            BlockType::Apple,
+                            hit.block,
+                            drop_seed,
+                            0.9,
+                        );
+                    }
                 }
-            } else if block == BlockType::Leaves {
-                // Как в Java Edition: дубовые листья с шансом 1/200 роняют яблоко.
-                let mut hash = seed
-                    ^ (hit.block[0] as u32).wrapping_mul(73_856_093)
-                    ^ (hit.block[1] as u32).wrapping_mul(19_349_663)
-                    ^ (hit.block[2] as u32).wrapping_mul(83_492_791);
-                hash ^= hash >> 13;
-                hash = hash.wrapping_mul(1_274_126_177);
-                hash ^= hash >> 16;
-                if hash.is_multiple_of(200) {
-                    let drop_seed = seed ^ 0x5A17;
-                    self.trigger_apple_drop_feedback(hit.block, drop_seed);
-                    self.dropped_items.spawn_with_delay(
-                        BlockType::Apple,
-                        hit.block,
-                        drop_seed,
-                        0.9,
-                    );
-                }
+                self.on_block_removed(hit.block, seed);
+
+                self.world
+                    .set_block(hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
             }
-            self.on_block_removed(device, hit.block, seed);
 
             if self.hotbar.damage_selected_tool(self.game_mode) {
                 self.audio.play(SoundEvent::ToolBreak);
             }
 
-            self.world.set_block(
-                device,
-                hit.block[0],
-                hit.block[1],
-                hit.block[2],
-                BlockType::Air,
-            );
             self.mining_block = None;
             self.mining_progress = 0.0;
             self.dig_particle_timer = 0.0;
         }
     }
 
-    pub fn place_block(&mut self, device: &wgpu::Device) -> InteractResult {
+    /// Превращает ведро в выбранном слоте в противоположное (пустое ↔ с водой).
+    /// Стопка не теряется: одна единица меняется, остальные остаются в слоте,
+    /// а новое ведро уходит в рюкзак (при забитом инвентаре — падает в мир).
+    fn swap_selected_bucket(&mut self, to: BlockType, coord: [i32; 3]) {
+        let Some(stack) = self.hotbar.slots[self.hotbar.selected] else {
+            return;
+        };
+        if stack.count > 1 {
+            self.hotbar.slots[self.hotbar.selected] = Some(ItemStack {
+                count: stack.count - 1,
+                ..stack
+            });
+            let leftover =
+                self.hotbar
+                    .add_item_returning_remainder(to, 1, to.max_durability().unwrap_or(0));
+            if leftover > 0 {
+                let seed = (self.elapsed_time * 1000.0) as u32;
+                self.dropped_items.spawn(to, coord, seed);
+            }
+        } else {
+            self.hotbar.slots[self.hotbar.selected] = Some(ItemStack::new(to, 1));
+        }
+    }
+
+    pub fn place_block(&mut self) -> InteractResult {
         if self.game_mode == GameMode::Spectator {
             return InteractResult::None;
         }
@@ -211,6 +287,29 @@ impl GameState {
         let dir = self.player.camera.forward();
 
         let hit = self.world.raycast(eye, dir, REACH_DISTANCE);
+
+        // Ножницы стригут овцу под прицелом: с неё падает шерсть.
+        if self.hotbar.active_block(self.game_mode) == Some(BlockType::Shears) {
+            if let Some((index, dist)) = self.mobs.ray_hit(eye, dir, REACH_DISTANCE) {
+                let block_dist = hit.map(|h| h.dist).unwrap_or(f32::INFINITY);
+                if dist <= block_dist {
+                    if let Some(sheep_pos) = self.mobs.shear(index) {
+                        let seed = (self.elapsed_time * 1000.0) as u32;
+                        let coord = [
+                            sheep_pos.x.floor() as i32,
+                            sheep_pos.y.floor() as i32,
+                            sheep_pos.z.floor() as i32,
+                        ];
+                        self.dropped_items.spawn(BlockType::WhiteWool, coord, seed);
+                        self.player.trigger_punch();
+                        self.audio.play(SoundEvent::Swing);
+                        self.hotbar.show_drop_notice("С овцы снята шерсть");
+                    }
+                }
+                return InteractResult::None;
+            }
+        }
+
         let target_block = hit
             .map(|hit| {
                 self.world
@@ -243,24 +342,37 @@ impl GameState {
             return InteractResult::None;
         };
 
-        // ПКМ яблоком по дубовым листьям: яблоко «вешается» на дерево,
-        // а разрушение таких листьев гарантированно роняет яблоко.
+        // ПКМ яблоком по листьям: яблоко «вешается» на дерево, на одном
+        // блоке листвы можно повесить до 4 яблок. Разрушение таких листьев
+        // роняет столько яблок, сколько на них висит.
         if selected_block == BlockType::Apple {
             if let Some(hit) = hit {
-                if target_block == BlockType::Leaves {
-                    // Каждый раз выбираем один из нескольких вариантов наложения
-                    // яблока, чтобы результат был визуально разным.
+                let is_leaves = matches!(target_block, BlockType::Leaves | BlockType::BirchLeaves)
+                    || target_block.is_apple_leaves();
+                if is_leaves {
+                    let current = target_block.apple_count().unwrap_or(0);
+                    if current >= 4 {
+                        return InteractResult::None;
+                    }
                     let seed = (self.elapsed_time * 1000.0) as u32
                         ^ (hit.block[0] as u32).wrapping_mul(73_856_093)
                         ^ (hit.block[1] as u32).wrapping_mul(19_349_663)
                         ^ (hit.block[2] as u32).wrapping_mul(83_492_791)
                         ^ (self.hotbar.selected as u32).wrapping_mul(2_654_435_761);
-                    let variant = BlockType::apple_leaves_variant(seed);
-                    self.player.trigger_punch();
-                    self.audio.play(SoundEvent::BlockPlace(Material::Leaf));
-                    self.world
-                        .set_block(device, hit.block[0], hit.block[1], hit.block[2], variant);
-                    self.hotbar.consume_selected(self.game_mode);
+                    let birch = target_block == BlockType::BirchLeaves
+                        || target_block.is_birch_apple_leaves();
+                    let next = if birch {
+                        BlockType::birch_apple_leaves_with_count(current + 1, seed)
+                    } else {
+                        BlockType::oak_apple_leaves_with_count(current + 1, seed)
+                    };
+                    if let Some(variant) = next {
+                        self.player.trigger_punch();
+                        self.audio.play(SoundEvent::BlockPlace(Material::Leaf));
+                        self.world
+                            .set_block(hit.block[0], hit.block[1], hit.block[2], variant);
+                        self.hotbar.consume_selected(self.game_mode);
+                    }
                     return InteractResult::None;
                 }
             }
@@ -271,6 +383,58 @@ impl GameState {
             if self.game_mode == GameMode::Survival && self.player.eat(food) {
                 self.audio.play(SoundEvent::Eat);
                 self.hotbar.consume_selected(self.game_mode);
+            }
+            return InteractResult::None;
+        }
+
+        // Ведро с водой: поставить источник воды в целевую клетку.
+        if selected_block == BlockType::WaterBucket {
+            let Some(hit) = hit else {
+                return InteractResult::None;
+            };
+            let tx = hit.block[0] + hit.normal[0];
+            let ty = hit.block[1] + hit.normal[1];
+            let tz = hit.block[2] + hit.normal[2];
+            if ty < 0 || ty >= CHUNK_HEIGHT as i32 {
+                return InteractResult::None;
+            }
+            let existing = self.world.get_block(tx, ty, tz);
+            // Источник уже стоит — ведро остаётся полным (как в Minecraft).
+            if existing == BlockType::Water {
+                return InteractResult::None;
+            }
+            // Вода занимает только пустую клетку, траву или текущую воду:
+            // твёрдый блок, факел и лестницу она не трогает.
+            if !matches!(existing, BlockType::Air | BlockType::ShortGrass) && !existing.is_water() {
+                return InteractResult::None;
+            }
+            // В творческом режиме ведро не тратится — льём из него бесконечно.
+            if self.game_mode != GameMode::Creative {
+                self.swap_selected_bucket(BlockType::EmptyBucket, [tx, ty, tz]);
+            }
+            self.player.trigger_punch();
+            self.audio.play(SoundEvent::BlockPlace(Material::Water));
+            self.world.set_block(tx, ty, tz, BlockType::Water);
+            return InteractResult::None;
+        }
+
+        // Пустое ведро: набрать воду из источника под прицелом. Обычный
+        // рейкаст воду пропускает, поэтому целиться приходится с учётом воды.
+        if selected_block == BlockType::EmptyBucket {
+            let water_hit = self.world.raycast_touching_water(eye, dir, REACH_DISTANCE);
+            if let Some(hit) = water_hit {
+                let target = self
+                    .world
+                    .get_block(hit.block[0], hit.block[1], hit.block[2]);
+                // Набираем только источник: текущую воду ведро не берёт.
+                if target == BlockType::Water {
+                    self.swap_selected_bucket(BlockType::WaterBucket, hit.block);
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::BlockPlace(Material::Water));
+                    // Источник исчезает, соседняя течь перестаёт им питаться.
+                    self.world
+                        .set_block(hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
+                }
             }
             return InteractResult::None;
         }
@@ -335,7 +499,7 @@ impl GameState {
                 self.player.trigger_punch();
                 self.audio
                     .play(SoundEvent::BlockPlace(Material::of(placed_block)));
-                self.world.set_block(device, tx, ty, tz, placed_block);
+                self.world.set_block(tx, ty, tz, placed_block);
                 self.hotbar.consume_selected(self.game_mode);
                 return InteractResult::None;
             }
@@ -347,7 +511,7 @@ impl GameState {
                 self.player.trigger_punch();
                 self.audio
                     .play(SoundEvent::BlockPlace(Material::of(placed_block)));
-                self.world.set_block(device, tx, ty, tz, placed_block);
+                self.world.set_block(tx, ty, tz, placed_block);
                 self.hotbar.consume_selected(self.game_mode);
             } else if feet_overlap > 0.0 && feet_overlap <= 0.65 {
                 let new_pos = Vec3::new(self.player.position.x, block_top, self.player.position.z);
@@ -360,7 +524,7 @@ impl GameState {
                     self.player.trigger_punch();
                     self.audio
                         .play(SoundEvent::BlockPlace(Material::of(placed_block)));
-                    self.world.set_block(device, tx, ty, tz, placed_block);
+                    self.world.set_block(tx, ty, tz, placed_block);
                     self.hotbar.consume_selected(self.game_mode);
                 }
             }

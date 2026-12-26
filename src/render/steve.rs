@@ -4,6 +4,7 @@ use std::cell::Cell;
 
 pub struct SteveModel {
     pub vertex_buffer: wgpu::Buffer,
+    pub preview_vertex_buffer: wgpu::Buffer, // отдельный буфер для превью инвентаря
     pub index_buffer: wgpu::Buffer,
     pub num_indices: Cell<u32>,
 }
@@ -15,6 +16,13 @@ impl SteveModel {
 
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Steve Vertex Buffer"),
+            size: (max_vertices * std::mem::size_of::<Vertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+
+        let preview_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Steve Preview Vertex Buffer"),
             size: (max_vertices * std::mem::size_of::<Vertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
@@ -39,6 +47,7 @@ impl SteveModel {
 
         Self {
             vertex_buffer,
+            preview_vertex_buffer,
             index_buffer,
             num_indices: Cell::new(6 * 36),
         }
@@ -255,6 +264,10 @@ impl SteveModel {
         );
 
         self.num_indices.set(6 * 36);
-        queue.write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(&vertices));
+        queue.write_buffer(
+            &self.preview_vertex_buffer,
+            0,
+            bytemuck::cast_slice(&vertices),
+        );
     }
 }

@@ -7,9 +7,64 @@ use crate::{
 use glam::Vec3;
 
 const DAY_LENGTH_SECONDS: f32 = 1200.0;
+/// Шаг симуляции мира — 20 тиков в секунду, как в Minecraft. Кадровая
+/// частота больше не меняет скорость мира: на слабой машине тики догоняют.
+const TICK_SECONDS: f32 = 1.0 / 20.0;
+/// Вода и песок обновляются раз в 5 тиков (0.25 с) — как задержка
+/// обновления жидкости в Minecraft.
+const FLUID_TICK_EVERY: u32 = 5;
+/// Зарастание земли травой — раз в 8 тиков (0.4 с).
+const GRASS_TICK_EVERY: u32 = 8;
+/// Потолок догоняющих тиков за кадр: после долгого простоя или
+/// сворачивания окна не отыгрываем сотни тиков подряд и не подвешиваем кадр.
+const MAX_CATCH_UP_TICKS: u32 = 10;
+
+/// Сколько игровых тиков нужно отыграть в этом кадре. Копит `dt` до
+/// `TICK_SECONDS`; если накопилось больше `MAX_CATCH_UP_TICKS`, лишнее
+/// отбрасывается (остаток меньше одного тика), чтобы после простоя мир
+/// не «догонял» реальное время бесконечной очередью тиков.
+fn collect_ticks(accumulator: &mut f32, dt: f32) -> u32 {
+    const EPS: f32 = 1e-6;
+    *accumulator += dt.max(0.0);
+    let mut ticks = 0;
+    while *accumulator + EPS >= TICK_SECONDS && ticks < MAX_CATCH_UP_TICKS {
+        *accumulator = (*accumulator - TICK_SECONDS).max(0.0);
+        ticks += 1;
+    }
+    if *accumulator + EPS >= TICK_SECONDS {
+        // Упёрлись в потолок догоняющих тиков — выравниваем фазу.
+        *accumulator %= TICK_SECONDS;
+    }
+    ticks
+}
 
 impl GameState {
+    /// Один тик мира: вода/песок каждые 5 тиков, трава каждые 8.
+    fn world_tick(&mut self) {
+        self.tick_counter = self.tick_counter.wrapping_add(1);
+        if self.tick_counter.is_multiple_of(FLUID_TICK_EVERY) {
+            let max_updates = if cfg!(target_os = "android") {
+                128
+            } else {
+                256
+            };
+            self.world.tick_fluids(max_updates);
+        }
+        if self.tick_counter.is_multiple_of(GRASS_TICK_EVERY) {
+            let elapsed = TICK_SECONDS * GRASS_TICK_EVERY as f32;
+            self.world.tick_grass_growth(self.tick_counter, elapsed);
+        }
+    }
+
     pub fn update(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, dt: f32) {
+        // Симуляция мира идёт фиксированными тиками 20 раз в секунду;
+        // рендер, анимации и ввод по-прежнему сглажены по реальному dt.
+        let ticks = collect_ticks(&mut self.tick_accumulator, dt);
+        for _ in 0..ticks {
+            self.world_tick();
+        }
+        let simulated_dt = ticks as f32 * TICK_SECONDS;
+        // Время суток и анимационные таймеры остаются плавными по кадровому dt.
         self.elapsed_time += dt;
         self.time_of_day = (self.time_of_day + dt / DAY_LENGTH_SECONDS) % 1.0;
 
@@ -25,6 +80,7 @@ impl GameState {
         }
 
         self.hotbar.update_timer(dt);
+        self.player.armor_points = self.hotbar.total_armor_points();
         let health_before = self.player.health;
         self.player.update(
             dt,
@@ -49,43 +105,21 @@ impl GameState {
         self.world
             .update(device, self.player.position, self.settings.render_distance);
 
-        // Вода течёт и песок падают отдельными шагами (5 игровых тиков =
-        // 0.25 с, как в Minecraft), чтобы поток не перегружал кадр на телефоне.
-        const FLUID_TICK_SECONDS: f32 = 0.25;
-        self.fluid_tick_timer += dt;
-        if self.fluid_tick_timer >= FLUID_TICK_SECONDS {
-            self.fluid_tick_timer -= FLUID_TICK_SECONDS;
-            let max_updates = if cfg!(target_os = "android") {
-                128
-            } else {
-                256
-            };
-            self.world.tick_fluids(device, max_updates);
-        }
-
         let target_exposure = self.compute_sky_exposure();
         self.sky_exposure += (target_exposure - self.sky_exposure) * (4.5 * dt).min(1.0);
-
-        self.grass_tick_timer += dt;
-        if self.grass_tick_timer >= 0.4 {
-            self.grass_tick_counter = self.grass_tick_counter.wrapping_add(1);
-            self.world
-                .tick_grass_growth(device, self.grass_tick_counter, self.grass_tick_timer);
-            self.grass_tick_timer = 0.0;
-        }
 
         if self.game_mode == GameMode::Spectator {
             self.is_mining = false;
             self.mining_block = None;
             self.mining_progress = 0.0;
         } else {
-            self.update_mining(device, dt);
+            self.update_mining(dt);
         }
 
         if !self.furnaces.is_empty() {
             let mut lit_changes = Vec::new();
             for (&coord, furnace) in &mut self.furnaces {
-                if furnace.tick(dt) {
+                if furnace.tick(simulated_dt) {
                     lit_changes.push((coord, furnace.is_burning()));
                 }
             }
@@ -94,7 +128,7 @@ impl GameState {
                 if cur.is_furnace() {
                     let target = cur.with_furnace_lit(burning);
                     if cur != target {
-                        self.world.set_block(device, fx, fy, fz, target);
+                        self.world.set_block(fx, fy, fz, target);
                     }
                 }
             }
@@ -129,6 +163,8 @@ impl GameState {
         if self.hotbar.pickups_total > pickups_before {
             self.audio.play(SoundEvent::Pickup);
         }
+        self.mobs
+            .update(queue, dt, &self.world, self.player.position);
         self.spawn_torch_embers(dt);
         self.particles.update(queue, dt, &self.world);
 
@@ -153,5 +189,58 @@ impl GameState {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticks_accumulate_to_fixed_step() {
+        let mut acc = 0.0;
+        assert_eq!(collect_ticks(&mut acc, 0.01), 0);
+        assert!(acc > 0.0);
+        assert_eq!(collect_ticks(&mut acc, 0.04), 1);
+        assert!(acc.abs() < 1e-4);
+        // 0.1 с = ровно два тика по 0.05 с.
+        assert_eq!(collect_ticks(&mut acc, 0.1), 2);
+        assert!(acc.abs() < 1e-4);
+        // Мелкие кадры 120 Гц копятся до тиков, а не теряются.
+        let mut acc = 0.0;
+        let mut total = 0;
+        for _ in 0..12 {
+            total += collect_ticks(&mut acc, 1.0 / 120.0);
+        }
+        assert_eq!(total, 2);
+    }
+
+    #[test]
+    fn catch_up_is_capped_and_drops_backlog() {
+        let mut acc = 0.0;
+        assert_eq!(collect_ticks(&mut acc, 5.0), MAX_CATCH_UP_TICKS);
+        assert!(acc < TICK_SECONDS, "остаток должен быть меньше тика: {acc}");
+        // После потолка следующий обычный кадр не продолжает догонять.
+        assert_eq!(collect_ticks(&mut acc, TICK_SECONDS), 1);
+        assert!(acc < TICK_SECONDS);
+    }
+
+    #[test]
+    fn negative_or_zero_dt_does_nothing() {
+        let mut acc = 0.0;
+        assert_eq!(collect_ticks(&mut acc, 0.0), 0);
+        assert_eq!(collect_ticks(&mut acc, -1.0), 0);
+        assert_eq!(acc, 0.0);
+    }
+
+    #[test]
+    fn fluid_and_grass_cadence_follows_tick_counter() {
+        // Проверяем расписание без GPU: тик 5/10/... — жидкость, 8/16/... — трава.
+        let fluid_ticks: Vec<u32> = (1..=40).filter(|t| t % FLUID_TICK_EVERY == 0).collect();
+        assert_eq!(fluid_ticks, vec![5, 10, 15, 20, 25, 30, 35, 40]);
+        let grass_ticks: Vec<u32> = (1..=40).filter(|t| t % GRASS_TICK_EVERY == 0).collect();
+        assert_eq!(grass_ticks, vec![8, 16, 24, 32, 40]);
+        assert!((TICK_SECONDS * GRASS_TICK_EVERY as f32 - 0.4).abs() < 1e-6);
+        assert!((TICK_SECONDS * FLUID_TICK_EVERY as f32 - 0.25).abs() < 1e-6);
     }
 }

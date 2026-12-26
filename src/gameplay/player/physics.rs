@@ -515,13 +515,11 @@ impl Player {
     fn compute_third_person_camera(&self, eye: Vec3, dir: Vec3, world: &World) -> Vec3 {
         let max_dist = 4.0f32;
         if let Some(hit) = world.raycast(eye, dir, max_dist + 0.3) {
-            let block_center = Vec3::new(
-                hit.block[0] as f32 + 0.5,
-                hit.block[1] as f32 + 0.5,
-                hit.block[2] as f32 + 0.5,
-            );
-            let dist = eye.distance(block_center);
-            eye + dir * (dist - 0.6).max(0.4)
+            // Камера должна остановиться перед самой гранью блока, а не
+            // отсчитывать расстояние до его центра: иначе она залезала внутрь
+            // стены или подходила слишком близко.
+            let dist = (hit.dist - 0.25).clamp(0.4, max_dist);
+            eye + dir * dist
         } else {
             eye + dir * max_dist
         }

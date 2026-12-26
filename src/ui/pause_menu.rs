@@ -428,10 +428,12 @@ impl PauseMenu {
                     });
             });
 
-        // Звук клика интерфейса: завершённый клик ЛКМ, который не превратился
-        // в другое действие (Resume/Respawn/Quit/CycleGameMode его поглощают выше).
+        // Звук клика интерфейса: завершённый клик ЛКМ (нажатие + отпускание),
+        // который не превратился в другое действие. `button_clicked`
+        // требует реального press+release (`click: Some(_)`), поэтому фальшивый
+        // release от тач-кнопки паузы не порождает звук клика сам по себе.
         if action == PauseAction::None
-            && ctx.input(|i| i.pointer.button_released(egui::PointerButton::Primary))
+            && ctx.input(|i| i.pointer.button_clicked(egui::PointerButton::Primary))
         {
             action = PauseAction::UiClick;
         }

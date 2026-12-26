@@ -1,6 +1,8 @@
 use crate::{
     camera::CameraUniform,
-    chunk::{CHUNK_HEIGHT, CHUNK_SIZE},
+    chunk::{
+        Chunk, CHUNK_HEIGHT, CHUNK_SIZE, CROSS_PLANT_MAX, CROSS_PLANT_MIN, LADDER_WALL_OFFSET,
+    },
     game::GameState,
     gameplay::game::interaction::REACH_DISTANCE,
     lighting::MAX_POINT_LIGHTS,
@@ -17,6 +19,9 @@ use wgpu::util::DeviceExt;
 /// Максимум вершин для контура выделенного блока: 12 тонких коробок-рёбер
 /// по 6 граней (4 вершины на грань).
 const MAX_OUTLINE_VERTICES: usize = 12 * 24;
+/// Максимум блоков в белой рамке дерева/руды (режим срубки, клавиша ~).
+const MAX_HIGHLIGHT_BLOCKS: usize = 192;
+const MAX_HIGHLIGHT_VERTICES: usize = MAX_HIGHLIGHT_BLOCKS * 12 * 24;
 const OUTLINE_HALF_THICKNESS: f32 = 0.0035;
 const OUTLINE_PADDING: f32 = 0.002;
 
@@ -69,7 +74,8 @@ impl Frustum {
                 plane(r3, r1, 1.0),
                 plane(r3, r1, -1.0),
                 r2,
-                plane(r3, r2, -1.0),
+                // far-плоскость отсутствует: проекция бесконечная, за неё не отсекаем.
+                [0.0, 0.0, 0.0, f32::INFINITY],
             ],
         }
     }
@@ -119,12 +125,17 @@ pub struct Renderer {
     outline_index_buffer: wgpu::Buffer,
     outline_num_indices: Cell<u32>,
 
+    highlight_vertex_buffer: wgpu::Buffer,
+    highlight_index_buffer: wgpu::Buffer,
+    highlight_num_indices: Cell<u32>,
+
     chest_vertex_buffer: wgpu::Buffer,
     chest_index_buffer: wgpu::Buffer,
     chest_num_indices: Cell<u32>,
 
     // Переиспользуемые буферы кадра: не выделяют память каждый кадр.
     outline_scratch: Vec<crate::cube::Vertex>,
+    highlight_scratch: Vec<crate::cube::Vertex>,
     chest_scratch: Vec<crate::cube::Vertex>,
     visible_chests_scratch: Vec<([i32; 3], f32)>,
 }
@@ -318,6 +329,30 @@ impl Renderer {
             usage: wgpu::BufferUsages::INDEX,
         });
 
+        let highlight_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Feller Highlight Vertex Buffer"),
+            size: (MAX_HIGHLIGHT_VERTICES * std::mem::size_of::<crate::cube::Vertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut highlight_indices = Vec::with_capacity(MAX_HIGHLIGHT_VERTICES / 4 * 6);
+        for quad in 0..(MAX_HIGHLIGHT_VERTICES / 4) as u32 {
+            let base = quad * 4;
+            highlight_indices.extend_from_slice(&[
+                base,
+                base + 1,
+                base + 2,
+                base + 2,
+                base + 3,
+                base,
+            ]);
+        }
+        let highlight_index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Feller Highlight Index Buffer"),
+            contents: bytemuck::cast_slice(&highlight_indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+
         let chest_vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Chest Vertex Buffer"),
             size: (MAX_RENDERED_CHESTS
@@ -370,10 +405,14 @@ impl Renderer {
             outline_vertex_buffer,
             outline_index_buffer,
             outline_num_indices: Cell::new(0),
+            highlight_vertex_buffer,
+            highlight_index_buffer,
+            highlight_num_indices: Cell::new(0),
             chest_vertex_buffer,
             chest_index_buffer,
             chest_num_indices: Cell::new(0),
             outline_scratch: Vec::with_capacity(MAX_OUTLINE_VERTICES),
+            highlight_scratch: Vec::with_capacity(MAX_HIGHLIGHT_VERTICES),
             chest_scratch: Vec::with_capacity(MAX_RENDERED_CHESTS * VERTICES_PER_CHEST),
             visible_chests_scratch: Vec::with_capacity(MAX_RENDERED_CHESTS),
         }
@@ -426,6 +465,7 @@ impl Renderer {
         }
 
         self.update_target_outline(queue, game);
+        self.update_feller_highlight(queue, game);
         self.update_chests(queue, game);
     }
 
@@ -507,8 +547,8 @@ impl Renderer {
         self.visible_chests_scratch = visible;
     }
 
-    /// Строит подсвеченный контур блока под прицелом (у факела — по его
-    /// 3D-габаритам, у остальных блоков — по кубу 1×1×1).
+    /// Строит подсвеченный контур блока под прицелом по его реальным
+    /// габаритам (факел, сундук, лестница, трава), а не по кубу 1×1×1.
     fn update_target_outline(&mut self, queue: &wgpu::Queue, game: &GameState) {
         let mut vertices = std::mem::take(&mut self.outline_scratch);
         vertices.clear();
@@ -518,7 +558,7 @@ impl Renderer {
             let t = OUTLINE_HALF_THICKNESS;
             let mid = (lo + hi) * 0.5;
             let mut half_edge = |center: Vec3, half: Vec3| {
-                push_outline_box(&mut vertices, center - half, center + half);
+                push_outline_box(&mut vertices, center - half, center + half, 6);
             };
 
             for &(y, z) in &[(lo.y, lo.z), (lo.y, hi.z), (hi.y, lo.z), (hi.y, hi.z)] {
@@ -545,6 +585,62 @@ impl Renderer {
             );
         }
         self.outline_scratch = vertices;
+    }
+
+    /// Белая рамка вокруг всего дерева (ствол + листва) или рудного блока,
+    /// на который смотрит игрок, когда включён режим срубки (клавиша ~).
+    fn update_feller_highlight(&mut self, queue: &wgpu::Queue, game: &GameState) {
+        let mut vertices = std::mem::take(&mut self.highlight_scratch);
+        vertices.clear();
+        if game.feller_mode && game.game_mode != crate::player::GameMode::Spectator {
+            let eye = game.player.eye_position();
+            let dir = game.player.camera.forward();
+            if let Some(hit) = game.world.raycast(eye, dir, REACH_DISTANCE) {
+                let block = game
+                    .world
+                    .get_block(hit.block[0], hit.block[1], hit.block[2]);
+                let blocks: Vec<[i32; 3]> = if block.is_log() {
+                    game.world.tree_blocks(hit.block)
+                } else if block.is_ore() {
+                    vec![hit.block]
+                } else {
+                    Vec::new()
+                };
+                for pos in blocks.into_iter().take(MAX_HIGHLIGHT_BLOCKS) {
+                    let min = Vec3::new(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+                    let max = min + Vec3::splat(1.0);
+                    let lo = min - Vec3::splat(OUTLINE_PADDING);
+                    let hi = max + Vec3::splat(OUTLINE_PADDING);
+                    let t = OUTLINE_HALF_THICKNESS;
+                    let mid = (lo + hi) * 0.5;
+                    let mut half_edge = |center: Vec3, half: Vec3| {
+                        push_outline_box(&mut vertices, center - half, center + half, 7);
+                    };
+                    for &(y, z) in &[(lo.y, lo.z), (lo.y, hi.z), (hi.y, lo.z), (hi.y, hi.z)] {
+                        let half_len = (hi.x - lo.x) * 0.5 + t;
+                        half_edge(Vec3::new(mid.x, y, z), Vec3::new(half_len, t, t));
+                    }
+                    for &(x, z) in &[(lo.x, lo.z), (lo.x, hi.z), (hi.x, lo.z), (hi.x, hi.z)] {
+                        let half_len = (hi.y - lo.y) * 0.5 + t;
+                        half_edge(Vec3::new(x, mid.y, z), Vec3::new(t, half_len, t));
+                    }
+                    for &(x, y) in &[(lo.x, lo.y), (lo.x, hi.y), (hi.x, lo.y), (hi.x, hi.y)] {
+                        let half_len = (hi.z - lo.z) * 0.5 + t;
+                        half_edge(Vec3::new(x, y, mid.z), Vec3::new(t, t, half_len));
+                    }
+                }
+            }
+        }
+        self.highlight_num_indices
+            .set((vertices.len() / 4 * 6) as u32);
+        if !vertices.is_empty() {
+            queue.write_buffer(
+                &self.highlight_vertex_buffer,
+                0,
+                bytemuck::cast_slice(&vertices),
+            );
+        }
+        self.highlight_scratch = vertices;
     }
 
     pub fn render_world(
@@ -622,6 +718,12 @@ impl Renderer {
                     wgpu::IndexFormat::Uint32,
                 );
                 shadow_pass.draw_indexed(0..game.steve_model.num_indices.get(), 0, 0..1);
+            }
+            if game.mobs.num_indices > 0 {
+                shadow_pass.set_vertex_buffer(0, game.mobs.vertex_buffer.slice(..));
+                shadow_pass
+                    .set_index_buffer(game.mobs.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                shadow_pass.draw_indexed(0..game.mobs.num_indices, 0, 0..1);
             }
         }
         // 2. MAIN WORLD PASS
@@ -701,6 +803,13 @@ impl Renderer {
                 render_pass.draw_indexed(0..game.steve_model.num_indices.get(), 0, 0..1);
             }
 
+            if game.mobs.num_indices > 0 {
+                render_pass.set_vertex_buffer(0, game.mobs.vertex_buffer.slice(..));
+                render_pass
+                    .set_index_buffer(game.mobs.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                render_pass.draw_indexed(0..game.mobs.num_indices, 0, 0..1);
+            }
+
             if game.dropped_items.num_indices > 0 {
                 render_pass.set_vertex_buffer(0, game.dropped_items.vertex_buffer.slice(..));
                 render_pass.set_index_buffer(
@@ -745,12 +854,24 @@ impl Renderer {
 
             let outline_indices = self.outline_num_indices.get();
             if outline_indices > 0 {
+                render_pass.set_pipeline(&self.render_pipeline);
                 render_pass.set_vertex_buffer(0, self.outline_vertex_buffer.slice(..));
                 render_pass.set_index_buffer(
                     self.outline_index_buffer.slice(..),
                     wgpu::IndexFormat::Uint32,
                 );
                 render_pass.draw_indexed(0..outline_indices, 0, 0..1);
+            }
+
+            let highlight_indices = self.highlight_num_indices.get();
+            if highlight_indices > 0 {
+                render_pass.set_pipeline(&self.render_pipeline);
+                render_pass.set_vertex_buffer(0, self.highlight_vertex_buffer.slice(..));
+                render_pass.set_index_buffer(
+                    self.highlight_index_buffer.slice(..),
+                    wgpu::IndexFormat::Uint32,
+                );
+                render_pass.draw_indexed(0..highlight_indices, 0, 0..1);
             }
         }
 
@@ -897,7 +1018,7 @@ impl Renderer {
         preview_pass.set_bind_group(0, &self.preview_bind_group, &[]);
         preview_pass.set_bind_group(1, &self.diffuse_texture.bind_group, &[]);
         preview_pass.set_bind_group(2, &self.shadow_sample_bind_group, &[]);
-        preview_pass.set_vertex_buffer(0, game.steve_model.vertex_buffer.slice(..));
+        preview_pass.set_vertex_buffer(0, game.steve_model.preview_vertex_buffer.slice(..));
         preview_pass.set_index_buffer(
             game.steve_model.index_buffer.slice(..),
             wgpu::IndexFormat::Uint32,
@@ -943,26 +1064,50 @@ fn target_outline_bounds(game: &GameState) -> Option<(Vec3, Vec3)> {
         };
         Some(bounds)
     } else if block.is_ladder() {
-        // Ванильная лестница — плоская панель 2 пикселя у стены.
-        let facing = block.ladder_facing().unwrap_or((0, 1));
-        let mut min = Vec3::new(bx as f32, by as f32, bz as f32);
-        let mut max = min + Vec3::splat(1.0);
-        const THICK: f32 = 2.0 / 16.0;
-        if facing.1 > 0 {
-            max.z = bz as f32 + THICK;
-        } else if facing.1 < 0 {
-            min.z = bz as f32 + 1.0 - THICK;
-        } else if facing.0 > 0 {
-            max.x = bx as f32 + THICK;
-        } else {
-            min.x = bx as f32 + 1.0 - THICK;
-        }
-        Some((min, max))
+        Some(ladder_outline_bounds([bx, by, bz], block))
+    } else if block.is_cross_plant() {
+        Some(cross_plant_outline_bounds([bx, by, bz]))
     } else {
         let min = Vec3::new(bx as f32, by as f32, bz as f32);
         let max = min + Vec3::splat(1.0);
         Some((min, max))
     }
+}
+
+/// Габариты лестницы: плоская панель вплотную к стене, толщина как у меша
+/// (`LADDER_WALL_OFFSET`), высота и ширина — целый блок.
+fn ladder_outline_bounds(pos: [i32; 3], block: crate::block::BlockType) -> (Vec3, Vec3) {
+    let facing = block.ladder_facing().unwrap_or((0, 1));
+    let mut min = Vec3::new(pos[0] as f32, pos[1] as f32, pos[2] as f32);
+    let mut max = min + Vec3::splat(1.0);
+    let thick = LADDER_WALL_OFFSET;
+    if facing.1 > 0 {
+        max.z = pos[2] as f32 + thick;
+    } else if facing.1 < 0 {
+        min.z = pos[2] as f32 + 1.0 - thick;
+    } else if facing.0 > 0 {
+        max.x = pos[0] as f32 + thick;
+    } else {
+        min.x = pos[0] as f32 + 1.0 - thick;
+    }
+    (min, max)
+}
+
+/// Габариты короткой травы: две скрещённые плоскости в границах 5%..95% по
+/// X/Z и на высоту растения (9..16 px), как в мешере.
+fn cross_plant_outline_bounds(pos: [i32; 3]) -> (Vec3, Vec3) {
+    let height = Chunk::plant_height_px(pos[0], pos[1], pos[2]) / 16.0;
+    let min = Vec3::new(
+        pos[0] as f32 + CROSS_PLANT_MIN,
+        pos[1] as f32,
+        pos[2] as f32 + CROSS_PLANT_MIN,
+    );
+    let max = Vec3::new(
+        pos[0] as f32 + CROSS_PLANT_MAX,
+        pos[1] as f32 + height,
+        pos[2] as f32 + CROSS_PLANT_MAX,
+    );
+    (min, max)
 }
 
 /// Габариты одной половины сундука в мировых координатах.
@@ -1004,7 +1149,7 @@ fn chest_half_bounds(
     (min, max)
 }
 
-fn push_outline_box(vertices: &mut Vec<crate::cube::Vertex>, min: Vec3, max: Vec3) {
+fn push_outline_box(vertices: &mut Vec<crate::cube::Vertex>, min: Vec3, max: Vec3, face_id: u32) {
     let center = (min + max) * 0.5;
     let half = (max - min) * 0.5;
     let start = vertices.len();
@@ -1016,7 +1161,7 @@ fn push_outline_box(vertices: &mut Vec<crate::cube::Vertex>, min: Vec3, max: Vec
         0,
     );
     for vertex in &mut vertices[start..] {
-        vertex.face_id = 6;
+        vertex.face_id = face_id;
         vertex.tex_coords = [0.0, 0.0];
         vertex.tex_layer = 0;
         vertex.uv_rect = [0.0, 0.0, 1.0, 1.0];
@@ -1041,5 +1186,44 @@ mod tests {
 
         let around_camera = (Vec3::new(-4.0, -4.0, -4.0), Vec3::new(4.0, 4.0, 4.0));
         assert!(frustum.intersects_aabb(around_camera.0, around_camera.1));
+    }
+
+    #[test]
+    fn ladder_outline_matches_thin_panel_against_wall() {
+        use crate::block::BlockType;
+        let (min, max) = ladder_outline_bounds([2, 5, -3], BlockType::Ladder);
+        assert_eq!(min, Vec3::new(2.0, 5.0, -3.0));
+        assert!((max.z - (-3.0 + LADDER_WALL_OFFSET)).abs() < 1e-6);
+        assert!((max.x - 3.0).abs() < 1e-6);
+        assert!((max.y - 6.0).abs() < 1e-6);
+
+        let (min, max) = ladder_outline_bounds([2, 5, -3], BlockType::LadderNorth);
+        assert!((min.z - (-2.0 - LADDER_WALL_OFFSET)).abs() < 1e-6);
+        assert!((min.x - 2.0).abs() < 1e-6);
+        assert!((max.z - (-2.0)).abs() < 1e-6);
+
+        let (min, max) = ladder_outline_bounds([2, 5, -3], BlockType::LadderEast);
+        assert!((max.x - (2.0 + LADDER_WALL_OFFSET)).abs() < 1e-6);
+        assert!((min.z - (-3.0)).abs() < 1e-6);
+        assert!((min.x - 2.0).abs() < 1e-6);
+
+        let (min, max) = ladder_outline_bounds([2, 5, -3], BlockType::LadderWest);
+        assert!((min.x - (3.0 - LADDER_WALL_OFFSET)).abs() < 1e-6);
+        assert!((max.z - (-2.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cross_plant_outline_uses_plant_extents_and_height() {
+        let pos = [4, 9, 7];
+        let (min, max) = cross_plant_outline_bounds(pos);
+        assert_eq!(
+            min,
+            Vec3::new(4.0 + CROSS_PLANT_MIN, 9.0, 7.0 + CROSS_PLANT_MIN)
+        );
+        assert!((max.x - (4.0 + CROSS_PLANT_MAX)).abs() < 1e-6);
+        assert!((max.z - (7.0 + CROSS_PLANT_MAX)).abs() < 1e-6);
+        let expected_h = Chunk::plant_height_px(4, 9, 7) / 16.0;
+        assert!((max.y - (9.0 + expected_h)).abs() < 1e-6);
+        assert!(max.y <= 10.0 && max.y >= 9.0 + 9.0 / 16.0);
     }
 }

@@ -4,6 +4,7 @@ use crate::gpu::{FrameOverlays, GpuState};
 use crate::pause_menu::PauseAction;
 use crate::player::GameMode;
 use crate::touch_controls::{TouchController, TouchUiAction};
+use crate::ui::Overlay;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -29,10 +30,8 @@ pub(crate) struct App {
     autosave_timer: Instant,
     frame_count: u32,
     paused: bool,
-    inventory_open: bool,
-    crafting_table_open: bool,
-    open_furnace: Option<[i32; 3]>,
-    open_chest: Option<[i32; 3]>,
+    /// Единственный открытый экран поверх мира; см. `Overlay`.
+    overlay: Overlay,
     f3_held: bool,
     audio_disabled: bool,
     touch: TouchController,
@@ -60,10 +59,7 @@ impl Default for App {
             autosave_timer: now,
             frame_count: 0,
             paused: false,
-            inventory_open: false,
-            crafting_table_open: false,
-            open_furnace: None,
-            open_chest: None,
+            overlay: Overlay::None,
             f3_held: false,
             audio_disabled: false,
             touch: TouchController::default(),
@@ -82,12 +78,7 @@ impl App {
     }
 
     fn is_ui_open(&self) -> bool {
-        self.paused
-            || self.inventory_open
-            || self.crafting_table_open
-            || self.open_furnace.is_some()
-            || self.open_chest.is_some()
-            || self.is_player_dead()
+        self.paused || self.overlay.is_open() || self.is_player_dead()
     }
 
     fn unlock_cursor(&mut self) {
@@ -100,6 +91,8 @@ impl App {
         if let Some(gpu) = &mut self.gpu {
             gpu.set_mining(false);
             gpu.game.player.clear_inputs();
+            // Восстанавливаем тач-переключатель приседания после clear_inputs().
+            gpu.game.player.is_sneaking = self.touch.sneak_toggled();
         }
     }
 
@@ -122,10 +115,7 @@ impl App {
     fn set_paused(&mut self, paused: bool) {
         self.paused = paused;
         if paused {
-            self.inventory_open = false;
-            self.crafting_table_open = false;
-            self.open_furnace = None;
-            self.open_chest = None;
+            self.overlay = Overlay::None;
         }
         self.f3_held = false;
         if paused {
@@ -138,76 +128,50 @@ impl App {
             }
         } else if !self.is_player_dead() {
             self.lock_cursor();
-            if let Some(gpu) = &mut self.gpu {
-                gpu.reset_pause_menu();
-            }
+        }
+        if let Some(gpu) = &mut self.gpu {
+            gpu.reset_pause_menu(); // всегда, в т.ч. для мёртвого игрока (иначе после возрождения меню открывается на вкладке Настроек)
         }
     }
 
-    fn set_inventory_open(&mut self, open: bool) {
-        self.inventory_open = open;
-        if open {
-            self.crafting_table_open = false;
-            self.open_furnace = None;
-            self.open_chest = None;
-            self.unlock_cursor();
-        } else {
-            self.lock_cursor();
-        }
+    /// Открывает экран поверх мира. Любой уже открытый экран закрывается
+    /// неявно: `overlay` хранит ровно одно значение.
+    fn open_overlay(&mut self, overlay: Overlay) {
+        debug_assert_ne!(overlay, Overlay::None);
+        self.overlay = overlay;
+        self.unlock_cursor();
     }
 
-    fn set_crafting_table_open(&mut self, open: bool) {
-        self.crafting_table_open = open;
-        if open {
-            self.inventory_open = false;
-            self.open_furnace = None;
-            self.open_chest = None;
-            self.unlock_cursor();
-        } else {
-            self.lock_cursor();
+    /// Закрывает открытый экран и возвращает курсор в игру.
+    /// Если экранов нет — это no-op.
+    fn close_overlay(&mut self) {
+        if self.overlay == Overlay::None {
+            return;
         }
-    }
-
-    fn set_furnace_open(&mut self, coord: Option<[i32; 3]>) {
-        self.open_furnace = coord;
-        if coord.is_some() {
-            self.inventory_open = false;
-            self.crafting_table_open = false;
-            self.open_chest = None;
-            self.unlock_cursor();
-        } else {
-            self.lock_cursor();
-        }
-    }
-
-    fn set_chest_open(&mut self, coord: Option<[i32; 3]>) {
-        let was_open = self.open_chest.is_some();
-        self.open_chest = coord;
-        if was_open && coord.is_none() {
+        let closing_chest = matches!(self.overlay, Overlay::Chest(_));
+        self.overlay = Overlay::None;
+        if closing_chest {
             if let Some(gpu) = &mut self.gpu {
                 gpu.game.audio.play(SoundEvent::ContainerClose);
             }
         }
-        if coord.is_some() {
-            self.inventory_open = false;
-            self.crafting_table_open = false;
-            self.open_furnace = None;
-            self.unlock_cursor();
+        self.lock_cursor();
+    }
+
+    /// Клавиша E: инвентарь переключается, контейнеры закрываются.
+    fn toggle_inventory(&mut self) {
+        if self.overlay == Overlay::Inventory {
+            self.close_overlay();
         } else {
-            self.lock_cursor();
+            self.open_overlay(Overlay::Inventory);
         }
     }
 
-    /// Escape/кнопка «Назад» на Android: закрывает верхний экран или ставит игру на паузу.
+    /// Escape/кнопка «Назад» на Android: закрывает открытый экран
+    /// или ставит игру на паузу.
     fn close_or_pause(&mut self) {
-        if self.open_chest.is_some() {
-            self.set_chest_open(None);
-        } else if self.open_furnace.is_some() {
-            self.set_furnace_open(None);
-        } else if self.crafting_table_open {
-            self.set_crafting_table_open(false);
-        } else if self.inventory_open {
-            self.set_inventory_open(false);
+        if self.overlay.is_open() {
+            self.close_overlay();
         } else {
             self.set_paused(!self.paused);
         }
@@ -221,22 +185,22 @@ impl App {
             }
             TouchUiAction::ToggleInventory => {
                 if !self.paused && !self.is_player_dead() {
-                    self.set_inventory_open(!self.inventory_open);
+                    self.toggle_inventory();
                 }
             }
             TouchUiAction::OpenCraftingTable => {
                 if !self.paused && !self.is_player_dead() {
-                    self.set_crafting_table_open(true);
+                    self.open_overlay(Overlay::CraftingTable);
                 }
             }
             TouchUiAction::OpenFurnace(coord) => {
                 if !self.paused && !self.is_player_dead() {
-                    self.set_furnace_open(Some(coord));
+                    self.open_overlay(Overlay::Furnace(coord));
                 }
             }
             TouchUiAction::OpenChest(coord) => {
                 if !self.paused && !self.is_player_dead() {
-                    self.set_chest_open(Some(coord));
+                    self.open_overlay(Overlay::Chest(coord));
                 }
             }
             TouchUiAction::DropItem => {
@@ -274,6 +238,9 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.touch.reset_inputs();
         if let Some(gpu) = &mut self.gpu {
+            gpu.set_mining(false);
+            let overflow = gpu.game.hotbar.return_cursor_item();
+            gpu.game.drop_overflow_items(overflow);
             gpu.game.save_all();
             gpu.suspend_surface();
         }
@@ -321,17 +288,22 @@ impl ApplicationHandler for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if self.is_ui_open() {
-            if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
-                if gpu.handle_ui_event(window, &event) {
-                    return;
-                }
+        // egui-winit обновляет позицию указателя из любого события мыши/тача,
+        // а не только когда UI открыт — иначе первый клик после открытия меню
+        // попадает в не тот слот (указатель «отстаёт» на кадр).
+        let ui_open = self.is_ui_open();
+        if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
+            let consumed = gpu.handle_ui_event(window, &event);
+            if ui_open && consumed {
+                return;
             }
         }
 
         match event {
             WindowEvent::CloseRequested => {
-                if let Some(gpu) = &self.gpu {
+                if let Some(gpu) = &mut self.gpu {
+                    let overflow = gpu.game.hotbar.return_cursor_item();
+                    gpu.game.drop_overflow_items(overflow);
                     gpu.game.save_all();
                 }
                 event_loop.exit();
@@ -339,6 +311,7 @@ impl ApplicationHandler for App {
             WindowEvent::Resized(physical_size) => {
                 self.touch.reset_inputs();
                 if let Some(gpu) = &mut self.gpu {
+                    gpu.set_mining(false);
                     gpu.resize(physical_size);
                 }
             }
@@ -370,13 +343,13 @@ impl ApplicationHandler for App {
                             MouseButton::Left => gpu.set_mining(is_pressed),
                             MouseButton::Right if is_pressed => match gpu.place_block() {
                                 InteractResult::OpenCraftingTable => {
-                                    self.set_crafting_table_open(true);
+                                    self.open_overlay(Overlay::CraftingTable);
                                 }
                                 InteractResult::OpenFurnace(coord) => {
-                                    self.set_furnace_open(Some(coord));
+                                    self.open_overlay(Overlay::Furnace(coord));
                                 }
                                 InteractResult::OpenChest(coord) => {
-                                    self.set_chest_open(Some(coord));
+                                    self.open_overlay(Overlay::Chest(coord));
                                 }
                                 InteractResult::None => {}
                             },
@@ -437,14 +410,10 @@ impl ApplicationHandler for App {
                             return;
                         }
                     }
-                    if self.open_chest.is_some() {
-                        self.set_chest_open(None);
-                    } else if self.open_furnace.is_some() {
-                        self.set_furnace_open(None);
-                    } else if self.crafting_table_open {
-                        self.set_crafting_table_open(false);
+                    if self.overlay.is_open() && self.overlay != Overlay::Inventory {
+                        self.close_overlay();
                     } else {
-                        self.set_inventory_open(!self.inventory_open);
+                        self.toggle_inventory();
                     }
                     return;
                 }
@@ -467,10 +436,7 @@ impl ApplicationHandler for App {
                                 } else {
                                     gpu.game.cycle_game_mode();
                                     if gpu.game.game_mode == GameMode::Spectator {
-                                        self.inventory_open = false;
-                                        self.crafting_table_open = false;
-                                        self.open_furnace = None;
-                                        self.open_chest = None;
+                                        self.overlay = Overlay::None;
                                     }
                                 }
                                 return;
@@ -487,6 +453,9 @@ impl ApplicationHandler for App {
                                 KeyCode::Digit8 => gpu.game.hotbar.select_slot(7),
                                 KeyCode::Digit9 => gpu.game.hotbar.select_slot(8),
                                 KeyCode::KeyQ => gpu.game.drop_held_item(),
+                                KeyCode::Backquote | KeyCode::IntlBackslash => {
+                                    gpu.game.toggle_feller_mode()
+                                }
                                 KeyCode::KeyT => gpu.game.advance_time_hours(3.0),
                                 KeyCode::F5 => gpu.game.player.toggle_perspective(),
                                 _ => {}
@@ -507,35 +476,39 @@ impl ApplicationHandler for App {
                 let mut close_broken_container = false;
                 let ui_open = self.is_ui_open();
 
+                let autosave_interval = if cfg!(target_os = "android") {
+                    15.0
+                } else {
+                    5.0
+                };
+
+                // Автосейв не пишет мир при открытом инвентаре/верстаке/сундуке,
+                // иначе предмет «в руке» и сетка крафта не попадут в world.dat.
+                if !ui_open && (now - self.autosave_timer).as_secs_f32() >= autosave_interval {
+                    if let Some(gpu) = &mut self.gpu {
+                        let overflow = gpu.game.hotbar.return_cursor_item();
+                        gpu.game.drop_overflow_items(overflow);
+                        gpu.game.save_all_async();
+                        self.autosave_timer = now;
+                    }
+                }
+
                 if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
                     if !self.paused {
                         if self.touch_enabled && !ui_open {
                             self.touch.update_hold(gpu);
                         }
 
-                        gpu.game.set_open_chest(self.open_chest);
+                        gpu.game.set_open_chest(self.overlay.chest_coord());
                         gpu.update(dt);
 
-                        if let Some(coord) = self.open_furnace {
-                            if !gpu.game.furnaces.contains_key(&coord) {
-                                close_broken_container = true;
-                            }
-                        }
-                        if let Some(coord) = self.open_chest {
-                            if !gpu.game.chests.contains_key(&coord) {
-                                close_broken_container = true;
-                            }
-                        }
-
-                        let autosave_interval = if cfg!(target_os = "android") {
-                            15.0
-                        } else {
-                            5.0
+                        // Контейнер мог быть разрушен, пока интерфейс открыт:
+                        // в этом случае окно закрывается ниже.
+                        close_broken_container = match self.overlay {
+                            Overlay::Furnace(coord) => !gpu.game.furnaces.contains_key(&coord),
+                            Overlay::Chest(coord) => !gpu.game.chests.contains_key(&coord),
+                            _ => false,
                         };
-                        if (now - self.autosave_timer).as_secs_f32() >= autosave_interval {
-                            gpu.game.save_all_async();
-                            self.autosave_timer = now;
-                        }
                     }
                     let touch = if self.touch_enabled && !ui_open {
                         Some(&self.touch)
@@ -546,10 +519,7 @@ impl ApplicationHandler for App {
                         window,
                         FrameOverlays {
                             paused: self.paused,
-                            inventory_open: self.inventory_open,
-                            crafting_table_open: self.crafting_table_open,
-                            open_furnace: self.open_furnace,
-                            open_chest: self.open_chest,
+                            overlay: self.overlay,
                         },
                         touch,
                     );
@@ -565,16 +535,8 @@ impl ApplicationHandler for App {
                                 " [ПАУЗА]"
                             } else if gpu.game.player.is_dead(gpu.game.game_mode) {
                                 " [ПОГИБ]"
-                            } else if self.open_chest.is_some() {
-                                " [СУНДУК]"
-                            } else if self.open_furnace.is_some() {
-                                " [ПЕЧЬ]"
-                            } else if self.crafting_table_open {
-                                " [ВЕРСТАК]"
-                            } else if self.inventory_open {
-                                " [ИНВЕНТАРЬ]"
                             } else {
-                                ""
+                                self.overlay.title_suffix()
                             };
                             window.set_title(&format!(
                                 "RustCraft{} | {} | Время: {} | FPS: {} | Блоков: {} | В руке: {}",
@@ -593,20 +555,13 @@ impl ApplicationHandler for App {
 
                 // Если игрок погиб — закрываем открытые окна и освобождаем курсор для кнопки «Возродиться».
                 if self.is_player_dead() && !self.cursor_unlocked_for_death {
-                    self.inventory_open = false;
-                    self.crafting_table_open = false;
-                    self.open_furnace = None;
-                    self.open_chest = None;
+                    self.overlay = Overlay::None;
                     self.unlock_cursor();
                     self.cursor_unlocked_for_death = true;
                 }
 
                 if close_broken_container {
-                    if self.open_chest.is_some() {
-                        self.set_chest_open(None);
-                    } else {
-                        self.set_furnace_open(None);
-                    }
+                    self.close_overlay();
                 }
 
                 match pending_action {
@@ -628,17 +583,7 @@ impl ApplicationHandler for App {
                             gpu.game.cycle_game_mode();
                         }
                     }
-                    PauseAction::CloseOverlay => {
-                        if self.open_chest.is_some() {
-                            self.set_chest_open(None);
-                        } else if self.open_furnace.is_some() {
-                            self.set_furnace_open(None);
-                        } else if self.crafting_table_open {
-                            self.set_crafting_table_open(false);
-                        } else if self.inventory_open {
-                            self.set_inventory_open(false);
-                        }
-                    }
+                    PauseAction::CloseOverlay => self.close_overlay(),
                     PauseAction::UiClick => {
                         if let Some(gpu) = &mut self.gpu {
                             gpu.game.audio.play(SoundEvent::UiClick);

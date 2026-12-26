@@ -103,6 +103,9 @@ pub struct Player {
     pub(super) sprint_key_pressed: bool,
     pub(super) last_w_press: Option<Instant>,
     pub(super) last_space_press: Option<Instant>,
+    /// Текущие очки брони (сумма по всем надетым элементам). Обновляется из
+    /// инвентаря перед каждым тиком, чтобы урон учитывал защиту.
+    pub(super) armor_points: u8,
 }
 impl Player {
     pub fn new(feet_position: Vec3, width: u32, height: u32) -> Self {
@@ -149,6 +152,7 @@ impl Player {
             touch_sprint: false,
             in_water: false,
             head_in_water: false,
+            armor_points: 0,
         }
     }
 
@@ -169,7 +173,8 @@ impl Player {
         game_mode == GameMode::Survival && self.health == 0
     }
 
-    /// Наносит урон в режиме Выживания с учётом окна неуязвимости (0.5 сек).
+    /// Наносит урон в режиме Выживания с учётом окна неуязвимости (0.5 сек)
+    /// и брони (каждое очко брони поглощает 1 урон, минимум 1 урон проходит).
     /// Возвращает `true`, если урон был фактически нанесён.
     pub fn damage(&mut self, amount: u8, game_mode: GameMode) -> bool {
         if game_mode != GameMode::Survival
@@ -179,7 +184,10 @@ impl Player {
         {
             return false;
         }
-        self.health = self.health.saturating_sub(amount);
+        // Броня поглощает часть урона, но минимум 1 всегда проходит.
+        let absorbed = amount.min(self.armor_points);
+        let actual = amount.saturating_sub(absorbed).max(1);
+        self.health = self.health.saturating_sub(actual);
         self.hurt_timer = HURT_INVULNERABILITY_SECONDS;
         // Крен камеры чередуется влево/вправо, как при разных ударах.
         self.hurt_roll_dir = if self.hurt_roll_dir >= 0.0 { -1.0 } else { 1.0 };
@@ -254,6 +262,7 @@ impl Player {
         self.is_flying = false;
         self.is_sprinting = false;
         self.is_sneaking = false;
+        self.armor_points = 0;
         self.clear_inputs();
     }
 
@@ -470,6 +479,13 @@ mod tests {
                 for z in [-1, 1] {
                     blocks.insert([x, y, z], BlockType::Stone);
                 }
+            }
+        }
+        // Сгенерированный ландшафт выше уровня моря: очищаем канал над водой,
+        // иначе игрок упирается головой в грунт из незагруженного чанка.
+        for x in -3..=10 {
+            for y in 71..=73 {
+                blocks.insert([x, y, 0], BlockType::Air);
             }
         }
         blocks.insert([-1, 71, 0], BlockType::Stone);

@@ -101,6 +101,7 @@ impl MeshBuilder {
                     face_id: *face_id,
                     tex_layer,
                     uv_rect,
+                    tint: [1.0, 1.0, 1.0, 1.0],
                 });
             }
         }
@@ -123,6 +124,7 @@ impl MeshBuilder {
                 face_id,
                 tex_layer,
                 uv_rect,
+                tint: [1.0, 1.0, 1.0, 1.0],
             });
         }
     }
@@ -179,6 +181,7 @@ impl MeshBuilder {
                             face_id,
                             tex_layer,
                             uv_rect: pixel_uv,
+                            tint: [1.0, 1.0, 1.0, 1.0],
                         });
                     }
                 };

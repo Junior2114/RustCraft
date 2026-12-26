@@ -75,6 +75,8 @@ pub enum BlockVisual {
     CrossPlant(TextureId),
     /// Лестница: плоская панель на стене (строится отдельно в медере).
     Ladder,
+    /// Котёл: полый блок с бортиком, внутренними стенками и дном.
+    Cauldron,
 }
 
 pub struct BlockDef {
@@ -181,6 +183,43 @@ pub enum BlockType {
     Water7 = 70,
     /// Падающий столб воды: вода течёт вниз по воздуху/траве.
     WaterFalling = 71,
+    /// Пустое ведро: можно набрать воду из источника ПКМ.
+    EmptyBucket = 72,
+    /// Ведро с водой: можно поставить источник воды ПКМ.
+    WaterBucket = 73,
+    /// Железный шлем.
+    IronHelmet = 74,
+    /// Железный нагрудник.
+    IronChestplate = 75,
+    /// Железные поножи.
+    IronLeggings = 76,
+    /// Железные ботинки.
+    IronBoots = 77,
+    /// Берёзовое бревно: растёт в берёзовом лесу.
+    BirchLog = 78,
+    /// Берёзовые листья.
+    BirchLeaves = 79,
+    /// Берёзовые доски: крафтятся из берёзового бревна.
+    BirchPlanks = 80,
+    /// Берёзовые листья с яблоком (варианты наложения).
+    BirchLeavesApple = 81,
+    BirchLeavesApple2 = 82,
+    BirchLeavesApple3 = 83,
+    BirchLeavesApple4 = 84,
+    BirchLeavesApple5 = 85,
+    BirchLeavesApple6 = 86,
+    /// Котёл: декоративный блок с полостью внутри.
+    Cauldron = 87,
+    /// Дубовые листья с тремя и четырьмя яблоками.
+    LeavesAppleThree = 88,
+    LeavesAppleFour = 89,
+    /// Берёзовые листья с тремя и четырьмя яблоками.
+    BirchLeavesAppleThree = 90,
+    BirchLeavesAppleFour = 91,
+    /// Ножницы: стригут овец (ПКМ), с овцы выпадает шерсть.
+    Shears = 92,
+    /// Белая шерсть: блок, который выпадает при стрижке овцы.
+    WhiteWool = 93,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -225,7 +264,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 44] = [
+    pub const ALL: [BlockType; 56] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -270,6 +309,18 @@ impl BlockType {
         Self::GoldenApple,
         Self::Sand,
         Self::Water,
+        Self::EmptyBucket,
+        Self::WaterBucket,
+        Self::IronHelmet,
+        Self::IronChestplate,
+        Self::IronLeggings,
+        Self::IronBoots,
+        Self::BirchLog,
+        Self::BirchLeaves,
+        Self::BirchPlanks,
+        Self::Cauldron,
+        Self::Shears,
+        Self::WhiteWool,
     ];
 
     /// Течущие варианты воды по уровню 1..7.
@@ -283,7 +334,7 @@ impl BlockType {
         Self::Water7,
     ];
 
-    /// Все визуальные варианты листвы с яблоком.
+    /// Все визуальные варианты дубовой листвы с яблоком.
     pub const APPLE_LEAVES: [Self; 6] = [
         Self::LeavesApple,
         Self::LeavesApple2,
@@ -291,6 +342,15 @@ impl BlockType {
         Self::LeavesApple4,
         Self::LeavesApple5,
         Self::LeavesApple6,
+    ];
+    /// Все визуальные варианты берёзовой листвы с яблоком.
+    pub const BIRCH_APPLE_LEAVES: [Self; 6] = [
+        Self::BirchLeavesApple,
+        Self::BirchLeavesApple2,
+        Self::BirchLeavesApple3,
+        Self::BirchLeavesApple4,
+        Self::BirchLeavesApple5,
+        Self::BirchLeavesApple6,
     ];
     pub const fn from_u8(id: u8) -> Option<Self> {
         match id {
@@ -355,6 +415,23 @@ impl BlockType {
             63 => Some(Self::Water),
             64..=70 => Some(Self::WATER_LEVELS[(id - 64) as usize]),
             71 => Some(Self::WaterFalling),
+            72 => Some(Self::EmptyBucket),
+            73 => Some(Self::WaterBucket),
+            74 => Some(Self::IronHelmet),
+            75 => Some(Self::IronChestplate),
+            76 => Some(Self::IronLeggings),
+            77 => Some(Self::IronBoots),
+            78 => Some(Self::BirchLog),
+            79 => Some(Self::BirchLeaves),
+            80 => Some(Self::BirchPlanks),
+            81..=86 => Some(Self::BIRCH_APPLE_LEAVES[(id - 81) as usize]),
+            87 => Some(Self::Cauldron),
+            88 => Some(Self::LeavesAppleThree),
+            89 => Some(Self::LeavesAppleFour),
+            90 => Some(Self::BirchLeavesAppleThree),
+            91 => Some(Self::BirchLeavesAppleFour),
+            92 => Some(Self::Shears),
+            93 => Some(Self::WhiteWool),
             _ => None,
         }
     }
@@ -369,7 +446,10 @@ impl BlockType {
             | Self::CompactedDirt
             | Self::OakPlanks
             | Self::OakLog
-            | Self::Leaves => Some(CreativeCategory::Blocks),
+            | Self::Leaves
+            | Self::BirchPlanks
+            | Self::BirchLog
+            | Self::BirchLeaves => Some(CreativeCategory::Blocks),
             Self::CoalOre
             | Self::IronOre
             | Self::GoldOre
@@ -379,9 +459,12 @@ impl BlockType {
             | Self::GoldenApple
             | Self::Sand
             | Self::Water => Some(CreativeCategory::Natural),
-            Self::CraftingTable | Self::Furnace | Self::Chest | Self::Torch | Self::Ladder => {
-                Some(CreativeCategory::Functional)
-            }
+            Self::CraftingTable
+            | Self::Furnace
+            | Self::Chest
+            | Self::Torch
+            | Self::Ladder
+            | Self::Cauldron => Some(CreativeCategory::Functional),
             Self::WoodenShovel
             | Self::WoodenPickaxe
             | Self::WoodenAxe
@@ -404,6 +487,12 @@ impl BlockType {
             | Self::RawGold
             | Self::GoldIngot
             | Self::Diamond => Some(CreativeCategory::Materials),
+            Self::EmptyBucket | Self::WaterBucket => Some(CreativeCategory::Materials),
+            Self::IronHelmet | Self::IronChestplate | Self::IronLeggings | Self::IronBoots => {
+                Some(CreativeCategory::Tools)
+            }
+            Self::Shears => Some(CreativeCategory::Tools),
+            Self::WhiteWool => Some(CreativeCategory::Blocks),
             _ => None,
         }
     }
@@ -445,6 +534,31 @@ impl BlockType {
         )
     }
 
+    #[inline]
+    pub const fn is_cauldron(self) -> bool {
+        matches!(self, Self::Cauldron)
+    }
+
+    #[inline]
+    pub const fn is_shears(self) -> bool {
+        matches!(self, Self::Shears)
+    }
+
+    /// Бревно дерева (дуб или берёза).
+    #[inline]
+    pub const fn is_log(self) -> bool {
+        matches!(self, Self::OakLog | Self::BirchLog)
+    }
+
+    /// Рудный блок, который подсвечивается в режиме срубки.
+    #[inline]
+    pub const fn is_ore(self) -> bool {
+        matches!(
+            self,
+            Self::CoalOre | Self::IronOre | Self::GoldOre | Self::DiamondOre
+        )
+    }
+
     /// Направление, в которое смотрит передняя грань сундука.
     #[inline]
     pub const fn chest_facing(self) -> Option<(i32, i32)> {
@@ -478,9 +592,15 @@ impl BlockType {
         }
     }
 
-    /// Листва с яблоком (любой визуальный вариант).
+    /// Листва с яблоком (любой вид и визуальный вариант).
     #[inline]
     pub const fn is_apple_leaves(self) -> bool {
+        self.is_oak_apple_leaves() || self.is_birch_apple_leaves()
+    }
+
+    /// Дубовая листва с яблоком.
+    #[inline]
+    pub const fn is_oak_apple_leaves(self) -> bool {
         matches!(
             self,
             Self::LeavesApple
@@ -489,13 +609,94 @@ impl BlockType {
                 | Self::LeavesApple4
                 | Self::LeavesApple5
                 | Self::LeavesApple6
+                | Self::LeavesAppleThree
+                | Self::LeavesAppleFour
         )
     }
 
-    /// Выбирает вариант наложения яблока по псевдослучайному числу.
+    /// Берёзовая листва с яблоком.
+    #[inline]
+    pub const fn is_birch_apple_leaves(self) -> bool {
+        matches!(
+            self,
+            Self::BirchLeavesApple
+                | Self::BirchLeavesApple2
+                | Self::BirchLeavesApple3
+                | Self::BirchLeavesApple4
+                | Self::BirchLeavesApple5
+                | Self::BirchLeavesApple6
+                | Self::BirchLeavesAppleThree
+                | Self::BirchLeavesAppleFour
+        )
+    }
+
+    /// Дубовая листва (обычная или с яблоками).
+    #[inline]
+    pub const fn is_oak_leaves(self) -> bool {
+        matches!(self, Self::Leaves) || self.is_oak_apple_leaves()
+    }
+
+    /// Берёзовая листва (обычная или с яблоками).
+    #[inline]
+    pub const fn is_birch_leaves(self) -> bool {
+        matches!(self, Self::BirchLeaves) || self.is_birch_apple_leaves()
+    }
+
+    /// Сколько яблок висит на листве (1..4), если это листва с яблоками.
+    #[inline]
+    pub const fn apple_count(self) -> Option<u8> {
+        match self {
+            Self::LeavesApple
+            | Self::LeavesApple2
+            | Self::LeavesApple3
+            | Self::LeavesApple4
+            | Self::LeavesApple5
+            | Self::BirchLeavesApple
+            | Self::BirchLeavesApple2
+            | Self::BirchLeavesApple3
+            | Self::BirchLeavesApple4
+            | Self::BirchLeavesApple5 => Some(1),
+            Self::LeavesApple6 | Self::BirchLeavesApple6 => Some(2),
+            Self::LeavesAppleThree | Self::BirchLeavesAppleThree => Some(3),
+            Self::LeavesAppleFour | Self::BirchLeavesAppleFour => Some(4),
+            _ => None,
+        }
+    }
+
+    /// Вариант дубовых листьев с заданным числом яблок (1..4).
+    #[inline]
+    pub const fn oak_apple_leaves_with_count(count: u8, seed: u32) -> Option<Self> {
+        match count {
+            1 => Some(Self::APPLE_LEAVES[(seed % 5) as usize]),
+            2 => Some(Self::LeavesApple6),
+            3 => Some(Self::LeavesAppleThree),
+            4 => Some(Self::LeavesAppleFour),
+            _ => None,
+        }
+    }
+
+    /// Вариант берёзовых листьев с заданным числом яблок (1..4).
+    #[inline]
+    pub const fn birch_apple_leaves_with_count(count: u8, seed: u32) -> Option<Self> {
+        match count {
+            1 => Some(Self::BIRCH_APPLE_LEAVES[(seed % 5) as usize]),
+            2 => Some(Self::BirchLeavesApple6),
+            3 => Some(Self::BirchLeavesAppleThree),
+            4 => Some(Self::BirchLeavesAppleFour),
+            _ => None,
+        }
+    }
+
+    /// Выбирает вариант наложения яблока на дубовую листву.
     #[inline]
     pub const fn apple_leaves_variant(seed: u32) -> Self {
         Self::APPLE_LEAVES[(seed % Self::APPLE_LEAVES.len() as u32) as usize]
+    }
+
+    /// Выбирает вариант наложения яблока на берёзовую листву.
+    #[inline]
+    pub const fn birch_apple_leaves_variant(seed: u32) -> Self {
+        Self::BIRCH_APPLE_LEAVES[(seed % Self::BIRCH_APPLE_LEAVES.len() as u32) as usize]
     }
 
     /// Направление от опоры к лестнице (сторона, с которой на неё заходят).
@@ -620,6 +821,27 @@ impl BlockType {
         matches!(self.def().visual, BlockVisual::FlatItem(_))
     }
 
+    /// Является ли предмет частью брони (носится в слотах брони).
+    #[inline]
+    pub const fn is_armor(self) -> bool {
+        matches!(
+            self,
+            Self::IronHelmet | Self::IronChestplate | Self::IronLeggings | Self::IronBoots
+        )
+    }
+
+    /// Очки защиты брони (как в Minecraft: шлем 1, нагрудник 3, поножи 2, ботинки 1).
+    #[inline]
+    pub const fn armor_points(self) -> u8 {
+        match self {
+            Self::IronHelmet => 1,
+            Self::IronChestplate => 3,
+            Self::IronLeggings => 2,
+            Self::IronBoots => 1,
+            _ => 0,
+        }
+    }
+
     #[inline]
     pub const fn is_placeable_block(self) -> bool {
         !matches!(
@@ -733,7 +955,7 @@ impl BlockType {
 
     #[inline]
     pub const fn max_stack_size(self) -> u8 {
-        if self.is_tool() {
+        if self.is_tool() || self.is_armor() || self.is_shears() {
             1
         } else {
             64
@@ -768,6 +990,9 @@ impl BlockType {
         if self.is_cross_plant() {
             return TextureId::ShortGrass;
         }
+        if self.is_cauldron() {
+            return TextureId::CauldronSide;
+        }
         match self.def().visual {
             BlockVisual::Empty => TextureId::GrassSide,
             BlockVisual::CubeAll(tex) => tex,
@@ -777,6 +1002,7 @@ impl BlockType {
             BlockVisual::Torch => TextureId::Torch,
             BlockVisual::CrossPlant(tex) => tex,
             BlockVisual::Ladder => TextureId::Ladder,
+            BlockVisual::Cauldron => TextureId::CauldronSide,
         }
     }
 
@@ -870,6 +1096,20 @@ impl BlockType {
             BlockVisual::Torch => (TextureId::Torch.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
             BlockVisual::CrossPlant(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999]),
             BlockVisual::Ladder => (TextureId::Ladder.layer(), [EPS, EPS, 1.0 - EPS, 1.0 - EPS]),
+            BlockVisual::Cauldron => match face_idx {
+                0 => (
+                    TextureId::CauldronTop.layer(),
+                    [EPS, EPS, 1.0 - EPS, 1.0 - EPS],
+                ),
+                1 => (
+                    TextureId::CauldronBottom.layer(),
+                    [EPS, EPS, 1.0 - EPS, 1.0 - EPS],
+                ),
+                _ => (
+                    TextureId::CauldronSide.layer(),
+                    [EPS, EPS, 1.0 - EPS, 1.0 - EPS],
+                ),
+            },
         }
     }
 }
@@ -1072,7 +1312,31 @@ mod tests {
         assert!(BlockType::WaterFalling.is_water());
         assert!(BlockType::WaterFalling.is_falling_water());
         assert_eq!(BlockType::from_u8(71), Some(BlockType::WaterFalling));
-        assert_eq!(BlockType::from_u8(72), None);
+        assert_eq!(BlockType::from_u8(72), Some(BlockType::EmptyBucket));
+        assert_eq!(BlockType::from_u8(73), Some(BlockType::WaterBucket));
+        assert_eq!(BlockType::from_u8(74), Some(BlockType::IronHelmet));
+        assert_eq!(BlockType::from_u8(75), Some(BlockType::IronChestplate));
+        assert_eq!(BlockType::from_u8(76), Some(BlockType::IronLeggings));
+        assert_eq!(BlockType::from_u8(77), Some(BlockType::IronBoots));
+        assert_eq!(BlockType::from_u8(78), Some(BlockType::BirchLog));
+        assert_eq!(BlockType::from_u8(79), Some(BlockType::BirchLeaves));
+        assert_eq!(BlockType::from_u8(80), Some(BlockType::BirchPlanks));
+        assert_eq!(BlockType::from_u8(81), Some(BlockType::BirchLeavesApple));
+        assert_eq!(BlockType::from_u8(86), Some(BlockType::BirchLeavesApple6));
+        assert_eq!(BlockType::from_u8(87), Some(BlockType::Cauldron));
+        assert_eq!(BlockType::from_u8(92), Some(BlockType::Shears));
+        assert_eq!(BlockType::from_u8(93), Some(BlockType::WhiteWool));
+        assert_eq!(BlockType::from_u8(94), None);
+        for (idx, variant) in BlockType::BIRCH_APPLE_LEAVES.iter().enumerate() {
+            assert_eq!(BlockType::from_u8(81 + idx as u8), Some(*variant));
+            assert_eq!(BlockType::birch_apple_leaves_variant(idx as u32), *variant);
+            assert!(variant.is_apple_leaves());
+            assert!(variant.is_birch_apple_leaves());
+            assert!(!variant.is_oak_apple_leaves());
+            assert!(!variant.in_creative());
+            assert!(!variant.is_opaque());
+            assert_eq!(variant.drop_item_with_tool(None), Some(BlockType::Apple));
+        }
     }
 
     #[test]

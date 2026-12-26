@@ -8,6 +8,7 @@ pub struct Vertex {
     pub face_id: u32,
     pub tex_layer: u32,
     pub uv_rect: [f32; 4], // [u_min, v_min, u_max, v_max] для тайлинга внутри атласа
+    pub tint: [f32; 4],    // цветовой множитель (rgb); белый — без изменений
 }
 
 impl Vertex {
@@ -39,6 +40,11 @@ impl Vertex {
                 wgpu::VertexAttribute {
                     offset: std::mem::size_of::<[f32; 7]>() as wgpu::BufferAddress,
                     shader_location: 4,
+                    format: wgpu::VertexFormat::Float32x4,
+                },
+                wgpu::VertexAttribute {
+                    offset: std::mem::size_of::<[f32; 11]>() as wgpu::BufferAddress,
+                    shader_location: 5,
                     format: wgpu::VertexFormat::Float32x4,
                 },
             ],

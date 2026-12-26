@@ -5,31 +5,32 @@ use crate::{
     pause_menu::{PauseAction, PauseMenu},
     renderer::Renderer,
     touch_controls::{draw_touch_hud, TouchController},
-    ui::{self, UiContext},
+    ui::{self, Overlay, UiContext},
 };
 use std::sync::Arc;
 use winit::window::Window;
 
-/// Какие оверлеи открыты в текущем кадре. Сгруппированы в структуру, чтобы
-/// сигнатура `GpuState::render` не разрасталась с новыми экранами.
+/// Что рисуется поверх мира в текущем кадре.
+///
+/// Группировка в структуру — чтобы сигнатура `GpuState::render` не
+/// разрасталась с новыми экранами.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameOverlays {
+    /// Игра на паузе: поверх мира рисуется меню паузы.
     pub paused: bool,
-    pub inventory_open: bool,
-    pub crafting_table_open: bool,
-    pub open_furnace: Option<[i32; 3]>,
-    pub open_chest: Option<[i32; 3]>,
+    /// Открытый экран инвентаря/верстака/контейнера (`Overlay::None` — HUD).
+    pub overlay: Overlay,
 }
 
 pub struct GpuState {
     instance: wgpu::Instance,
     surface: Option<wgpu::Surface<'static>>,
-    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     size: winit::dpi::PhysicalSize<u32>,
     ui_zoom: f32,
+    present_modes: Vec<wgpu::PresentMode>, // кэш возможных режимов, заполняется один раз в new()
 
     renderer: Renderer,
     pub game: GameState,
@@ -38,16 +39,16 @@ pub struct GpuState {
 }
 
 impl GpuState {
-    fn pick_present_mode(caps: &wgpu::SurfaceCapabilities, vsync: bool) -> wgpu::PresentMode {
+    fn pick_present_mode(present_modes: &[wgpu::PresentMode], vsync: bool) -> wgpu::PresentMode {
         if vsync {
-            if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            if present_modes.contains(&wgpu::PresentMode::Mailbox) {
                 wgpu::PresentMode::Mailbox
             } else {
                 wgpu::PresentMode::Fifo
             }
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+        } else if present_modes.contains(&wgpu::PresentMode::Immediate) {
             wgpu::PresentMode::Immediate
-        } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+        } else if present_modes.contains(&wgpu::PresentMode::Mailbox) {
             wgpu::PresentMode::Mailbox
         } else {
             wgpu::PresentMode::Fifo
@@ -104,7 +105,8 @@ impl GpuState {
             .find(|f| f.is_srgb())
             .unwrap_or(surface_caps.formats[0]);
 
-        let present_mode = Self::pick_present_mode(&surface_caps, game.settings.vsync);
+        let present_modes = surface_caps.present_modes.clone();
+        let present_mode = Self::pick_present_mode(&present_modes, game.settings.vsync);
 
         let config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -137,12 +139,12 @@ impl GpuState {
         Self {
             instance,
             surface: Some(surface),
-            adapter,
             device,
             queue,
             config,
             size,
             ui_zoom,
+            present_modes,
             renderer,
             game,
             ui,
@@ -186,12 +188,13 @@ impl GpuState {
     }
 
     pub fn set_mining(&mut self, mining: bool) {
-        self.game.set_mining(&self.device, mining);
+        self.game.set_mining(mining);
     }
 
     pub fn place_block(&mut self) -> InteractResult {
-        self.game.place_block(&self.device)
+        self.game.place_block()
     }
+
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
         if new_size.width > 0 && new_size.height > 0 {
             self.size = new_size;
@@ -214,22 +217,18 @@ impl GpuState {
         self.renderer.sync_uniforms(&self.queue, &self.game);
     }
 
+    /// Рисует кадр: мир, затем один из трёх оверлеев (пауза / контейнер / HUD).
+    ///
+    /// Сама сборка кадра разнесена по `draw_pause_menu`, `draw_container_ui`
+    /// и `draw_hud`: каждый оверлей владеет только своими ресурсами и не
+    /// мешает друг другу заимствовать поля `GpuState`.
     pub fn render(
         &mut self,
         window: &Arc<Window>,
         overlays: FrameOverlays,
         touch: Option<&TouchController>,
     ) -> PauseAction {
-        let FrameOverlays {
-            paused: is_paused,
-            inventory_open: is_inventory_open,
-            crafting_table_open: is_crafting_table,
-            open_furnace,
-            open_chest,
-        } = overlays;
-        let Some(surface) = &self.surface else {
-            return PauseAction::None;
-        };
+        let FrameOverlays { paused, overlay } = overlays;
 
         let scale_factor = window.scale_factor() as f32;
         self.ui_zoom = ui::ui_zoom_for(
@@ -238,14 +237,19 @@ impl GpuState {
         );
         self.ui.set_zoom(self.ui_zoom);
 
-        let output = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                surface.configure(&self.device, &self.config);
-                return PauseAction::None;
-            }
-            _ => return PauseAction::None,
+        // Текстура кадра добывается до любых &mut self-вызовов: заимствование
+        // `self.surface` не должно жить дольше `get_current_texture`.
+        let output = match &self.surface {
+            None => return PauseAction::None,
+            Some(surface) => match surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(frame)
+                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                    surface.configure(&self.device, &self.config);
+                    return PauseAction::None;
+                }
+                _ => return PauseAction::None,
+            },
         };
 
         let view = output
@@ -260,245 +264,226 @@ impl GpuState {
 
         self.renderer.render_world(&mut encoder, &view, &self.game);
 
-        let mut action = PauseAction::None;
-        if is_paused {
-            let pos = self.game.player.position;
-            let loaded_chunks = self.game.world.chunks.len();
-            let pause_menu = &mut self.pause_menu;
-            let settings = &mut self.game.settings;
-            let game_mode = self.game.game_mode;
-
-            self.ui.render(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                window,
-                &view,
-                self.config.width,
-                self.config.height,
-                true,
-                |ctx, _icons| {
-                    action = pause_menu.draw(
-                        ctx,
-                        [pos.x, pos.y, pos.z],
-                        loaded_chunks,
-                        settings,
-                        game_mode,
-                    );
-                },
-            );
-
-            if let Some(surface) = &self.surface {
-                let target_present = Self::pick_present_mode(
-                    &surface.get_capabilities(&self.adapter),
-                    self.game.settings.vsync,
-                );
-                if self.config.present_mode != target_present {
-                    self.config.present_mode = target_present;
-                    surface.configure(&self.device, &self.config);
-                }
-            }
-
-            self.renderer
-                .set_shadow_resolution(&self.device, self.game.settings.shadow_resolution);
-
-            self.game.player.camera.fovy = self.game.settings.fov.to_radians();
-            // Громкость из настроек применяется сразу (слайдер в паузе).
-            self.game.audio.set_volume(self.game.settings.volume);
-            self.game.world.update(
-                &self.device,
-                self.game.player.position,
-                self.game.settings.render_distance,
-            );
-            self.renderer.sync_uniforms(&self.queue, &self.game);
-        } else if is_inventory_open
-            || is_crafting_table
-            || open_furnace.is_some()
-            || open_chest.is_some()
-        {
-            let hotbar = &mut self.game.hotbar;
-            let game_mode = self.game.game_mode;
-            let mut furnace_ref = open_furnace.and_then(|coord| self.game.furnaces.get_mut(&coord));
-
-            // Открытый сундук: если рядом стоит вторая половина, показываем
-            // единый контейнер на 54 слота. Слоты копируются сюда, а после
-            // отрисовки записываются обратно в половины.
-            let mut chest_data: Option<(crate::chest::ChestView, [i32; 3], Option<[i32; 3]>)> =
-                open_chest.and_then(|coord| {
-                    let block = self.game.world.get_block(coord[0], coord[1], coord[2]);
-                    if !block.is_chest() {
-                        return None;
-                    }
-                    let own = self.game.chests.get(&coord).cloned().unwrap_or_default();
-                    match self.game.world.chest_pair(coord, block) {
-                        Some(pair) if pair.self_is_left => {
-                            let primary = self
-                                .game
-                                .chests
-                                .get(&pair.partner)
-                                .cloned()
-                                .unwrap_or_default();
-                            Some((
-                                crate::chest::ChestView::double(&primary, &own),
-                                pair.partner,
-                                Some(coord),
-                            ))
-                        }
-                        Some(pair) => {
-                            let secondary = self
-                                .game
-                                .chests
-                                .get(&pair.partner)
-                                .cloned()
-                                .unwrap_or_default();
-                            Some((
-                                crate::chest::ChestView::double(&own, &secondary),
-                                coord,
-                                Some(pair.partner),
-                            ))
-                        }
-                        None => Some((crate::chest::ChestView::single(&own), coord, None)),
-                    }
-                });
-            let mut chest_ref = chest_data.as_mut().map(|data| &mut data.0);
-            let mut portrait_info: Option<(egui::Rect, f32, f32)> = None;
-            let mut close_requested = false;
-            // Счётчик крафтов до отрисовки — для звука успешного крафта ниже.
-            let crafts_before = hotbar.crafts_total;
-
-            self.ui.render(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                window,
-                &view,
-                self.config.width,
-                self.config.height,
-                true,
-                |ctx, icons| {
-                    let result = crate::inventory_ui::draw_inventory(
-                        ctx,
-                        hotbar,
-                        game_mode,
-                        is_crafting_table,
-                        furnace_ref.as_deref_mut(),
-                        chest_ref.as_deref_mut(),
-                        icons,
-                    );
-                    portrait_info = result.portrait;
-                    close_requested = result.close_clicked;
-                },
-            );
-
-            // Сохраняем изменения слотов обратно в половины сундука.
-            if let Some((view, primary, secondary)) = chest_data.take() {
-                let mut primary_state = crate::chest::ChestState::default();
-                if let Some(second) = secondary {
-                    let mut secondary_state = crate::chest::ChestState::default();
-                    view.write_double(&mut primary_state, &mut secondary_state);
-                    // Если половина уже разрушена, её состояние не восстанавливаем.
-                    if self
-                        .game
-                        .world
-                        .get_block(primary[0], primary[1], primary[2])
-                        .is_chest()
-                    {
-                        self.game.chests.insert(primary, primary_state);
-                    }
-                    if self
-                        .game
-                        .world
-                        .get_block(second[0], second[1], second[2])
-                        .is_chest()
-                    {
-                        self.game.chests.insert(second, secondary_state);
-                    }
-                } else {
-                    view.write_single(&mut primary_state);
-                    if self
-                        .game
-                        .world
-                        .get_block(primary[0], primary[1], primary[2])
-                        .is_chest()
-                    {
-                        self.game.chests.insert(primary, primary_state);
-                    }
-                }
-            }
-
-            if close_requested {
-                action = PauseAction::CloseOverlay;
-            }
-
-            if hotbar.crafts_total > crafts_before {
-                self.game.audio.play(SoundEvent::Craft);
-            }
-
-            if let Some((rect, look_x, look_y)) = portrait_info {
-                let ppp = window.scale_factor() as f32 * self.ui_zoom;
-                let vx = (rect.min.x * ppp).max(0.0);
-                let vy = (rect.min.y * ppp).max(0.0);
-                let vw = (rect.width() * ppp)
-                    .min(self.config.width as f32 - vx)
-                    .max(0.0);
-                let vh = (rect.height() * ppp)
-                    .min(self.config.height as f32 - vy)
-                    .max(0.0);
-
-                self.renderer.render_steve_preview(
-                    &self.queue,
-                    &mut encoder,
-                    &view,
-                    &self.game,
-                    crate::renderer::StevePreview {
-                        viewport: [vx, vy, vw, vh],
-                        look: [look_x, look_y],
-                    },
-                );
-            }
+        let action = if paused {
+            self.draw_pause_menu(&mut encoder, window, &view)
+        } else if overlay.is_open() {
+            self.draw_container_ui(&mut encoder, window, &view, overlay)
         } else {
-            let gamemode_open = self.game.gamemode_menu_open;
-            let game_mode = self.game.game_mode;
-            let health = self.game.player.health;
-            let hunger = self.game.player.hunger;
-            let hurt_timer = self.game.player.hurt_timer;
-            let is_dead = self.game.player.is_dead(game_mode);
-            let hotbar = &self.game.hotbar;
-            self.ui.render(
-                &self.device,
-                &self.queue,
-                &mut encoder,
-                window,
-                &view,
-                self.config.width,
-                self.config.height,
-                is_dead,
-                |ctx, icons| {
-                    if is_dead {
-                        if crate::hud::draw_death_screen(ctx) {
-                            action = PauseAction::Respawn;
-                        }
-                    } else {
-                        if gamemode_open {
-                            crate::hud::draw_gamemode_switcher(
-                                ctx, game_mode, hotbar, health, hunger, hurt_timer, icons,
-                            );
-                        } else {
-                            crate::hud::draw_crosshair(
-                                ctx, hotbar, game_mode, health, hunger, hurt_timer, icons,
-                            );
-                        }
+            self.draw_hud(&mut encoder, window, &view, touch)
+        };
 
-                        if let Some(touch) = touch {
-                            draw_touch_hud(ctx, touch, game_mode);
-                        }
-                    }
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.queue.present(output);
+
+        // configure() теперь безопасен: output из get_current_texture уже
+        // отправлен в present().
+        if let Some(surface) = &self.surface {
+            let target_present =
+                Self::pick_present_mode(&self.present_modes, self.game.settings.vsync);
+            if self.config.present_mode != target_present {
+                self.config.present_mode = target_present;
+                surface.configure(&self.device, &self.config);
+            }
+        }
+
+        action
+    }
+
+    /// Оверлей паузы: меню настроек плюс продолжение потока чанков.
+    ///
+    /// Мир продолжает генерироваться и обновляться на паузе, иначе при
+    /// открытом меню подгрузка чанков останавливалась бы.
+    fn draw_pause_menu(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        window: &Arc<Window>,
+        view: &wgpu::TextureView,
+    ) -> PauseAction {
+        let pos = self.game.player.position;
+        let loaded_chunks = self.game.world.chunks.len();
+        let game_mode = self.game.game_mode;
+        // Разделяем заимствования полей: `self.ui.render` должен видеть
+        // только `self.ui`, `self.device` и `self.queue`.
+        let pause_menu = &mut self.pause_menu;
+        let settings = &mut self.game.settings;
+
+        let mut action = PauseAction::None;
+        self.ui.render(
+            &self.device,
+            &self.queue,
+            encoder,
+            window,
+            view,
+            self.config.width,
+            self.config.height,
+            true,
+            |ctx, _icons| {
+                action = pause_menu.draw(
+                    ctx,
+                    [pos.x, pos.y, pos.z],
+                    loaded_chunks,
+                    settings,
+                    game_mode,
+                );
+            },
+        );
+
+        self.renderer
+            .set_shadow_resolution(&self.device, self.game.settings.shadow_resolution);
+
+        self.game.player.camera.fovy = self.game.settings.fov.to_radians();
+        // Громкость из настроек применяется сразу (слайдер в паузе).
+        self.game.audio.set_volume(self.game.settings.volume);
+        self.game.world.update(
+            &self.device,
+            self.game.player.position,
+            self.game.settings.render_distance,
+        );
+        self.renderer.sync_uniforms(&self.queue, &self.game);
+
+        action
+    }
+
+    /// Оверлей открытого инвентаря, верстака, печи или сундука.
+    fn draw_container_ui(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        window: &Arc<Window>,
+        view: &wgpu::TextureView,
+        overlay: Overlay,
+    ) -> PauseAction {
+        let is_crafting_table = overlay == Overlay::CraftingTable;
+        let furnace_coord = overlay.furnace_coord();
+        let chest_coord = overlay.chest_coord();
+
+        // Двойной сундук показывается единым контейнером на 54 слота:
+        // половины копируются в представление и возвращаются в мир ниже.
+        // Считаем до заимствований `&mut self.game`: `open_chest_view`
+        // читает целиком.
+        let mut chest_data = chest_coord.and_then(|coord| self.game.open_chest_view(coord));
+        let mut chest_ref = chest_data.as_mut().map(|chest| &mut chest.view);
+
+        let hotbar = &mut self.game.hotbar;
+        let game_mode = self.game.game_mode;
+        let mut furnace_ref = furnace_coord.and_then(|coord| self.game.furnaces.get_mut(&coord));
+        let mut portrait_info: Option<(egui::Rect, f32, f32)> = None;
+        let mut close_requested = false;
+        let crafts_before = hotbar.crafts_total;
+
+        let mut action = PauseAction::None;
+        self.ui.render(
+            &self.device,
+            &self.queue,
+            encoder,
+            window,
+            view,
+            self.config.width,
+            self.config.height,
+            true,
+            |ctx, icons| {
+                let result = crate::inventory_ui::draw_inventory(
+                    ctx,
+                    hotbar,
+                    game_mode,
+                    is_crafting_table,
+                    furnace_ref.as_deref_mut(),
+                    chest_ref.as_deref_mut(),
+                    icons,
+                );
+                portrait_info = result.portrait;
+                close_requested = result.close_clicked;
+            },
+        );
+        let crafts_after = hotbar.crafts_total;
+
+        // Возвращаем изменения слотов в половины сундука.
+        if let Some(chest) = chest_data.take() {
+            self.game.store_chest(chest);
+        }
+
+        if close_requested {
+            action = PauseAction::CloseOverlay;
+        }
+        if crafts_after > crafts_before {
+            self.game.audio.play(SoundEvent::Craft);
+        }
+
+        if let Some((rect, look_x, look_y)) = portrait_info {
+            let ppp = window.scale_factor() as f32 * self.ui_zoom;
+            let vx = (rect.min.x * ppp).max(0.0);
+            let vy = (rect.min.y * ppp).max(0.0);
+            let vw = (rect.width() * ppp)
+                .min(self.config.width as f32 - vx)
+                .max(0.0);
+            let vh = (rect.height() * ppp)
+                .min(self.config.height as f32 - vy)
+                .max(0.0);
+
+            self.renderer.render_steve_preview(
+                &self.queue,
+                encoder,
+                view,
+                &self.game,
+                crate::renderer::StevePreview {
+                    viewport: [vx, vy, vw, vh],
+                    look: [look_x, look_y],
                 },
             );
         }
 
-        self.queue.submit(std::iter::once(encoder.finish()));
-        self.queue.present(output);
+        action
+    }
+
+    /// HUD: прицел, хотбар, здоровье, экран смерти и сенсорные кнопки.
+    fn draw_hud(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        window: &Arc<Window>,
+        view: &wgpu::TextureView,
+        touch: Option<&TouchController>,
+    ) -> PauseAction {
+        let gamemode_open = self.game.gamemode_menu_open;
+        let game_mode = self.game.game_mode;
+        let health = self.game.player.health;
+        let hunger = self.game.player.hunger;
+        let hurt_timer = self.game.player.hurt_timer;
+        // Платформенный ввод (курсор) egui обрабатывает только на экране
+        // смерти: в обычном режиме курсор захвачен и менять его нельзя.
+        let is_dead = self.game.player.is_dead(game_mode);
+        let hotbar = &self.game.hotbar;
+
+        let mut action = PauseAction::None;
+        self.ui.render(
+            &self.device,
+            &self.queue,
+            encoder,
+            window,
+            view,
+            self.config.width,
+            self.config.height,
+            is_dead,
+            |ctx, icons| {
+                if is_dead {
+                    if crate::hud::draw_death_screen(ctx) {
+                        action = PauseAction::Respawn;
+                    }
+                } else {
+                    if gamemode_open {
+                        crate::hud::draw_gamemode_switcher(
+                            ctx, game_mode, hotbar, health, hunger, hurt_timer, icons,
+                        );
+                    } else {
+                        crate::hud::draw_crosshair(
+                            ctx, hotbar, game_mode, health, hunger, hurt_timer, icons,
+                        );
+                    }
+
+                    if let Some(touch) = touch {
+                        draw_touch_hud(ctx, touch, game_mode);
+                    }
+                }
+            },
+        );
 
         action
     }

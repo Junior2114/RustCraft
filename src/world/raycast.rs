@@ -5,10 +5,35 @@ use glam::Vec3;
 pub struct RaycastHit {
     pub block: [i32; 3],
     pub normal: [i32; 3],
+    /// Расстояние от начала луча до точки входа в блок.
+    pub dist: f32,
 }
 
 impl World {
+    /// Обычный прицельный луч: останавливается на первом блоке, по которому
+    /// можно целиться. Воду он пропускает — по ней нельзя бить и ставить блоки.
     pub fn raycast(&self, origin: Vec3, direction: Vec3, max_dist: f32) -> Option<RaycastHit> {
+        self.raycast_where(origin, direction, max_dist, false)
+    }
+
+    /// Луч, останавливающийся и на воде. Нужен ведру: пустое ведро должно
+    /// попасть в источник воды, пока прицел смотрит сквозь неё на дно.
+    pub fn raycast_touching_water(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_dist: f32,
+    ) -> Option<RaycastHit> {
+        self.raycast_where(origin, direction, max_dist, true)
+    }
+
+    fn raycast_where(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        max_dist: f32,
+        stop_on_water: bool,
+    ) -> Option<RaycastHit> {
         let dir = direction.normalize_or_zero();
         if dir == Vec3::ZERO {
             return None;
@@ -84,10 +109,12 @@ impl World {
         let mut dist = 0.0;
 
         while dist <= max_dist {
-            if self.get_block(x, y, z).is_selectable() {
+            let block = self.get_block(x, y, z);
+            if block.is_selectable() || (stop_on_water && block.is_water()) {
                 return Some(RaycastHit {
                     block: [x, y, z],
                     normal,
+                    dist,
                 });
             }
 
@@ -117,5 +144,52 @@ impl World {
         }
 
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::block::BlockType;
+    use std::collections::HashMap;
+
+    /// Вода не должна мешать обычному прицелу, но ведро обязано в неё попадать:
+    /// иначе пустое ведро не находит источник, лежащий под водой.
+    #[test]
+    fn water_ray_stops_on_water_while_normal_ray_passes_through() {
+        let mut world = World::new(HashMap::new());
+        // Правится только `modified_blocks`: `get_block` читает его раньше
+        // чанков, поэтому тесту не нужны GPU и загруженный мир.
+        for z in -3..=4 {
+            world.modified_blocks.insert([0, 64, z], BlockType::Air);
+            world.modified_blocks.insert([0, 63, z], BlockType::Stone);
+        }
+        world.modified_blocks.insert([0, 64, 0], BlockType::Water);
+        world.modified_blocks.insert([0, 64, 1], BlockType::Stone);
+
+        let origin = Vec3::new(0.5, 64.5, -2.5);
+        let direction = Vec3::new(0.0, 0.0, 1.0);
+
+        assert_eq!(
+            world
+                .raycast_touching_water(origin, direction, 10.0)
+                .map(|hit| hit.block),
+            Some([0, 64, 0]),
+            "ведро должно целиться в источник воды"
+        );
+        assert_eq!(
+            world.raycast(origin, direction, 10.0).map(|hit| hit.block),
+            Some([0, 64, 1]),
+            "обычный прицел пропускает воду и берёт блок за ней"
+        );
+        // Расстояние до первой преграды — 2.5 блока (z от -2.5 до 0.0).
+        let hit = world
+            .raycast_touching_water(origin, direction, 10.0)
+            .expect("луч должен попасть в воду");
+        assert!(
+            (hit.dist - 2.5).abs() < 1e-3,
+            "расстояние до блока воды: {}",
+            hit.dist
+        );
     }
 }

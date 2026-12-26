@@ -336,7 +336,7 @@ impl TouchController {
                     return;
                 }
                 let pos = TouchLayout::pos(px, py);
-                if layout.move_zone.contains(pos) {
+                if layout.move_zone.contains(pos) && self.move_touch_id.is_none() {
                     self.start_joystick(touch.id, px, py, &layout);
                     return;
                 }
@@ -435,7 +435,8 @@ impl TouchController {
         gpu.game.player.touch_move = self.move_axis;
         gpu.game.player.touch_jump = self.jump_held;
         gpu.game.player.touch_sprint = self.sprint_toggled;
-        gpu.game.player.is_sneaking = self.sneak_toggled;
+        // is_sneaking восстанавливается из приложения после clear_inputs(),
+        // иначе Shift с клавиатуры затирается тач-переключателем навсегда.
 
         if let Some(look) = &mut self.active_look {
             if !look.moved && !look.is_mining {
@@ -447,6 +448,10 @@ impl TouchController {
                 }
             }
         }
+    }
+
+    pub fn sneak_toggled(&self) -> bool {
+        self.sneak_toggled
     }
 }
 

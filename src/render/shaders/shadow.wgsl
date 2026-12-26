@@ -11,6 +11,7 @@ struct VertexInput {
     @location(2) face_id: u32,
     @location(3) tex_layer: u32,
     @location(4) uv_rect: vec4<f32>,
+    @location(5) tint: vec4<f32>,
 };
 
 @vertex

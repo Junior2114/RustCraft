@@ -1,8 +1,11 @@
 pub mod hud;
 pub mod inventory_ui;
+pub mod overlay;
 pub mod pause_menu;
 pub mod touch_controls;
 pub mod ui_widgets;
+
+pub use overlay::Overlay;
 
 use crate::{assets::Assets, block::BlockType};
 use std::{collections::HashMap, sync::Arc};

@@ -125,12 +125,68 @@ impl Inventory {
         self.slots[index]
     }
 
+    /// Каждая часть брони надевается только в свой слот:
+    /// 0 — шлем, 1 — нагрудник, 2 — поножи, 3 — ботинки.
     #[inline]
-    pub fn can_equip_armor(_armor_idx: usize, _block: BlockType) -> bool {
-        false
+    pub fn can_equip_armor(armor_idx: usize, block: BlockType) -> bool {
+        matches!(
+            (armor_idx, block),
+            (0, BlockType::IronHelmet)
+                | (1, BlockType::IronChestplate)
+                | (2, BlockType::IronLeggings)
+                | (3, BlockType::IronBoots)
+        )
     }
 
     pub fn total_armor_points(&self) -> u8 {
-        0
+        self.armor_slots
+            .iter()
+            .filter_map(|slot| slot.as_ref())
+            .map(|stack| stack.block.armor_points())
+            .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn armor_pieces_only_fit_their_own_slot() {
+        let pieces = [
+            BlockType::IronHelmet,
+            BlockType::IronChestplate,
+            BlockType::IronLeggings,
+            BlockType::IronBoots,
+        ];
+        for (i, &piece) in pieces.iter().enumerate() {
+            for slot in 0..4 {
+                assert_eq!(
+                    Inventory::can_equip_armor(slot, piece),
+                    slot == i,
+                    "{piece:?} в слоте {slot}"
+                );
+            }
+            assert!(!Inventory::can_equip_armor(i, BlockType::Stone));
+        }
+
+        let mut inv = Inventory::default();
+        inv.cursor_item = Some(ItemStack::new(BlockType::IronBoots, 1));
+        inv.handle_armor_slot_click(0, false);
+        assert!(
+            inv.armor_slots[0].is_none(),
+            "ботинки не должны влезать в шлем"
+        );
+        assert!(
+            inv.cursor_item.is_some(),
+            "ботинки должны остаться на курсоре"
+        );
+        inv.handle_armor_slot_click(3, false);
+        assert_eq!(
+            inv.armor_slots[3].map(|s| s.block),
+            Some(BlockType::IronBoots)
+        );
+        assert!(inv.cursor_item.is_none());
+        assert_eq!(inv.total_armor_points(), 1);
     }
 }

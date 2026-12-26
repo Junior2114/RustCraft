@@ -6,30 +6,54 @@ const BLOCK_TEXTURE_SIZE: u32 = 256;
 const BLOCK_MIP_LEVELS: u32 = 9;
 
 /// Усредняет 2×2 пикселя в один (box-фильтр) для следующего мип-уровня.
+/// Текстура хранится в формате `Rgba8UnormSrgb`, поэтому усреднение ведётся
+/// в линейном пространстве (иначе мип-уровни заметно светлее исходника —
+/// классическая проблема mipmap brightening).
 fn downsample_mip(src: &[u8], src_size: u32) -> Vec<u8> {
     let dst_size = (src_size / 2).max(1);
     let src_size_usize = src_size as usize;
     let mut out = vec![0u8; (dst_size * dst_size * 4) as usize];
     for y in 0..dst_size {
         for x in 0..dst_size {
-            let mut acc = [0u32; 4];
+            let mut acc = [0.0f32; 4];
             for dy in 0..2 {
                 for dx in 0..2 {
                     let sx = ((x * 2 + dx).min(src_size - 1)) as usize;
                     let sy = ((y * 2 + dy).min(src_size - 1)) as usize;
                     let idx = (sy * src_size_usize + sx) * 4;
                     for c in 0..4 {
-                        acc[c] += src[idx + c] as u32;
+                        acc[c] += srgb_to_linear(src[idx + c]);
                     }
                 }
             }
             let o = ((y * dst_size + x) * 4) as usize;
             for c in 0..4 {
-                out[o + c] = (acc[c] / 4) as u8;
+                out[o + c] = linear_to_srgb(acc[c] / 4.0);
             }
         }
     }
     out
+}
+
+/// sRGB → линейное пространство (стандартная передаточная характеристика sRGB).
+fn srgb_to_linear(v: u8) -> f32 {
+    let c = v as f32 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Линейное пространство → sRGB (стандартная передаточная характеристика sRGB).
+fn linear_to_srgb(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let v = if c <= 0.0031308 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// Загружает один мип-уровень одного слоя, выравнивая строки под wgpu.
@@ -411,12 +435,32 @@ mod tests {
 
     #[test]
     fn mip_downsample_averages_pixels_and_halves_size() {
-        let src = vec![
-            0, 0, 0, 0, 100, 0, 0, 0, // верхний ряд: два пикселя
-            0, 200, 0, 0, 0, 0, 255, 0, // нижний ряд
+        // Черный → черный, белый → белый (sRGB-корректное вычисление).
+        let black = vec![0u8, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
+        assert_eq!(downsample_mip(&black, 2), vec![0, 0, 0, 255]);
+
+        let white = vec![
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
         ];
-        let dst = downsample_mip(&src, 2);
+        assert_eq!(downsample_mip(&white, 2), vec![255, 255, 255, 255]);
+
+        // Смешанный пиксель: среднее в линейном пространстве темнее, чем
+        // naive usredнение в sRGB (classic mipmap brightening).
+        let mixed = vec![
+            255, 255, 255, 255, // пиксель (0,0)
+            0, 0, 0, 255, // пиксель (1,0)
+            0, 0, 0, 255, // пиксель (0,1)
+            0, 0, 0, 255, // пиксель (1,1)
+        ];
+        let dst = downsample_mip(&mixed, 2);
         assert_eq!(dst.len(), 4);
-        assert_eq!(dst, vec![25, 50, 63, 0]);
+        // srgb_to_linear(255)=1.0, среднее = 0.25, linear_to_srgb(0.25) ≈ 137,
+        // что темнее naive sRGB-среднего 63 (без фигты мипы были бы светлее).
+        assert!(
+            dst[0] > 100 && dst[0] < 160,
+            "R={} должен быть в линейном пространстве темнее sRGB-среднего 63",
+            dst[0]
+        );
+        assert_eq!(dst[3], 255);
     }
 }

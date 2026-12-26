@@ -4,10 +4,11 @@ pub mod save;
 
 mod raycast;
 mod ticks;
+mod tree;
 
 use crate::{
     block::BlockType,
-    chunk::{Chunk, CHUNK_HEIGHT, CHUNK_SIZE},
+    chunk::{chunk_coord_xz, local_coord_xz, Chunk, CHUNK_HEIGHT, CHUNK_SIZE},
     cube::Vertex,
 };
 use glam::Vec3;
@@ -108,18 +109,28 @@ struct ModifiedSnapshot {
     by_chunk: HashMap<(i32, i32), Vec<(u16, BlockType)>>,
 }
 
+/// Изменение клетки самой симуляцией жидкости: появление текущей воды или
+/// её исчезновение. Такие изменения не записываются в правки мира.
+#[inline]
+fn is_fluid_simulation_edit(old: BlockType, new: BlockType) -> bool {
+    (new.is_water() && new != BlockType::Water)
+        || (old.is_water() && old != BlockType::Water && new == BlockType::Air)
+}
+
 /// Упаковывает локальные координаты блока в 15-битный ключ чанка
 /// `(y << 8) | (z << 4) | x` и возвращает координаты чанка.
+///
+/// Ключ строится через `Chunk::index`, чтобы формат индекса существовал
+/// в одном экземпляре и не расходился с генератором/мешером.
 #[inline]
 fn local_edit_key(wx: i32, wy: i32, wz: i32) -> Option<((i32, i32), u16)> {
     if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
         return None;
     }
-    let cx = wx.div_euclid(CHUNK_SIZE as i32);
-    let cz = wz.div_euclid(CHUNK_SIZE as i32);
-    let lx = wx.rem_euclid(CHUNK_SIZE as i32) as u16;
-    let lz = wz.rem_euclid(CHUNK_SIZE as i32) as u16;
-    Some(((cx, cz), ((wy as u16) << 8) | (lz << 4) | lx))
+    let (cx, cz) = chunk_coord_xz(wx, wz);
+    let (lx, lz) = local_coord_xz(wx, wz);
+    let key = Chunk::index(lx as usize, wy as usize, lz as usize) as u16;
+    Some(((cx, cz), key))
 }
 
 struct ChunkGenTask {
@@ -236,9 +247,14 @@ pub struct World {
     /// без сканирования объёма чанков каждый кадр.
     pub torch_positions: HashSet<[i32; 3]>,
     pub(super) decaying_grass: HashMap<[i32; 3], f32>,
-    /// Очередь клеток для ближайшего тика воды/песка (с дедупликацией).
+    /// Фоновая очередь клеток для тика воды/песка: скан при загрузке чанка.
     fluid_updates: VecDeque<[i32; 3]>,
     fluid_update_set: HashSet<[i32; 3]>,
+    /// Срочная очередь тех же клеток: блок изменил игрок или предыдущий тик.
+    /// Разбирается первой — иначе поставленная вода ждала бы своей очереди
+    /// позади скана всех загруженных чанков.
+    fluid_updates_urgent: VecDeque<[i32; 3]>,
+    fluid_update_urgent_set: HashSet<[i32; 3]>,
     pub total_blocks: u32,
     last_player_chunk: Option<(i32, i32)>,
     last_render_distance: i32,
@@ -338,6 +354,8 @@ impl World {
             decaying_grass: HashMap::new(),
             fluid_updates: VecDeque::new(),
             fluid_update_set: HashSet::new(),
+            fluid_updates_urgent: VecDeque::new(),
+            fluid_update_urgent_set: HashSet::new(),
             total_blocks: 0,
             last_player_chunk: None,
             last_render_distance: 0,
@@ -393,9 +411,7 @@ impl World {
 
     #[inline]
     pub fn world_to_chunk_coords(pos: Vec3) -> (i32, i32) {
-        let cx = (pos.x.floor() as i32).div_euclid(CHUNK_SIZE as i32);
-        let cz = (pos.z.floor() as i32).div_euclid(CHUNK_SIZE as i32);
-        (cx, cz)
+        chunk_coord_xz(pos.x.floor() as i32, pos.z.floor() as i32)
     }
 
     /// Физическая коллизия (факел не колидирует). Для рейкаста — `is_selectable_at`.
@@ -403,19 +419,15 @@ impl World {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return false;
         }
+        let (cx, cz) = chunk_coord_xz(wx, wz);
+        if let Some(loaded) = self.chunks.get(&(cx, cz)) {
+            let (lx, lz) = local_coord_xz(wx, wz);
+            return loaded.chunk.is_solid_local(lx, wy, lz);
+        }
         if let Some(&modified) = self.modified_blocks.get(&[wx, wy, wz]) {
             return modified.is_collision_solid();
         }
-        let cx = wx.div_euclid(CHUNK_SIZE as i32);
-        let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        let lx = wx.rem_euclid(CHUNK_SIZE as i32);
-        let lz = wz.rem_euclid(CHUNK_SIZE as i32);
-
-        if let Some(loaded) = self.chunks.get(&(cx, cz)) {
-            loaded.chunk.is_solid_local(lx, wy, lz)
-        } else {
-            Chunk::is_solid_world(wx, wy, wz)
-        }
+        Chunk::is_solid_world(wx, wy, wz)
     }
 
     /// Вторая половина большого сундука (если сундук стоит вплотную
@@ -432,21 +444,19 @@ impl World {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return BlockType::Air;
         }
+        let (cx, cz) = chunk_coord_xz(wx, wz);
+        if let Some(loaded) = self.chunks.get(&(cx, cz)) {
+            let (lx, lz) = local_coord_xz(wx, wz);
+            return loaded
+                .chunk
+                .get_block(lx as usize, wy as usize, lz as usize);
+        }
         if let Some(&modified) = self.modified_blocks.get(&[wx, wy, wz]) {
             return modified;
         }
-        let cx = wx.div_euclid(CHUNK_SIZE as i32);
-        let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
-        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
-
-        if let Some(loaded) = self.chunks.get(&(cx, cz)) {
-            loaded.chunk.get_block(lx, wy as usize, lz)
-        } else {
-            // Для незагруженных чанков отдаём тот же детерминированный блок,
-            // который сгенерировал бы `Chunk::generate` (с песком и водой).
-            Chunk::generated_block(wx, wy, wz)
-        }
+        // Для незагруженных чанков отдаём детерминированный блок,
+        // который сгенерировал бы `Chunk::generate`.
+        Chunk::generated_block(wx, wy, wz)
     }
 
     fn create_gpu_buffers(
@@ -522,38 +532,30 @@ impl World {
             cx,
             cz,
             |wx, wy, wz| {
-                if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
-                    return modified.is_opaque();
-                }
-                let ncx = wx.div_euclid(CHUNK_SIZE as i32);
-                let ncz = wz.div_euclid(CHUNK_SIZE as i32);
-                let lx = wx.rem_euclid(CHUNK_SIZE as i32);
-                let lz = wz.rem_euclid(CHUNK_SIZE as i32);
+                let (ncx, ncz) = chunk_coord_xz(wx, wz);
+                let (lx, lz) = local_coord_xz(wx, wz);
                 if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
                     neighbor.chunk.is_opaque_local(lx, wy, lz)
+                } else if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
+                    modified.is_opaque()
                 } else {
                     Chunk::is_solid_world(wx, wy, wz)
                 }
             },
             |wx, wy, wz| {
-                if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
-                    return modified;
-                }
                 if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
                     return BlockType::Air;
                 }
-                let ncx = wx.div_euclid(CHUNK_SIZE as i32);
-                let ncz = wz.div_euclid(CHUNK_SIZE as i32);
-                let lx = wx.rem_euclid(CHUNK_SIZE as i32);
-                let lz = wz.rem_euclid(CHUNK_SIZE as i32);
+                let (ncx, ncz) = chunk_coord_xz(wx, wz);
+                let (lx, lz) = local_coord_xz(wx, wz);
                 if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
-                    if (lx as u32) < CHUNK_SIZE as u32 && (lz as u32) < CHUNK_SIZE as u32 {
-                        neighbor
-                            .chunk
-                            .get_block(lx as usize, wy as usize, lz as usize)
-                    } else {
-                        Chunk::generated_block(wx, wy, wz)
-                    }
+                    // `local_coord_xz` всегда внутри чанка, границы проверяет
+                    // сам `Chunk::get_block`.
+                    neighbor
+                        .chunk
+                        .get_block(lx as usize, wy as usize, lz as usize)
+                } else if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
+                    modified
                 } else {
                     Chunk::generated_block(wx, wy, wz)
                 }
@@ -583,33 +585,35 @@ impl World {
         }
     }
 
-    pub(super) fn apply_single_block(
-        &mut self,
-        _device: &wgpu::Device,
-        wx: i32,
-        wy: i32,
-        wz: i32,
-        block: BlockType,
-    ) {
-        let cx = wx.div_euclid(CHUNK_SIZE as i32);
-        let cz = wz.div_euclid(CHUNK_SIZE as i32);
-        let lx = wx.rem_euclid(CHUNK_SIZE as i32) as usize;
-        let lz = wz.rem_euclid(CHUNK_SIZE as i32) as usize;
+    pub(super) fn apply_single_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockType) {
+        let (cx, cz) = chunk_coord_xz(wx, wz);
+        let (lx, lz) = local_coord_xz(wx, wz);
+        let (lx, lz) = (lx as usize, lz as usize);
 
+        let mut replaced_from = None;
         let changed = if let Some(loaded) = self.chunks.get_mut(&(cx, cz)) {
             let old_count = loaded.chunk.solid_count;
             let old_block = loaded.chunk.get_block(lx, wy as usize, lz);
             let ok = loaded.chunk.set_block(lx, wy as usize, lz, block);
             if ok {
+                replaced_from = Some(old_block);
                 self.total_blocks = self.total_blocks - old_count + loaded.chunk.solid_count;
-                self.modified_blocks.insert([wx, wy, wz], block);
-                if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
-                    self.modified_by_chunk
-                        .entry(coord)
-                        .or_default()
-                        .insert(key, block);
+                // Текущая вода (уровни 1..7 и падающий столб) в мир не пишется:
+                // как в Minecraft, она выводится заново из источников при
+                // загрузке чанка. Также не пишем её исчезновение (клетка снова
+                // стала воздухом): иначе каждый ручей оставлял бы в сохранении
+                // тысячи воздушных "правок". Правку клетки игроком (например,
+                // вырытую яму) при этом не трогаем — она переживёт перезаход.
+                if !is_fluid_simulation_edit(old_block, block) {
+                    self.modified_blocks.insert([wx, wy, wz], block);
+                    if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
+                        self.modified_by_chunk
+                            .entry(coord)
+                            .or_default()
+                            .insert(key, block);
+                    }
+                    self.modified_snapshot = None;
                 }
-                self.modified_snapshot = None;
                 if block.is_chest() {
                     self.chest_positions.insert([wx, wy, wz]);
                 } else {
@@ -628,6 +632,19 @@ impl World {
         };
 
         if changed {
+            // Правка рельефа меняет не только соседние клетки: вода ищет
+            // ближайший перепад в радиусе 4 блоков и меняет направление, даже
+            // если её уровень пока остался прежним. Перепроверяем такие клетки
+            // и их окружение, иначе вода игнорировала бы новую яму рядом.
+            if let Some(old_block) = replaced_from {
+                let cells = {
+                    let get = |x: i32, y: i32, z: i32| self.get_block(x, y, z);
+                    crate::world::ticks::water_cells_to_recheck_after_edit(
+                        &get, wx, wy, wz, old_block, block,
+                    )
+                };
+                self.schedule_fluid_recheck(cells);
+            }
             self.schedule_fluid_neighborhood(wx, wy, wz);
             // Текущий чанк перестраиваем первым, соседей — по бюджету в update.
             self.pending_mesh_rebuilds.push(cx, cz);
@@ -644,19 +661,16 @@ impl World {
         }
     }
 
-    pub fn set_block(
-        &mut self,
-        device: &wgpu::Device,
-        wx: i32,
-        wy: i32,
-        wz: i32,
-        block: BlockType,
-    ) {
+    /// Ставит блок в мире и планирует перестройку затронутых мешей.
+    ///
+    /// GPU-устройство здесь не нужно: меши перестраиваются отложенно в
+    /// [`World::update`] по бюджету времени кадра.
+    pub fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockType) {
         if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
             return;
         }
 
-        self.apply_single_block(device, wx, wy, wz, block);
+        self.apply_single_block(wx, wy, wz, block);
 
         if wy > 0 {
             let below = [wx, wy - 1, wz];
@@ -761,6 +775,9 @@ impl World {
             self.chunks
                 .insert((res.cx, res.cz), LoadedChunk::with_mesh(res.chunk, mesh));
             newly_inserted.push((res.cx, res.cz));
+            // Загруженный чанк продолжает течь/падать: текущая вода и песок
+            // без опоры ставятся в очередь тика жидкостей.
+            self.schedule_loaded_chunk_fluids(res.cx, res.cz);
         }
 
         if !newly_inserted.is_empty() {
@@ -826,6 +843,9 @@ impl World {
                 add_chunk_torches(&chunk, *cx, *cz, &mut self.torch_positions);
                 self.chunks
                     .insert((*cx, *cz), LoadedChunk::with_mesh(chunk, mesh));
+                // Синхронная загрузка стартовых чанков: вода и песок в них
+                // должны получить свои тики, как и в остальных.
+                self.schedule_loaded_chunk_fluids(*cx, *cz);
             }
             return;
         }
@@ -858,6 +878,30 @@ mod tests {
     }
 
     #[test]
+    fn fluid_simulation_does_not_record_world_edits() {
+        // Появление и исчезновение текущей воды — не правка игрока.
+        assert!(is_fluid_simulation_edit(BlockType::Air, BlockType::Water1));
+        assert!(is_fluid_simulation_edit(
+            BlockType::Air,
+            BlockType::WaterFalling
+        ));
+        assert!(is_fluid_simulation_edit(BlockType::Water3, BlockType::Air));
+        assert!(is_fluid_simulation_edit(
+            BlockType::WaterFalling,
+            BlockType::Air
+        ));
+        // Источник и обычные блоки пишутся в сохранение как раньше.
+        assert!(!is_fluid_simulation_edit(BlockType::Air, BlockType::Water));
+        assert!(!is_fluid_simulation_edit(BlockType::Water, BlockType::Air));
+        assert!(!is_fluid_simulation_edit(
+            BlockType::Water1,
+            BlockType::Water
+        ));
+        assert!(!is_fluid_simulation_edit(BlockType::Stone, BlockType::Air));
+        assert!(!is_fluid_simulation_edit(BlockType::Air, BlockType::Stone));
+    }
+
+    #[test]
     fn torch_index_finds_only_torches_in_chunk() {
         let cx = -2;
         let cz = 3;
@@ -872,6 +916,264 @@ mod tests {
         assert!(found.contains(&expected));
         remove_chunk_torches(&chunk, cx, cz, &mut found);
         assert!(found.is_empty());
+    }
+
+    /// Однобуквенное обозначение блока для отладочной печати тестов.
+    fn short(b: BlockType) -> char {
+        match b {
+            BlockType::Air => '.',
+            BlockType::Stone => '#',
+            BlockType::Water => 'W',
+            BlockType::WaterFalling => 'F',
+            other if other.is_water() => char::from(b'0' + other.water_level().unwrap_or(0)),
+            _ => '?',
+        }
+    }
+
+    /// Логическое устройство для интеграционных тестов мира: на машине без
+    /// Vulkan-драйвера возвращает `None`, и тест пропускается.
+    fn test_device() -> Option<wgpu::Device> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::PRIMARY,
+            flags: wgpu::InstanceFlags::default(),
+            memory_budget_thresholds: Default::default(),
+            backend_options: Default::default(),
+            display: None,
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .ok()?;
+        let (device, _queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                label: Some("rustcraft test device"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::default(),
+                experimental_features: Default::default(),
+                memory_hints: Default::default(),
+                trace: Default::default(),
+            }))
+            .ok()?;
+        Some(device)
+    }
+
+    /// Сколько блоков воды (включая уровни течения) лежит вокруг точки,
+    /// не считая саму точку: по источнику видно, растеклась ли вода.
+    fn count_water_around(world: &World, center: [i32; 3], radius: i32) -> u32 {
+        let mut n = 0;
+        for dy in -1..=1 {
+            for dz in -radius..=radius {
+                for dx in -radius..=radius {
+                    if dx == 0 && dy == 0 && dz == 0 {
+                        continue;
+                    }
+                    if world
+                        .get_block(center[0] + dx, center[1] + dy, center[2] + dz)
+                        .is_water()
+                    {
+                        n += 1;
+                    }
+                }
+            }
+        }
+        n
+    }
+
+    /// Полный путь игры: `set_block` → очередь жидкостей → `tick_fluids`.
+    /// Проверяет, что поставленный источник действительно растекается,
+    /// а не остаётся одиноким блоком.
+    #[test]
+    fn placed_water_spreads_through_the_world_queue() {
+        let Some(device) = test_device() else {
+            eprintln!("GPU недоступен — тест растекания воды пропущен");
+            return;
+        };
+
+        let mut world = World::new(HashMap::new());
+        let (sx, sy, sz) = Chunk::spawn_point();
+        let center = Vec3::new(sx as f32 + 0.5, sy as f32 + 1.0, sz as f32 + 0.5);
+        // Первая загрузка синхронная: чанк спавна гарантированно в мире.
+        world.update(&device, center, 2);
+        assert!(
+            world.chunks.contains_key(&chunk_coord_xz(sx, sz)),
+            "чанк спавна не загрузился"
+        );
+
+        // Небольшая каменная площадка целиком внутри чанка спавна, чтобы
+        // течение не уходило в ещё не загруженные соседние чанки.
+        let p = sy + 20;
+        let cx = sx + 7;
+        let cz = sz + 7;
+        for dx in -4..=4 {
+            for dz in -4..=4 {
+                world.set_block(cx + dx, p, cz + dz, BlockType::Stone);
+                for dy in 1..=3 {
+                    world.set_block(cx + dx, p + dy, cz + dz, BlockType::Air);
+                }
+            }
+        }
+        let water_y = p + 1;
+        let before = count_water_around(&world, [cx, water_y, cz], 3);
+        assert_eq!(before, 0, "площадка должна быть сухой");
+        world.set_block(cx, water_y, cz, BlockType::Water);
+
+        // 40 шагов по 0.25 с — больше хватает на растёжку на 7 блоков.
+        for _ in 0..40 {
+            world.update(&device, center, 2);
+            world.tick_fluids(512);
+        }
+
+        let after = count_water_around(&world, [cx, water_y, cz], 3);
+        assert!(
+            after > before,
+            "поставленная вода не растеклась: вокруг источника {after} блоков воды"
+        );
+        assert_eq!(
+            world.get_block(cx, water_y, cz),
+            BlockType::Water,
+            "источник должен остаться источником"
+        );
+    }
+
+    /// Вода, поставленная в воздухе, должна упасть столбом до земли,
+    /// а не повисеть одним блоком.
+    #[test]
+    fn water_falls_to_the_ground_in_the_world() {
+        let Some(device) = test_device() else {
+            eprintln!("GPU недоступен — тест падения воды пропущен");
+            return;
+        };
+
+        let mut world = World::new(HashMap::new());
+        let (sx, sy, sz) = Chunk::spawn_point();
+        let center = Vec3::new(sx as f32 + 0.5, sy as f32 + 1.0, sz as f32 + 0.5);
+        world.update(&device, center, 2);
+        assert!(
+            world.chunks.contains_key(&chunk_coord_xz(sx, sz)),
+            "чанк спавна не загрузился"
+        );
+
+        let high = sy + 6;
+        assert!(
+            !world.get_block(sx, high, sz).is_collision_solid(),
+            "место для источника занято"
+        );
+        world.set_block(sx, high, sz, BlockType::Water);
+
+        for _ in 0..80 {
+            world.update(&device, center, 2);
+            world.tick_fluids(512);
+        }
+
+        let mut lowest = high;
+        for y in 1..=high {
+            if world.get_block(sx, y, sz).is_water() {
+                lowest = y;
+                break;
+            }
+        }
+        assert!(
+            lowest < high,
+            "вода не стекла вниз: осталась на y={lowest} при источнике y={high}"
+        );
+        assert_eq!(
+            world.get_block(sx, sy + 1, sz),
+            BlockType::WaterFalling,
+            "столб не дотянулся до земли (y={})",
+            sy + 1
+        );
+    }
+
+    /// Ровная платформа с ямой: вода должна дотечь до края ямы и упасть
+    /// в неё, а не остановиться или разлиться мимо.
+    ///
+    /// Платформа целиком лежит в чанке спавна: `set_block` за пределами
+    /// загруженных чанков ничего не меняет, поэтому строить её за границей
+    /// чанка бессмысленно — половина платформы не появилась бы.
+    #[test]
+    fn water_flows_along_flat_ground_and_falls_into_a_hole() {
+        let Some(device) = test_device() else {
+            eprintln!("GPU недоступен — тест растёжки в яму пропущен");
+            return;
+        };
+
+        let mut world = World::new(HashMap::new());
+        let (sx, sy, sz) = Chunk::spawn_point();
+        let center = Vec3::new(sx as f32 + 0.5, sy as f32 + 1.0, sz as f32 + 0.5);
+        world.update(&device, center, 2);
+        assert!(world.chunks.contains_key(&chunk_coord_xz(sx, sz)));
+
+        // Платформа 9×9 в воздухе внутри чанка спавна; линия течения идёт
+        // по центру (z = sz + 4), чтобы вода не срывалась с края раньше времени.
+        let p = sy + 8;
+        for dx in 0..=8 {
+            for dz in 0..=8 {
+                world.set_block(sx + dx, p, sz + dz, BlockType::Stone);
+            }
+        }
+        let line_z = sz + 4;
+        // Яма в платформе, в 4 блоках к востоку от источника.
+        world.set_block(sx + 5, p, line_z, BlockType::Air);
+        // Жёлоб вдоль +x: задняя стенка и борта, иначе вода сорвалась бы
+        // с края платформы в сторону ближайшего обрыва, а не в яму.
+        for y in 1..=2 {
+            world.set_block(sx, p + y, line_z, BlockType::Stone);
+            for x in 0..=4 {
+                world.set_block(sx + x, p + y, line_z - 1, BlockType::Stone);
+                world.set_block(sx + x, p + y, line_z + 1, BlockType::Stone);
+            }
+        }
+        // Источник у задней стенки жёлоба.
+        world.set_block(sx + 1, p + 1, line_z, BlockType::Water);
+
+        assert_eq!(
+            world.get_block(sx + 5, p, line_z),
+            BlockType::Air,
+            "яма не вырыта"
+        );
+
+        for _ in 0..40 {
+            world.update(&device, center, 2);
+            world.tick_fluids(512);
+        }
+
+        let row: String = (0..=8)
+            .map(|dx| short(world.get_block(sx + dx, p + 1, line_z)))
+            .collect();
+        eprintln!("y=p+1 [{row}]");
+
+        assert_eq!(
+            world.get_block(sx + 1, p + 1, line_z),
+            BlockType::Water,
+            "источник должен остаться источником"
+        );
+        assert!(
+            world.get_block(sx + 4, p + 1, line_z).is_water(),
+            "вода не дотекла до края ямы: {row}"
+        );
+        // Чем дальше от источника, тем ниже уровень воды (1, 2, 3...).
+        for (dx, expected_level) in [(2, 1u8), (3, 2), (4, 3)] {
+            assert_eq!(
+                world.get_block(sx + dx, p + 1, line_z).water_level(),
+                Some(expected_level),
+                "уровень воды на {dx} блоков от источника: {row}"
+            );
+        }
+        assert!(
+            world.get_block(sx + 5, p, line_z).is_water(),
+            "вода не упала в яму: клетка ({}, {}, {}) = {:?}",
+            sx + 5,
+            p,
+            line_z,
+            world.get_block(sx + 5, p, line_z)
+        );
+        assert!(
+            (1..p).any(|y| world.get_block(sx + 5, y, line_z).is_water()),
+            "вода из ямы не ушла вниз"
+        );
     }
 
     #[test]

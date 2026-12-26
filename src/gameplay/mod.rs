@@ -6,4 +6,5 @@ pub mod furnace;
 pub mod game;
 pub mod items;
 pub mod lighting;
+pub mod mobs;
 pub mod player;

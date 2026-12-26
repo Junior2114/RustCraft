@@ -119,7 +119,12 @@ pub fn draw_inventory(
         .show(ui.ctx(), |ui| {
             let slot_size = 52.0;
             let pad = 18.0;
-            let (win_w, win_h) = if is_creative_menu {
+            // Слоты брони показываем в обычном инвентаре выживания.
+            let show_armor = mode == GameMode::Survival
+                && !is_crafting_table
+                && open_furnace.is_none()
+                && open_chest.is_none();
+            let (mut win_w, win_h) = if is_creative_menu {
                 (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 428.0)
             } else if open_furnace.is_some() {
                 (slot_size * 9.0 + pad * 2.0, 526.0)
@@ -131,6 +136,10 @@ pub fn draw_inventory(
             } else {
                 (slot_size * 9.0 + pad * 2.0, 494.0)
             };
+            if show_armor {
+                // Справа от инвентаря — колонка из четырёх слотов брони.
+                win_w += slot_size + 12.0;
+            }
 
             let (win_rect, _) =
                 ui.allocate_exact_size(egui::vec2(win_w, win_h), egui::Sense::click_and_drag());
@@ -291,6 +300,28 @@ pub fn draw_inventory(
                         hovered_stack = stack;
                     }
                     handle_slot(inventory, SlotTarget::Inv(slot_idx), hov);
+                }
+            }
+
+            if show_armor {
+                let armor_x = left_pad + slot_size * 9.0 + 12.0;
+                ui.painter().text(
+                    egui::pos2(armor_x, inv_top - 22.0),
+                    egui::Align2::LEFT_TOP,
+                    "Броня",
+                    egui::FontId::proportional(15.0),
+                    egui::Color32::from_rgb(64, 64, 64),
+                );
+                for armor_idx in 0..4 {
+                    let s_min = egui::pos2(armor_x, inv_top + armor_idx as f32 * slot_size);
+                    let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+                    let stack = inventory.armor_slots[armor_idx];
+                    let hov =
+                        draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
+                    if hov {
+                        hovered_stack = stack;
+                    }
+                    handle_slot(inventory, SlotTarget::Armor(armor_idx), hov);
                 }
             }
 

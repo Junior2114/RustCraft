@@ -1,3 +1,4 @@
+mod containers;
 mod environment;
 pub mod interaction;
 mod loop_update;
@@ -11,6 +12,7 @@ use crate::{
     first_person_hand::FirstPersonHand,
     furnace::FurnaceState,
     items::Hotbar,
+    mobs::MobSystem,
     particles::ParticleSystem,
     player::{GameMode, Player},
     save::{self, GameSettings},
@@ -27,6 +29,7 @@ pub struct GameState {
     pub steve_model: SteveModel,
     pub hand_model: FirstPersonHand,
     pub dropped_items: DroppedItemSystem,
+    pub mobs: MobSystem,
     pub particles: ParticleSystem,
     pub hotbar: Hotbar,
     pub furnaces: HashMap<[i32; 3], FurnaceState>,
@@ -40,6 +43,10 @@ pub struct GameState {
     pub chest_open_amount: f32,
     pub game_mode: GameMode,
     pub gamemode_menu_open: bool,
+    /// Режим «лесоруб» (клавиша ~): при взгляде на дерево или руду они
+    /// выделяются белой рамкой, а одно срубленное бревно валит всё дерево
+    /// вместе с листвой и яблоками.
+    pub feller_mode: bool,
     pub settings: GameSettings,
     pub elapsed_time: f32,
     pub time_of_day: f32,
@@ -47,9 +54,10 @@ pub struct GameState {
     pub(super) is_mining: bool,
     pub(super) mining_block: Option<[i32; 3]>,
     pub(super) mining_progress: f32,
-    pub(super) grass_tick_timer: f32,
-    pub(super) grass_tick_counter: u32,
-    pub(super) fluid_tick_timer: f32,
+    /// Накопленное игровое время для фиксированного шага симуляции (20 тиков/с).
+    pub(super) tick_accumulator: f32,
+    /// Номер последнего сыгранного игрового тика (для расписания воды и травы).
+    pub(super) tick_counter: u32,
     pub(super) dig_particle_timer: f32,
     /// Таймер эмиссии искр от факелов и случайное состояние для неё.
     pub(super) torch_glow_timer: f32,
@@ -142,6 +150,8 @@ impl GameState {
         let steve_model = SteveModel::new(device);
         let hand_model = FirstPersonHand::new(device);
         let dropped_items = DroppedItemSystem::new(device);
+        let mut mobs = MobSystem::new(device);
+        mobs.spawn_initial(&world, player_pos);
         let particles = ParticleSystem::new(device);
 
         Self {
@@ -151,6 +161,7 @@ impl GameState {
             steve_model,
             hand_model,
             dropped_items,
+            mobs,
             particles,
             hotbar,
             furnaces,
@@ -160,6 +171,7 @@ impl GameState {
             chest_open_amount: 0.0,
             game_mode,
             gamemode_menu_open: false,
+            feller_mode: false,
             settings,
             elapsed_time: 0.0,
             time_of_day,
@@ -167,9 +179,8 @@ impl GameState {
             is_mining: false,
             mining_block: None,
             mining_progress: 0.0,
-            grass_tick_timer: 0.0,
-            grass_tick_counter: 0,
-            fluid_tick_timer: 0.0,
+            tick_accumulator: 0.0,
+            tick_counter: 0,
             dig_particle_timer: 0.0,
             torch_glow_timer: 0.0,
             torch_glow_seed: 0x1234_5678,
@@ -218,6 +229,16 @@ impl GameState {
             }
         }
         self.open_chest = coord;
+    }
+
+    /// Переключает режим срубки и подсветки деревьев/руды (клавиша ~).
+    pub fn toggle_feller_mode(&mut self) {
+        self.feller_mode = !self.feller_mode;
+        self.hotbar.show_drop_notice(if self.feller_mode {
+            "Срубка деревьев: вкл"
+        } else {
+            "Срубка деревьев: выкл"
+        });
     }
 
     /// Используется сенсорным управлением: продолжать ли добычу после

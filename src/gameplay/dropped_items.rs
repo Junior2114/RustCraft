@@ -355,6 +355,7 @@ impl DroppedItemSystem {
                         face_id: face_idx as u32,
                         tex_layer,
                         uv_rect,
+                        tint: [1.0, 1.0, 1.0, 1.0],
                     });
                 }
             }

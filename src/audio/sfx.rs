@@ -9,6 +9,7 @@ pub enum Material {
     Wood,
     Leaf,
     Metal,
+    Water,
 }
 
 impl Material {
@@ -23,8 +24,10 @@ impl Material {
             | BlockType::CompactedDirt
             | BlockType::Sand
             | BlockType::ShortGrass => Self::Dirt,
-            BlockType::Leaves => Self::Leaf,
+            BlockType::Leaves | BlockType::BirchLeaves => Self::Leaf,
             BlockType::OakLog
+            | BlockType::BirchLog
+            | BlockType::BirchPlanks
             | BlockType::OakPlanks
             | BlockType::CraftingTable
             | BlockType::Chest
@@ -40,6 +43,7 @@ impl Material {
             | BlockType::FurnaceLitNorth
             | BlockType::FurnaceLitEast
             | BlockType::FurnaceLitWest => Self::Metal,
+            b if b.is_water() => Self::Water,
             _ => Self::Stone,
         }
     }
@@ -170,7 +174,7 @@ pub(crate) fn sound_for_event(event: SoundEvent, variety: u32) -> SoundFile {
     // материалов и служебных событий берём ближайший по характеру файл.
     fn material_file(material: Material, variety: u32, place: bool) -> SoundFile {
         match material {
-            Material::Dirt | Material::Leaf => {
+            Material::Water | Material::Dirt | Material::Leaf => {
                 if place {
                     SoundFile::GrassPlace((variety % 4 + 1) as u8)
                 } else {
@@ -353,6 +357,9 @@ mod tests {
         assert_eq!(Material::of(BlockType::Leaves), Material::Leaf);
         assert_eq!(Material::of(BlockType::Torch), Material::Wood);
         assert_eq!(Material::of(BlockType::OakPlanks), Material::Wood);
+        assert_eq!(Material::of(BlockType::BirchLog), Material::Wood);
+        assert_eq!(Material::of(BlockType::BirchPlanks), Material::Wood);
+        assert_eq!(Material::of(BlockType::BirchLeaves), Material::Leaf);
         assert_eq!(Material::of(BlockType::Furnace), Material::Metal);
         assert_eq!(Material::of(BlockType::Stone), Material::Stone);
         assert_eq!(Material::of(BlockType::Air), Material::Stone);
