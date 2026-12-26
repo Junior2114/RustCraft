@@ -134,6 +134,16 @@ pub enum TextureId {
     Shears = 91,
     /// Белая шерсть — блок, выпадает при стрижке овцы.
     WhiteWool = 92,
+    /// Текстура коровы (64×64, ванильная).
+    Cow = 93,
+    /// Текстура курицы (64×32, ванильная).
+    Chicken = 94,
+    /// Яйцо спавна овцы.
+    SheepSpawnEgg = 95,
+    /// Яйцо спавна коровы.
+    CowSpawnEgg = 96,
+    /// Яйцо спавна курицы.
+    ChickenSpawnEgg = 97,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -157,7 +167,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 93] = [
+    pub const ALL: [TextureId; 98] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -251,6 +261,11 @@ impl TextureId {
         Self::SheepWool,
         Self::Shears,
         Self::WhiteWool,
+        Self::Cow,
+        Self::Chicken,
+        Self::SheepSpawnEgg,
+        Self::CowSpawnEgg,
+        Self::ChickenSpawnEgg,
     ];
 
     #[inline]
@@ -455,6 +470,18 @@ impl Assets {
                 false,
                 false,
             ),
+            TextureId::Cow => {
+                image::load_from_memory(include_bytes!("../../textures/cow_temperate.png"))
+                    .expect("cow_temperate.png")
+                    .resize_exact(256, 256, FilterType::Nearest)
+                    .to_rgba8()
+            }
+            TextureId::Chicken => {
+                image::load_from_memory(include_bytes!("../../textures/chicken_temperate.png"))
+                    .expect("chicken_temperate.png")
+                    .resize_exact(256, 256, FilterType::Nearest)
+                    .to_rgba8()
+            }
             // Legacy-слой: раньше здесь был атлас grass.jpg, теперь это та же
             // боковая грань, что и GrassSide (оставлен для совместимости id).
             TextureId::Grass | TextureId::GrassSide => load_raw(
@@ -998,6 +1025,18 @@ impl Assets {
                 false,
                 false,
             ),
+            TextureId::Cow | TextureId::Chicken => {
+                RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]))
+            }
+            TextureId::SheepSpawnEgg => {
+                Self::load_clean_sprite(include_bytes!("../../textures/sheep_spawn_egg.png"))
+            }
+            TextureId::CowSpawnEgg => {
+                Self::load_clean_sprite(include_bytes!("../../textures/cow_spawn_egg.png"))
+            }
+            TextureId::ChickenSpawnEgg => {
+                Self::load_clean_sprite(include_bytes!("../../textures/chicken_spawn_egg.png"))
+            }
         }
     }
 

@@ -4,6 +4,7 @@ use crate::{
     block::BlockType,
     chunk::CHUNK_HEIGHT,
     items::ItemStack,
+    mobs::MobKind,
     player::GameMode,
 };
 use glam::Vec3;
@@ -341,6 +342,46 @@ impl GameState {
         let Some(selected_block) = self.hotbar.active_block(self.game_mode) else {
             return InteractResult::None;
         };
+
+        // Яйцо спавна: ставит моба на клетку у блока под прицелом.
+        if let Some(kind) = MobKind::from_spawn_egg(selected_block) {
+            if let Some(hit) = hit {
+                let free = |c: [i32; 3]| -> bool {
+                    c[1] >= 0
+                        && c[1] + 1 < CHUNK_HEIGHT as i32
+                        && matches!(
+                            self.world.get_block(c[0], c[1], c[2]),
+                            BlockType::Air | BlockType::ShortGrass
+                        )
+                        && matches!(
+                            self.world.get_block(c[0], c[1] + 1, c[2]),
+                            BlockType::Air | BlockType::ShortGrass
+                        )
+                };
+                let adjacent = [
+                    hit.block[0] + hit.normal[0],
+                    hit.block[1] + hit.normal[1],
+                    hit.block[2] + hit.normal[2],
+                ];
+                let above = [hit.block[0], hit.block[1] + 1, hit.block[2]];
+                let spawn_cell = if free(adjacent) {
+                    Some(adjacent)
+                } else if free(above) {
+                    Some(above)
+                } else {
+                    None
+                };
+                if let Some(c) = spawn_cell {
+                    let pos = Vec3::new(c[0] as f32 + 0.5, c[1] as f32, c[2] as f32 + 0.5);
+                    let yaw = self.player.camera.yaw;
+                    self.mobs.spawn_at(kind, pos, yaw);
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::Swing);
+                    self.hotbar.consume_selected(self.game_mode);
+                }
+            }
+            return InteractResult::None;
+        }
 
         // ПКМ яблоком по листьям: яблоко «вешается» на дерево, на одном
         // блоке листвы можно повесить до 4 яблок. Разрушение таких листьев

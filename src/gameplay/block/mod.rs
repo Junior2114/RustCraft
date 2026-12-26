@@ -220,6 +220,12 @@ pub enum BlockType {
     Shears = 92,
     /// Белая шерсть: блок, который выпадает при стрижке овцы.
     WhiteWool = 93,
+    /// Яйцо спавна овцы: ПКМ по блоку создаёт овцу.
+    SheepSpawnEgg = 94,
+    /// Яйцо спавна коровы.
+    CowSpawnEgg = 95,
+    /// Яйцо спавна курицы.
+    ChickenSpawnEgg = 96,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -264,7 +270,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 56] = [
+    pub const ALL: [BlockType; 59] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -321,6 +327,9 @@ impl BlockType {
         Self::Cauldron,
         Self::Shears,
         Self::WhiteWool,
+        Self::SheepSpawnEgg,
+        Self::CowSpawnEgg,
+        Self::ChickenSpawnEgg,
     ];
 
     /// Течущие варианты воды по уровню 1..7.
@@ -432,6 +441,9 @@ impl BlockType {
             91 => Some(Self::BirchLeavesAppleFour),
             92 => Some(Self::Shears),
             93 => Some(Self::WhiteWool),
+            94 => Some(Self::SheepSpawnEgg),
+            95 => Some(Self::CowSpawnEgg),
+            96 => Some(Self::ChickenSpawnEgg),
             _ => None,
         }
     }
@@ -493,6 +505,9 @@ impl BlockType {
             }
             Self::Shears => Some(CreativeCategory::Tools),
             Self::WhiteWool => Some(CreativeCategory::Blocks),
+            Self::SheepSpawnEgg | Self::CowSpawnEgg | Self::ChickenSpawnEgg => {
+                Some(CreativeCategory::Natural)
+            }
             _ => None,
         }
     }
@@ -542,6 +557,15 @@ impl BlockType {
     #[inline]
     pub const fn is_shears(self) -> bool {
         matches!(self, Self::Shears)
+    }
+
+    /// Яйцо спавна моба (овца, корова, курица).
+    #[inline]
+    pub const fn is_spawn_egg(self) -> bool {
+        matches!(
+            self,
+            Self::SheepSpawnEgg | Self::CowSpawnEgg | Self::ChickenSpawnEgg
+        )
     }
 
     /// Бревно дерева (дуб или берёза).
@@ -1326,7 +1350,14 @@ mod tests {
         assert_eq!(BlockType::from_u8(87), Some(BlockType::Cauldron));
         assert_eq!(BlockType::from_u8(92), Some(BlockType::Shears));
         assert_eq!(BlockType::from_u8(93), Some(BlockType::WhiteWool));
-        assert_eq!(BlockType::from_u8(94), None);
+        assert_eq!(BlockType::from_u8(94), Some(BlockType::SheepSpawnEgg));
+        assert_eq!(BlockType::from_u8(95), Some(BlockType::CowSpawnEgg));
+        assert_eq!(BlockType::from_u8(96), Some(BlockType::ChickenSpawnEgg));
+        assert_eq!(BlockType::from_u8(97), None);
+        assert!(BlockType::SheepSpawnEgg.is_spawn_egg());
+        assert!(BlockType::CowSpawnEgg.is_spawn_egg());
+        assert!(BlockType::ChickenSpawnEgg.is_spawn_egg());
+        assert!(!BlockType::Shears.is_spawn_egg());
         for (idx, variant) in BlockType::BIRCH_APPLE_LEAVES.iter().enumerate() {
             assert_eq!(BlockType::from_u8(81 + idx as u8), Some(*variant));
             assert_eq!(BlockType::birch_apple_leaves_variant(idx as u32), *variant);
