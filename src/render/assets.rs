@@ -152,6 +152,39 @@ pub enum TextureId {
     SpruceLeaves = 100,
     /// Еловые доски.
     SprucePlanks = 101,
+    /// Текстуры еды.
+    Beef = 102,
+    CookedBeef = 103,
+    RawChicken = 104,
+    CookedChicken = 105,
+    Cod = 106,
+    CookedCod = 107,
+    Salmon = 108,
+    CookedSalmon = 109,
+    Mutton = 110,
+    CookedMutton = 111,
+    Porkchop = 112,
+    CookedPorkchop = 113,
+    Potato = 114,
+    BakedPotato = 115,
+    Carrot = 116,
+    Beetroot = 117,
+    Bread = 118,
+    Cookie = 119,
+    /// Слой железной брони №1 (шлем, нагрудник с наплечниками и ботинки):
+    /// ванильная развёртка 64×32 `iron_3d.png` для модели игрока.
+    IronArmorLayer1 = 120,
+    /// Слой железной брони №2 (поножи и пояс): ванильная развёртка 64×32
+    /// `iron_leggings_3d.png` для модели игрока.
+    IronArmorLayer2 = 121,
+    /// Фонарь — предмет для слота фонаря и модели в руке.
+    Lantern = 122,
+    /// Древесный уголь — результат переплавки брёвен.
+    Charcoal = 123,
+    /// Зелёная полоса на боковой грани травы (`grass_block_side_overlay.png`).
+    GrassOverlay = 124,
+    /// Бедрок — дно мира.
+    Bedrock = 125,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -171,11 +204,12 @@ impl TextureId {
             Self::FurnaceFrontOn => Some((0.9, EmissiveMode::Constant)),
             Self::TorchFlame => Some((1.35, EmissiveMode::Constant)),
             Self::Torch => Some((1.6, EmissiveMode::Flame)),
+            Self::Lantern => Some((1.5, EmissiveMode::Flame)),
             _ => None,
         }
     }
 
-    pub const ALL: [TextureId; 102] = [
+    pub const ALL: [TextureId; 126] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -278,6 +312,30 @@ impl TextureId {
         Self::SpruceLogTop,
         Self::SpruceLeaves,
         Self::SprucePlanks,
+        Self::Beef,
+        Self::CookedBeef,
+        Self::RawChicken,
+        Self::CookedChicken,
+        Self::Cod,
+        Self::CookedCod,
+        Self::Salmon,
+        Self::CookedSalmon,
+        Self::Mutton,
+        Self::CookedMutton,
+        Self::Porkchop,
+        Self::CookedPorkchop,
+        Self::Potato,
+        Self::BakedPotato,
+        Self::Carrot,
+        Self::Beetroot,
+        Self::Bread,
+        Self::Cookie,
+        Self::IronArmorLayer1,
+        Self::IronArmorLayer2,
+        Self::Lantern,
+        Self::Charcoal,
+        Self::GrassOverlay,
+        Self::Bedrock,
     ];
 
     #[inline]
@@ -292,11 +350,21 @@ pub struct HeartIcons {
     pub half: RgbaImage,
 }
 
+/// Прозрачные подсказки для пустых слотов брони: шлем, нагрудник, поножи,
+/// ботинки. Порядок совпадает с индексами слотов брони.
+pub struct ArmorHintIcons {
+    pub helmet: RgbaImage,
+    pub chestplate: RgbaImage,
+    pub leggings: RgbaImage,
+    pub boots: RgbaImage,
+}
+
 pub struct Assets {
     pub gpu_layers: Vec<RgbaImage>,  // 256x256 для Texture2DArray
     pub small_icons: Vec<RgbaImage>, // 32x32 для UI и 3D-экструзии предметов
     pub hearts: HeartIcons,
     pub food: HeartIcons,
+    pub armor_hints: ArmorHintIcons,
     /// Анимационные полосы воды: 32 кадра по вертикали (16×16 и 32×32).
     pub water_still: RgbaImage,
     pub water_flow: RgbaImage,
@@ -309,27 +377,27 @@ pub struct Assets {
 const APPLE_LEAVES_BYTES: [(TextureId, &[u8]); 6] = [
     (
         TextureId::LeavesApple,
-        include_bytes!("../../textures/leaves_apple.png"),
+        include_bytes!("../../textures/leaves/leaves_apple.png"),
     ),
     (
         TextureId::LeavesApple2,
-        include_bytes!("../../textures/leaves_apple2.png"),
+        include_bytes!("../../textures/leaves/leaves_apple2.png"),
     ),
     (
         TextureId::LeavesApple3,
-        include_bytes!("../../textures/leaves_apple3.png"),
+        include_bytes!("../../textures/leaves/leaves_apple3.png"),
     ),
     (
         TextureId::LeavesApple4,
-        include_bytes!("../../textures/leaves_apple4.png"),
+        include_bytes!("../../textures/leaves/leaves_apple4.png"),
     ),
     (
         TextureId::LeavesApple5,
-        include_bytes!("../../textures/leaves_apple5.png"),
+        include_bytes!("../../textures/leaves/leaves_apple5.png"),
     ),
     (
         TextureId::LeavesApple6,
-        include_bytes!("../../textures/leaves_apple6.png"),
+        include_bytes!("../../textures/leaves/leaves_apple6.png"),
     ),
 ];
 
@@ -379,14 +447,26 @@ impl Assets {
         };
 
         let hearts = HeartIcons {
-            container: load_heart_sprite(include_bytes!("../../textures/heart_container.png")),
-            full: load_heart_sprite(include_bytes!("../../textures/heart_full.png")),
-            half: load_heart_sprite(include_bytes!("../../textures/heart_half.png")),
+            container: load_heart_sprite(include_bytes!("../../textures/ui/heart_container.png")),
+            full: load_heart_sprite(include_bytes!("../../textures/ui/heart_full.png")),
+            half: load_heart_sprite(include_bytes!("../../textures/ui/heart_half.png")),
         };
         let food = HeartIcons {
-            container: load_heart_sprite(include_bytes!("../../textures/food_empty.png")),
-            full: load_heart_sprite(include_bytes!("../../textures/food_full.png")),
-            half: load_heart_sprite(include_bytes!("../../textures/food_half.png")),
+            container: load_heart_sprite(include_bytes!("../../textures/ui/food_empty.png")),
+            full: load_heart_sprite(include_bytes!("../../textures/ui/food_full.png")),
+            half: load_heart_sprite(include_bytes!("../../textures/ui/food_half.png")),
+        };
+
+        let load_hint = |bytes: &[u8]| -> RgbaImage {
+            image::load_from_memory(bytes)
+                .expect("Ошибка загрузки подсказки слота брони")
+                .to_rgba8()
+        };
+        let armor_hints = ArmorHintIcons {
+            helmet: load_hint(include_bytes!("../../textures/armor/helmet.png")),
+            chestplate: load_hint(include_bytes!("../../textures/armor/chestplate.png")),
+            leggings: load_hint(include_bytes!("../../textures/armor/leggings.png")),
+            boots: load_hint(include_bytes!("../../textures/armor/boots.png")),
         };
 
         let water_still = Self::load_water_still_strip();
@@ -398,6 +478,7 @@ impl Assets {
             small_icons,
             hearts,
             food,
+            armor_hints,
             water_still,
             water_flow,
             water_overlay,
@@ -448,56 +529,58 @@ impl Assets {
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
             TextureId::CauldronTop => load_raw(
-                include_bytes!("../../textures/cauldron_top.png"),
+                include_bytes!("../../textures/blocks/cauldron_top.png"),
                 false,
                 false,
             ),
             TextureId::CauldronSide => load_raw(
-                include_bytes!("../../textures/cauldron_side.png"),
+                include_bytes!("../../textures/blocks/cauldron_side.png"),
                 false,
                 false,
             ),
             TextureId::CauldronBottom => load_raw(
-                include_bytes!("../../textures/cauldron_bottom.png"),
+                include_bytes!("../../textures/blocks/cauldron_bottom.png"),
                 false,
                 false,
             ),
             TextureId::CauldronInner => load_raw(
-                include_bytes!("../../textures/cauldron_inner.png"),
+                include_bytes!("../../textures/blocks/cauldron_inner.png"),
                 false,
                 false,
             ),
-            TextureId::Sheep => image::load_from_memory(include_bytes!("../../textures/sheep.png"))
-                .expect("sheep.png")
-                .resize_exact(256, 256, FilterType::Nearest)
-                .to_rgba8(),
+            TextureId::Sheep => {
+                image::load_from_memory(include_bytes!("../../textures/entities/sheep.png"))
+                    .expect("sheep.png")
+                    .resize_exact(256, 256, FilterType::Nearest)
+                    .to_rgba8()
+            }
             TextureId::SheepWool => {
-                image::load_from_memory(include_bytes!("../../textures/sheep_wool.png"))
+                image::load_from_memory(include_bytes!("../../textures/entities/sheep_wool.png"))
                     .expect("sheep_wool.png")
                     .resize_exact(256, 256, FilterType::Nearest)
                     .to_rgba8()
             }
             TextureId::WhiteWool => load_raw(
-                include_bytes!("../../textures/white_wool.png"),
+                include_bytes!("../../textures/blocks/white_wool.png"),
                 false,
                 false,
             ),
             TextureId::Cow => {
-                image::load_from_memory(include_bytes!("../../textures/cow_temperate.png"))
+                image::load_from_memory(include_bytes!("../../textures/entities/cow_temperate.png"))
                     .expect("cow_temperate.png")
                     .resize_exact(256, 256, FilterType::Nearest)
                     .to_rgba8()
             }
-            TextureId::Chicken => {
-                image::load_from_memory(include_bytes!("../../textures/chicken_temperate.png"))
-                    .expect("chicken_temperate.png")
-                    .resize_exact(256, 256, FilterType::Nearest)
-                    .to_rgba8()
-            }
+            TextureId::Chicken => image::load_from_memory(include_bytes!(
+                "../../textures/entities/chicken_temperate.png"
+            ))
+            .expect("chicken_temperate.png")
+            .resize_exact(256, 256, FilterType::Nearest)
+            .to_rgba8(),
             // Legacy-слой: раньше здесь был атлас grass.jpg, теперь это та же
             // боковая грань, что и GrassSide (оставлен для совместимости id).
             TextureId::Grass | TextureId::GrassSide => load_raw(
-                include_bytes!("../../textures/grass_block_side.png"),
+                include_bytes!("../../textures/blocks/grass_block_side.png"),
                 false,
                 false,
             ),
@@ -505,126 +588,160 @@ impl Assets {
                 let tile = Self::load_grass_top_tile();
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
+            TextureId::GrassOverlay => {
+                let tile = Self::load_grass_overlay_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
             TextureId::ShortGrass => {
                 let tile = Self::load_short_grass_tile();
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
-            TextureId::Dirt => load_raw(include_bytes!("../../textures/dirt.png"), false, false),
-            TextureId::Stone => load_raw(include_bytes!("../../textures/stone.png"), false, false),
-            TextureId::OakLogSide => {
-                load_raw(include_bytes!("../../textures/oak_log.png"), false, false)
-            }
-            TextureId::OakLogTop => load_raw(
-                include_bytes!("../../textures/oak_log_top.png"),
+            TextureId::Dirt => load_raw(
+                include_bytes!("../../textures/blocks/dirt.png"),
                 false,
                 false,
             ),
-            TextureId::Leaves => {
-                load_raw(include_bytes!("../../textures/leaves.webp"), false, true)
+            TextureId::Stone => load_raw(
+                include_bytes!("../../textures/blocks/stone.png"),
+                false,
+                false,
+            ),
+            TextureId::OakLogSide => load_raw(
+                include_bytes!("../../textures/blocks/oak_log.png"),
+                false,
+                false,
+            ),
+            TextureId::OakLogTop => load_raw(
+                include_bytes!("../../textures/blocks/oak_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::Leaves => load_raw(
+                include_bytes!("../../textures/leaves/leaves.webp"),
+                false,
+                true,
+            ),
+            TextureId::Steve => {
+                image::load_from_memory(include_bytes!("../../textures/entities/steve.png"))
+                    .expect("steve.png")
+                    .resize_exact(256, 256, FilterType::Nearest)
+                    .to_rgba8()
             }
-            TextureId::Steve => image::load_from_memory(include_bytes!("../../textures/steve.png"))
-                .expect("steve.png")
-                .resize_exact(256, 256, FilterType::Nearest)
-                .to_rgba8(),
             TextureId::CompactedDirt => load_raw(
-                include_bytes!("../../textures/compacted_dirt.jpeg"),
+                include_bytes!("../../textures/blocks/compacted_dirt.jpeg"),
                 false,
                 false,
             ),
             TextureId::OakPlanks => load_raw(
-                include_bytes!("../../textures/oak_planks.png"),
+                include_bytes!("../../textures/blocks/oak_planks.png"),
                 false,
                 false,
             ),
             TextureId::CraftingTableTop => load_raw(
-                include_bytes!("../../textures/crafting_table_top.png"),
+                include_bytes!("../../textures/blocks/crafting_table_top.png"),
                 false,
                 false,
             ),
             TextureId::CraftingTableFront => load_raw(
-                include_bytes!("../../textures/crafting_table_front.png"),
+                include_bytes!("../../textures/blocks/crafting_table_front.png"),
                 false,
                 false,
             ),
             TextureId::CraftingTableSide => load_raw(
-                include_bytes!("../../textures/crafting_table_side.png"),
+                include_bytes!("../../textures/blocks/crafting_table_side.png"),
                 false,
                 false,
             ),
             TextureId::Cobblestone => load_raw(
-                include_bytes!("../../textures/cobblestone.png"),
+                include_bytes!("../../textures/blocks/cobblestone.png"),
                 false,
                 false,
             ),
-            TextureId::CoalOre => {
-                load_raw(include_bytes!("../../textures/coal_ore.png"), false, false)
-            }
-            TextureId::IronOre => {
-                load_raw(include_bytes!("../../textures/iron_ore.png"), false, false)
-            }
-            TextureId::GoldOre => {
-                load_raw(include_bytes!("../../textures/gold_ore.png"), false, false)
-            }
+            TextureId::CoalOre => load_raw(
+                include_bytes!("../../textures/blocks/coal_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::IronOre => load_raw(
+                include_bytes!("../../textures/blocks/iron_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::GoldOre => load_raw(
+                include_bytes!("../../textures/blocks/gold_ore.png"),
+                false,
+                false,
+            ),
             TextureId::DiamondOre => load_raw(
-                include_bytes!("../../textures/diamond_ore.png"),
+                include_bytes!("../../textures/blocks/diamond_ore.png"),
                 false,
                 false,
             ),
             TextureId::FurnaceTop => load_raw(
-                include_bytes!("../../textures/furnace_top.png"),
+                include_bytes!("../../textures/blocks/furnace_top.png"),
                 false,
                 false,
             ),
             TextureId::FurnaceSide => load_raw(
-                include_bytes!("../../textures/furnace_side.png"),
+                include_bytes!("../../textures/blocks/furnace_side.png"),
                 false,
                 false,
             ),
             TextureId::FurnaceFront => load_raw(
-                include_bytes!("../../textures/furnace_front.png"),
+                include_bytes!("../../textures/blocks/furnace_front.png"),
                 false,
                 false,
             ),
             TextureId::FurnaceFrontOn => load_raw(
-                include_bytes!("../../textures/furnace_front_on.png"),
+                include_bytes!("../../textures/blocks/furnace_front_on.png"),
                 false,
                 false,
             ),
             TextureId::ChestNormal => {
-                let atlas = image::load_from_memory(include_bytes!("../../textures/normal.png"))
+                let atlas = image::load_from_memory(include_bytes!("../../textures/ui/normal.png"))
                     .expect("normal.png")
                     .to_rgba8();
                 image::imageops::resize(&atlas, 256, 256, FilterType::Nearest)
             }
             TextureId::ChestLeft => {
                 let atlas =
-                    image::load_from_memory(include_bytes!("../../textures/normal_left.png"))
+                    image::load_from_memory(include_bytes!("../../textures/ui/normal_left.png"))
                         .expect("normal_left.png")
                         .to_rgba8();
                 image::imageops::resize(&atlas, 256, 256, FilterType::Nearest)
             }
             TextureId::ChestRight => {
                 let atlas =
-                    image::load_from_memory(include_bytes!("../../textures/normal_right.png"))
+                    image::load_from_memory(include_bytes!("../../textures/ui/normal_right.png"))
                         .expect("normal_right.png")
                         .to_rgba8();
                 image::imageops::resize(&atlas, 256, 256, FilterType::Nearest)
             }
-            TextureId::Torch => load_raw(include_bytes!("../../textures/torch.png"), false, false),
+            TextureId::Torch => load_raw(
+                include_bytes!("../../textures/items/torch.png"),
+                false,
+                false,
+            ),
             TextureId::TorchStick => load_raw(
-                include_bytes!("../../textures/torch_stick.png"),
+                include_bytes!("../../textures/items/torch_stick.png"),
                 false,
                 false,
             ),
             TextureId::TorchFlame => load_raw(
-                include_bytes!("../../textures/torch_flame.png"),
+                include_bytes!("../../textures/items/torch_flame.png"),
                 false,
                 false,
             ),
-            TextureId::Ladder => {
-                load_raw(include_bytes!("../../textures/ladder.png"), false, false)
-            }
-            TextureId::Sand => load_raw(include_bytes!("../../textures/sand.png"), false, false),
+            TextureId::Ladder => load_raw(
+                include_bytes!("../../textures/blocks/ladder.png"),
+                false,
+                false,
+            ),
+            TextureId::Sand => load_raw(
+                include_bytes!("../../textures/blocks/sand.png"),
+                false,
+                false,
+            ),
             TextureId::Water => {
                 let tile = Self::load_water_tile();
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
@@ -637,11 +754,13 @@ impl Assets {
                 let tile = Self::load_water_overlay_tile();
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
-            TextureId::BirchLogSide => {
-                load_raw(include_bytes!("../../textures/birch_log.png"), false, false)
-            }
+            TextureId::BirchLogSide => load_raw(
+                include_bytes!("../../textures/blocks/birch_log.png"),
+                false,
+                false,
+            ),
             TextureId::BirchLogTop => load_raw(
-                include_bytes!("../../textures/birch_log_top.png"),
+                include_bytes!("../../textures/blocks/birch_log_top.png"),
                 false,
                 false,
             ),
@@ -650,30 +769,40 @@ impl Assets {
                 image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
             }
             TextureId::BirchPlanks => load_raw(
-                include_bytes!("../../textures/birch_planks.png"),
+                include_bytes!("../../textures/blocks/birch_planks.png"),
                 false,
                 false,
             ),
             TextureId::SpruceLogSide => load_raw(
-                include_bytes!("../../textures/spruce_log.png"),
+                include_bytes!("../../textures/blocks/spruce_log.png"),
                 false,
                 false,
             ),
             TextureId::SpruceLogTop => load_raw(
-                include_bytes!("../../textures/spruce_log_top.png"),
+                include_bytes!("../../textures/blocks/spruce_log_top.png"),
                 false,
                 false,
             ),
-            TextureId::SpruceLeaves => load_raw(
-                include_bytes!("../../textures/spruce_leaves.png"),
-                false,
-                false,
-            ),
+            TextureId::SpruceLeaves => {
+                let tile = Self::load_spruce_leaves_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
             TextureId::SprucePlanks => load_raw(
-                include_bytes!("../../textures/spruce_planks.png"),
+                include_bytes!("../../textures/blocks/spruce_planks.png"),
                 false,
                 false,
             ),
+            TextureId::Bedrock => load_raw(
+                include_bytes!("../../textures/blocks/bedrock.png"),
+                false,
+                false,
+            ),
+            TextureId::IronArmorLayer1 => {
+                Self::load_armor_layer(include_bytes!("../../textures/armor/iron_3d.png"))
+            }
+            TextureId::IronArmorLayer2 => {
+                Self::load_armor_layer(include_bytes!("../../textures/armor/iron_leggings_3d.png"))
+            }
             other => {
                 let small = Self::build_small_icon(other);
                 image::imageops::resize(&small, 256, 256, FilterType::Nearest)
@@ -709,30 +838,30 @@ impl Assets {
                 Self::render_iso_cube(&tile, &tile, &tile)
             }
             TextureId::CauldronTop => Self::iso_single(
-                include_bytes!("../../textures/cauldron_top.png"),
+                include_bytes!("../../textures/blocks/cauldron_top.png"),
                 false,
                 false,
             ),
             TextureId::CauldronSide => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/cauldron_top.png"),
+                    include_bytes!("../../textures/blocks/cauldron_top.png"),
                     false,
                     false,
                 );
                 let side = Self::load_tile(
-                    include_bytes!("../../textures/cauldron_side.png"),
+                    include_bytes!("../../textures/blocks/cauldron_side.png"),
                     false,
                     false,
                 );
                 Self::render_iso_cube(&top, &side, &side)
             }
             TextureId::CauldronBottom => Self::iso_single(
-                include_bytes!("../../textures/cauldron_bottom.png"),
+                include_bytes!("../../textures/blocks/cauldron_bottom.png"),
                 false,
                 false,
             ),
             TextureId::CauldronInner => Self::iso_single(
-                include_bytes!("../../textures/cauldron_inner.png"),
+                include_bytes!("../../textures/blocks/cauldron_inner.png"),
                 false,
                 false,
             ),
@@ -740,7 +869,7 @@ impl Assets {
             TextureId::Grass | TextureId::GrassSide => {
                 let top = Self::load_grass_top_tile();
                 let side = Self::load_tile(
-                    include_bytes!("../../textures/grass_block_side.png"),
+                    include_bytes!("../../textures/blocks/grass_block_side.png"),
                     false,
                     false,
                 );
@@ -750,6 +879,7 @@ impl Assets {
                 let top = Self::load_grass_top_tile();
                 Self::render_iso_cube(&top, &top, &top)
             }
+            TextureId::GrassOverlay => Self::load_grass_overlay_tile(),
             TextureId::ShortGrass => {
                 let tile = Self::load_short_grass_tile();
                 let mut out = RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]));
@@ -768,126 +898,143 @@ impl Assets {
                 }
                 out
             }
-            TextureId::Dirt => {
-                Self::iso_single(include_bytes!("../../textures/dirt.png"), false, false)
-            }
-            TextureId::Stone => {
-                Self::iso_single(include_bytes!("../../textures/stone.png"), false, false)
-            }
-            TextureId::OakLogSide => {
-                let top = Self::load_tile(
-                    include_bytes!("../../textures/oak_log_top.png"),
-                    false,
-                    false,
-                );
-                let side =
-                    Self::load_tile(include_bytes!("../../textures/oak_log.png"), false, false);
-                Self::render_iso_cube(&top, &side, &side)
-            }
-            TextureId::OakLogTop => Self::iso_single(
-                include_bytes!("../../textures/oak_log_top.png"),
+            TextureId::Dirt => Self::iso_single(
+                include_bytes!("../../textures/blocks/dirt.png"),
                 false,
                 false,
             ),
-            TextureId::Leaves => {
-                Self::iso_single(include_bytes!("../../textures/leaves.webp"), false, true)
+            TextureId::Stone => Self::iso_single(
+                include_bytes!("../../textures/blocks/stone.png"),
+                false,
+                false,
+            ),
+            TextureId::OakLogSide => {
+                let top = Self::load_tile(
+                    include_bytes!("../../textures/blocks/oak_log_top.png"),
+                    false,
+                    false,
+                );
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/blocks/oak_log.png"),
+                    false,
+                    false,
+                );
+                Self::render_iso_cube(&top, &side, &side)
             }
+            TextureId::OakLogTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/oak_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::Leaves => Self::iso_single(
+                include_bytes!("../../textures/leaves/leaves.webp"),
+                false,
+                true,
+            ),
             TextureId::Steve => RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0])),
             TextureId::CompactedDirt => Self::iso_single(
-                include_bytes!("../../textures/compacted_dirt.jpeg"),
+                include_bytes!("../../textures/blocks/compacted_dirt.jpeg"),
                 false,
                 false,
             ),
             TextureId::OakPlanks => Self::iso_single(
-                include_bytes!("../../textures/oak_planks.png"),
+                include_bytes!("../../textures/blocks/oak_planks.png"),
                 false,
                 false,
             ),
             TextureId::CraftingTableTop => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/crafting_table_top.png"),
+                    include_bytes!("../../textures/blocks/crafting_table_top.png"),
                     false,
                     false,
                 );
                 let front = Self::load_tile(
-                    include_bytes!("../../textures/crafting_table_front.png"),
+                    include_bytes!("../../textures/blocks/crafting_table_front.png"),
                     false,
                     false,
                 );
                 let side = Self::load_tile(
-                    include_bytes!("../../textures/crafting_table_side.png"),
+                    include_bytes!("../../textures/blocks/crafting_table_side.png"),
                     false,
                     false,
                 );
                 Self::render_iso_cube(&top, &front, &side)
             }
             TextureId::CraftingTableFront => Self::iso_single(
-                include_bytes!("../../textures/crafting_table_front.png"),
+                include_bytes!("../../textures/blocks/crafting_table_front.png"),
                 false,
                 false,
             ),
             TextureId::CraftingTableSide => Self::iso_single(
-                include_bytes!("../../textures/crafting_table_side.png"),
+                include_bytes!("../../textures/blocks/crafting_table_side.png"),
                 false,
                 false,
             ),
-            TextureId::Stick => Self::load_clean_sprite(include_bytes!("../../textures/stick.png")),
+            TextureId::Stick => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/stick.png"))
+            }
             TextureId::WoodenShovel => {
-                Self::load_clean_sprite(include_bytes!("../../textures/wooden_shovel.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_shovel.png"))
             }
             TextureId::WoodenPickaxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/wooden_pickaxe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_pickaxe.png"))
             }
             TextureId::WoodenAxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/wooden_axe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_axe.png"))
             }
             TextureId::Cobblestone => Self::iso_single(
-                include_bytes!("../../textures/cobblestone.png"),
+                include_bytes!("../../textures/blocks/cobblestone.png"),
                 false,
                 false,
             ),
-            TextureId::CoalOre => {
-                Self::iso_single(include_bytes!("../../textures/coal_ore.png"), false, false)
+            TextureId::CoalOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/coal_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::IronOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/iron_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::Coal => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/coal.png"))
             }
-            TextureId::IronOre => {
-                Self::iso_single(include_bytes!("../../textures/iron_ore.png"), false, false)
-            }
-            TextureId::Coal => Self::load_clean_sprite(include_bytes!("../../textures/coal.png")),
             TextureId::RawIron => {
-                Self::load_clean_sprite(include_bytes!("../../textures/raw_iron.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/raw_iron.png"))
             }
             TextureId::StoneShovel => {
-                Self::load_clean_sprite(include_bytes!("../../textures/stone_shovel.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/stone_shovel.png"))
             }
             TextureId::StonePickaxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/stone_pickaxe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/stone_pickaxe.png"))
             }
             TextureId::StoneAxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/stone_axe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/stone_axe.png"))
             }
             TextureId::FurnaceTop => Self::iso_single(
-                include_bytes!("../../textures/furnace_top.png"),
+                include_bytes!("../../textures/blocks/furnace_top.png"),
                 false,
                 false,
             ),
             TextureId::FurnaceSide => Self::iso_single(
-                include_bytes!("../../textures/furnace_side.png"),
+                include_bytes!("../../textures/blocks/furnace_side.png"),
                 false,
                 false,
             ),
             TextureId::FurnaceFront => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/furnace_top.png"),
+                    include_bytes!("../../textures/blocks/furnace_top.png"),
                     false,
                     false,
                 );
                 let front = Self::load_tile(
-                    include_bytes!("../../textures/furnace_front.png"),
+                    include_bytes!("../../textures/blocks/furnace_front.png"),
                     false,
                     false,
                 );
                 let side = Self::load_tile(
-                    include_bytes!("../../textures/furnace_side.png"),
+                    include_bytes!("../../textures/blocks/furnace_side.png"),
                     false,
                     false,
                 );
@@ -895,73 +1042,75 @@ impl Assets {
             }
             TextureId::FurnaceFrontOn => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/furnace_top.png"),
+                    include_bytes!("../../textures/blocks/furnace_top.png"),
                     false,
                     false,
                 );
                 let front = Self::load_tile(
-                    include_bytes!("../../textures/furnace_front_on.png"),
+                    include_bytes!("../../textures/blocks/furnace_front_on.png"),
                     false,
                     false,
                 );
                 let side = Self::load_tile(
-                    include_bytes!("../../textures/furnace_side.png"),
+                    include_bytes!("../../textures/blocks/furnace_side.png"),
                     false,
                     false,
                 );
                 Self::render_iso_cube(&top, &front, &side)
             }
             TextureId::IronIngot => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_ingot.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_ingot.png"))
             }
             TextureId::IronShovel => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_shovel.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_shovel.png"))
             }
             TextureId::IronPickaxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_pickaxe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_pickaxe.png"))
             }
             TextureId::IronAxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_axe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_axe.png"))
             }
-            TextureId::GoldOre => {
-                Self::iso_single(include_bytes!("../../textures/gold_ore.png"), false, false)
-            }
+            TextureId::GoldOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/gold_ore.png"),
+                false,
+                false,
+            ),
             TextureId::DiamondOre => Self::iso_single(
-                include_bytes!("../../textures/diamond_ore.png"),
+                include_bytes!("../../textures/blocks/diamond_ore.png"),
                 false,
                 false,
             ),
             TextureId::RawGold => {
-                Self::load_clean_sprite(include_bytes!("../../textures/raw_gold.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/raw_gold.png"))
             }
             TextureId::GoldIngot => {
-                Self::load_clean_sprite(include_bytes!("../../textures/gold_ingot.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/gold_ingot.png"))
             }
             TextureId::Diamond => {
-                Self::load_clean_sprite(include_bytes!("../../textures/diamond.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond.png"))
             }
             TextureId::GoldShovel => {
-                Self::load_clean_sprite(include_bytes!("../../textures/golden_shovel.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_shovel.png"))
             }
             TextureId::GoldPickaxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/golden_pickaxe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_pickaxe.png"))
             }
             TextureId::GoldAxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/golden_axe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_axe.png"))
             }
             TextureId::DiamondShovel => {
-                Self::load_clean_sprite(include_bytes!("../../textures/diamond_shovel.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_shovel.png"))
             }
             TextureId::DiamondPickaxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/diamond_pickaxe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_pickaxe.png"))
             }
             TextureId::DiamondAxe => {
-                Self::load_clean_sprite(include_bytes!("../../textures/diamond_axe.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_axe.png"))
             }
             TextureId::ChestNormal => Self::render_chest_icon(),
             TextureId::ChestLeft => {
                 let atlas =
-                    image::load_from_memory(include_bytes!("../../textures/normal_left.png"))
+                    image::load_from_memory(include_bytes!("../../textures/ui/normal_left.png"))
                         .expect("normal_left.png")
                         .to_rgba8();
                 let front = image::imageops::crop_imm(&atlas, 43, 33, 15, 10).to_image();
@@ -969,29 +1118,35 @@ impl Assets {
             }
             TextureId::ChestRight => {
                 let atlas =
-                    image::load_from_memory(include_bytes!("../../textures/normal_right.png"))
+                    image::load_from_memory(include_bytes!("../../textures/ui/normal_right.png"))
                         .expect("normal_right.png")
                         .to_rgba8();
                 let front = image::imageops::crop_imm(&atlas, 43, 33, 15, 10).to_image();
                 image::imageops::resize(&front, 32, 32, FilterType::Nearest)
             }
-            TextureId::Torch => Self::load_clean_sprite(include_bytes!("../../textures/torch.png")),
+            TextureId::Torch => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/torch.png"))
+            }
             TextureId::TorchStick => {
-                Self::load_clean_sprite(include_bytes!("../../textures/torch_stick.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/torch_stick.png"))
             }
             TextureId::TorchFlame => {
-                Self::load_clean_sprite(include_bytes!("../../textures/torch_flame.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/torch_flame.png"))
             }
             TextureId::Ladder => {
-                Self::load_clean_sprite(include_bytes!("../../textures/ladder.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/ladder.png"))
             }
-            TextureId::Apple => Self::load_clean_sprite(include_bytes!("../../textures/apple.png")),
+            TextureId::Apple => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/apple.png"))
+            }
             TextureId::GoldenApple => {
-                Self::load_clean_sprite(include_bytes!("../../textures/golden_apple.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_apple.png"))
             }
-            TextureId::Sand => {
-                Self::iso_single(include_bytes!("../../textures/sand.png"), false, false)
-            }
+            TextureId::Sand => Self::iso_single(
+                include_bytes!("../../textures/blocks/sand.png"),
+                false,
+                false,
+            ),
             TextureId::Water => {
                 let tile = Self::load_water_tile();
                 Self::render_iso_cube(&tile, &tile, &tile)
@@ -1005,35 +1160,38 @@ impl Assets {
                 image::imageops::resize(&tile, 32, 32, FilterType::Nearest)
             }
             TextureId::EmptyBucket => {
-                Self::load_clean_sprite(include_bytes!("../../textures/bucket.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/bucket.png"))
             }
             TextureId::WaterBucket => {
-                Self::load_clean_sprite(include_bytes!("../../textures/water_bucket.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/water_bucket.png"))
             }
             TextureId::IronHelmet => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_helmet.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_helmet.png"))
             }
             TextureId::IronChestplate => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_chestplate.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_chestplate.png"))
             }
             TextureId::IronLeggings => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_leggings.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_leggings.png"))
             }
             TextureId::IronBoots => {
-                Self::load_clean_sprite(include_bytes!("../../textures/iron_boots.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_boots.png"))
             }
             TextureId::BirchLogSide => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/birch_log_top.png"),
+                    include_bytes!("../../textures/blocks/birch_log_top.png"),
                     false,
                     false,
                 );
-                let side =
-                    Self::load_tile(include_bytes!("../../textures/birch_log.png"), false, false);
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/blocks/birch_log.png"),
+                    false,
+                    false,
+                );
                 Self::render_iso_cube(&top, &side, &side)
             }
             TextureId::BirchLogTop => Self::iso_single(
-                include_bytes!("../../textures/birch_log_top.png"),
+                include_bytes!("../../textures/blocks/birch_log_top.png"),
                 false,
                 false,
             ),
@@ -1042,35 +1200,88 @@ impl Assets {
                 Self::render_iso_cube(&tile, &tile, &tile)
             }
             TextureId::BirchPlanks => Self::iso_single(
-                include_bytes!("../../textures/birch_planks.png"),
+                include_bytes!("../../textures/blocks/birch_planks.png"),
                 false,
                 false,
             ),
             TextureId::SpruceLogSide => {
                 let top = Self::load_tile(
-                    include_bytes!("../../textures/spruce_log_top.png"),
+                    include_bytes!("../../textures/blocks/spruce_log_top.png"),
                     false,
                     false,
                 );
                 let side = Self::load_tile(
-                    include_bytes!("../../textures/spruce_log.png"),
+                    include_bytes!("../../textures/blocks/spruce_log.png"),
                     false,
                     false,
                 );
                 Self::render_iso_cube(&top, &side, &side)
             }
             TextureId::SpruceLogTop => Self::iso_single(
-                include_bytes!("../../textures/spruce_log_top.png"),
+                include_bytes!("../../textures/blocks/spruce_log_top.png"),
                 false,
                 false,
             ),
-            TextureId::SpruceLeaves => Self::iso_single(
-                include_bytes!("../../textures/spruce_leaves.png"),
-                false,
-                false,
-            ),
+            TextureId::SpruceLeaves => {
+                let tile = Self::load_spruce_leaves_tile();
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
+            TextureId::Beef => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/beef.png"))
+            }
+            TextureId::CookedBeef => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cooked_beef.png"))
+            }
+            TextureId::RawChicken => {
+                Self::load_clean_sprite(include_bytes!("../../textures/entities/chicken.png"))
+            }
+            TextureId::CookedChicken => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cooked_chicken.png"))
+            }
+            TextureId::Cod => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cod.png"))
+            }
+            TextureId::CookedCod => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cooked_cod.png"))
+            }
+            TextureId::Salmon => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/salmon.png"))
+            }
+            TextureId::CookedSalmon => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cooked_salmon.png"))
+            }
+            TextureId::Mutton => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/mutton.png"))
+            }
+            TextureId::CookedMutton => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cooked_mutton.png"))
+            }
+            TextureId::Porkchop => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/porkchop.png"))
+            }
+            TextureId::CookedPorkchop => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cooked_porkchop.png"))
+            }
+            TextureId::Potato => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/potato.png"))
+            }
+            TextureId::BakedPotato => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/baked_potato.png"))
+            }
+            TextureId::Carrot => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/carrot.png"))
+            }
+            TextureId::Beetroot => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/beetroot.png"))
+            }
+            TextureId::Bread => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/bread.png"))
+            }
+            TextureId::Cookie => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/cookie.png"))
+            }
             TextureId::SprucePlanks => Self::iso_single(
-                include_bytes!("../../textures/spruce_planks.png"),
+                include_bytes!("../../textures/blocks/spruce_planks.png"),
                 false,
                 false,
             ),
@@ -1078,26 +1289,57 @@ impl Assets {
                 RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]))
             }
             TextureId::Shears => {
-                Self::load_clean_sprite(include_bytes!("../../textures/shears.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/items/shears.png"))
             }
             TextureId::WhiteWool => Self::iso_single(
-                include_bytes!("../../textures/white_wool.png"),
+                include_bytes!("../../textures/blocks/white_wool.png"),
                 false,
                 false,
             ),
             TextureId::Cow | TextureId::Chicken => {
                 RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]))
             }
-            TextureId::SheepSpawnEgg => {
-                Self::load_clean_sprite(include_bytes!("../../textures/sheep_spawn_egg.png"))
-            }
+            TextureId::SheepSpawnEgg => Self::load_clean_sprite(include_bytes!(
+                "../../textures/entities/sheep_spawn_egg.png"
+            )),
             TextureId::CowSpawnEgg => {
-                Self::load_clean_sprite(include_bytes!("../../textures/cow_spawn_egg.png"))
+                Self::load_clean_sprite(include_bytes!("../../textures/entities/cow_spawn_egg.png"))
             }
-            TextureId::ChickenSpawnEgg => {
-                Self::load_clean_sprite(include_bytes!("../../textures/chicken_spawn_egg.png"))
+            TextureId::ChickenSpawnEgg => Self::load_clean_sprite(include_bytes!(
+                "../../textures/entities/chicken_spawn_egg.png"
+            )),
+            // Слои брони — части модели игрока, а не иконки предметов.
+            TextureId::IronArmorLayer1 | TextureId::IronArmorLayer2 => {
+                RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]))
+            }
+            TextureId::Lantern => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/lantern.png"))
+            }
+            TextureId::Charcoal => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/charcoal.png"))
+            }
+            TextureId::Bedrock => Self::iso_single(
+                include_bytes!("../../textures/blocks/bedrock.png"),
+                false,
+                false,
+            ),
+        }
+    }
+
+    /// Слой брони 64×32 (ванильная развёртка старого формата скина):
+    /// раскладываем в квадрат 64×64 (нижняя половина прозрачная), чтобы
+    /// текстура поместилась в квадратный слой атласа, и увеличиваем до 256×256.
+    fn load_armor_layer(bytes: &[u8]) -> RgbaImage {
+        let raw = image::load_from_memory(bytes)
+            .expect("Ошибка загрузки текстуры брони")
+            .to_rgba8();
+        let mut canvas = RgbaImage::from_pixel(64, 64, Rgba([0, 0, 0, 0]));
+        for (x, y, p) in raw.enumerate_pixels() {
+            if x < 64 && y < 64 {
+                canvas.put_pixel(x, y, *p);
             }
         }
+        image::imageops::resize(&canvas, 256, 256, FilterType::Nearest)
     }
 
     /// Верх блока травы. Скачанный `grass_block_top.png` сохранён как
@@ -1107,7 +1349,7 @@ impl Assets {
     /// (корпус, крышка, замок) из атласа `normal.png`, отрендеренная
     /// программным растеризатором с z-буфером.
     fn render_chest_icon() -> RgbaImage {
-        let atlas = image::load_from_memory(include_bytes!("../../textures/normal.png"))
+        let atlas = image::load_from_memory(include_bytes!("../../textures/ui/normal.png"))
             .expect("normal.png")
             .to_rgba8();
         let (aw, ah) = atlas.dimensions();
@@ -1211,7 +1453,7 @@ impl Assets {
 
     /// Полная вертикальная полоса `water_still.png` (16×512, 32 кадра 16×16).
     pub fn load_water_still_strip() -> RgbaImage {
-        let raw = image::load_from_memory(include_bytes!("../../textures/water_still.png"))
+        let raw = image::load_from_memory(include_bytes!("../../textures/blocks/water_still.png"))
             .expect("water_still.png")
             .to_rgba8();
         Self::tint_water_image(raw)
@@ -1219,7 +1461,7 @@ impl Assets {
 
     /// Полная вертикальная полоса `water_flow.png` (32×1024, 32 кадра 32×32).
     pub fn load_water_flow_strip() -> RgbaImage {
-        let raw = image::load_from_memory(include_bytes!("../../textures/water_flow.png"))
+        let raw = image::load_from_memory(include_bytes!("../../textures/blocks/water_flow.png"))
             .expect("water_flow.png")
             .to_rgba8();
         Self::tint_water_image(raw)
@@ -1248,15 +1490,16 @@ impl Assets {
 
     /// Подводный оверлей `water_overlay.png` (16×16), тонированный в синий.
     pub fn load_water_overlay_tile() -> RgbaImage {
-        let raw = image::load_from_memory(include_bytes!("../../textures/water_overlay.png"))
-            .expect("water_overlay.png")
-            .to_rgba8();
+        let raw =
+            image::load_from_memory(include_bytes!("../../textures/blocks/water_overlay.png"))
+                .expect("water_overlay.png")
+                .to_rgba8();
         Self::tint_water_image(raw)
     }
 
-    fn load_grass_top_tile() -> RgbaImage {
+    pub(crate) fn load_grass_top_tile() -> RgbaImage {
         let mut top = Self::load_tile(
-            include_bytes!("../../textures/grass_block_top.png"),
+            include_bytes!("../../textures/blocks/grass_block_top.png"),
             false,
             false,
         );
@@ -1267,7 +1510,7 @@ impl Assets {
     /// Короткая трава (растение без коллизии). В ванильном ресурспаке это
     /// серая текстура, которую игра окрашивает в цвет биомной травы.
     fn load_short_grass_tile() -> RgbaImage {
-        let raw = image::load_from_memory(include_bytes!("../../textures/short_grass.png"))
+        let raw = image::load_from_memory(include_bytes!("../../textures/blocks/short_grass.png"))
             .expect("short_grass.png")
             .to_rgba8();
         let mut tile = image::imageops::resize(&raw, 16, 16, FilterType::Nearest);
@@ -1275,9 +1518,23 @@ impl Assets {
         tile
     }
 
+    /// Зелёная полоса на боковой грани травы (`grass_block_side_overlay.png`):
+    /// серая маска с прозрачностью, окрашенная в тот же базовый цвет, что и
+    /// верхняя грань. В тайге шейдер умножает её на биомный оттенок.
+    fn load_grass_overlay_tile() -> RgbaImage {
+        let mut tile = image::load_from_memory(include_bytes!(
+            "../../textures/blocks/grass_block_side_overlay.png"
+        ))
+        .expect("grass_block_side_overlay.png")
+        .resize_exact(16, 16, FilterType::Nearest)
+        .to_rgba8();
+        Self::tint_grass_tile(&mut tile);
+        tile
+    }
+
     fn tint_grass_tile(tile: &mut RgbaImage) {
         let side = Self::load_tile(
-            include_bytes!("../../textures/grass_block_side.png"),
+            include_bytes!("../../textures/blocks/grass_block_side.png"),
             false,
             false,
         );
@@ -1365,10 +1622,11 @@ impl Assets {
     /// Дубовые листья с тремя или четырьмя яблоками: берём готовую текстуру с
     /// двумя яблоками и дорисовываем недостающие в свободных углах.
     fn load_oak_multi_apple_tile(four: bool) -> RgbaImage {
-        let mut tile = image::load_from_memory(include_bytes!("../../textures/leaves_apple6.png"))
-            .expect("leaves_apple6.png")
-            .resize_exact(16, 16, FilterType::Nearest)
-            .to_rgba8();
+        let mut tile =
+            image::load_from_memory(include_bytes!("../../textures/leaves/leaves_apple6.png"))
+                .expect("leaves_apple6.png")
+                .resize_exact(16, 16, FilterType::Nearest)
+                .to_rgba8();
         Self::draw_pixel_apple(&mut tile, 9, 2);
         if four {
             Self::draw_pixel_apple(&mut tile, 1, 9);
@@ -1410,10 +1668,32 @@ impl Assets {
         put(3, 4, RED);
     }
 
+    /// Текстура еловых листьев приходит серой (картой яркости), поэтому
+    /// окрашиваем её в холодный тёмно-зелёный цвет — чуть темнее дуба.
+    fn load_spruce_leaves_tile() -> RgbaImage {
+        let raw =
+            image::load_from_memory(include_bytes!("../../textures/leaves/spruce_leaves.png"))
+                .expect("spruce_leaves.png")
+                .to_rgba8();
+        let mut tile = image::imageops::resize(&raw, 16, 16, FilterType::Nearest);
+        for p in tile.pixels_mut() {
+            if p[3] < 128 {
+                *p = Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / (3.0 * 255.0);
+            p[0] = (lum * 72.0).min(255.0) as u8;
+            p[1] = (lum * 148.0).min(255.0) as u8;
+            p[2] = (lum * 78.0).min(255.0) as u8;
+            p[3] = 255;
+        }
+        tile
+    }
+
     /// Текстура берёзовых листьев приходит серой (как в ванильном ресурспаке),
     /// поэтому её нужно окрасить: берёза светлее и чуть желтее дуба.
     fn load_birch_leaves_tile() -> RgbaImage {
-        let raw = image::load_from_memory(include_bytes!("../../textures/birch_leaves.png"))
+        let raw = image::load_from_memory(include_bytes!("../../textures/leaves/birch_leaves.png"))
             .expect("birch_leaves.png")
             .to_rgba8();
         let mut tile = image::imageops::resize(&raw, 16, 16, FilterType::Nearest);
@@ -1598,11 +1878,12 @@ mod tests {
         assert!(shader.contains("const WATER_STILL_LAYER: u32 = 62u"));
         assert!(shader.contains("const WATER_FLOW_LAYER: u32 = 63u"));
         let (layers, count) = *crate::camera::emissive_uniform_data();
-        assert_eq!(count, 3.0);
+        assert_eq!(count, 4.0);
         assert_eq!(layers[0][0], 27.0);
         assert_eq!(layers[1][0], 47.0);
         assert_eq!(layers[1][2], 1.0, "Torch должен использовать Flame-режим");
         assert_eq!(layers[2][0], 49.0);
+        assert_eq!(layers[3][0], 122.0, "Lantern должен светиться");
     }
 
     #[test]
@@ -1725,7 +2006,11 @@ mod tests {
             (r / n, g / n, b / n)
         };
         let birch_img = Assets::load_birch_leaves_tile();
-        let oak_img = Assets::load_tile(include_bytes!("../../textures/leaves.webp"), false, true);
+        let oak_img = Assets::load_tile(
+            include_bytes!("../../textures/leaves/leaves.webp"),
+            false,
+            true,
+        );
         let (br, bg, bb) = avg(&birch_img);
         let (or, og, ob) = avg(&oak_img);
         assert!(
@@ -1741,6 +2026,47 @@ mod tests {
             "берёза должна быть близка по цвету к дубу"
         );
         assert!(br > or, "берёза должна быть чуть светлее дуба");
+    }
+
+    #[test]
+    fn spruce_leaves_are_darker_than_oak() {
+        let avg = |img: &RgbaImage| -> (f32, f32, f32) {
+            let (mut r, mut g, mut b, mut n) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
+            for p in img.pixels() {
+                if p[3] > 128 {
+                    r += p[0] as f32;
+                    g += p[1] as f32;
+                    b += p[2] as f32;
+                    n += 1.0;
+                }
+            }
+            let n = n.max(1.0);
+            (r / n, g / n, b / n)
+        };
+        let spruce_img = Assets::load_spruce_leaves_tile();
+        let oak_img = Assets::load_tile(
+            include_bytes!("../../textures/leaves/leaves.webp"),
+            false,
+            true,
+        );
+        let (sr, sg, sb) = avg(&spruce_img);
+        let (or, og, ob) = avg(&oak_img);
+        assert!(
+            sr < or && sg < og,
+            "ель должна быть темнее дуба: ({sr:.0}, {sg:.0}, {sb:.0}) vs ({or:.0}, {og:.0}, {ob:.0})"
+        );
+        let spruce_lum = sr * 0.299 + sg * 0.587 + sb * 0.114;
+        let oak_lum = or * 0.299 + og * 0.587 + ob * 0.114;
+        assert!(
+            spruce_lum < oak_lum && spruce_lum > oak_lum * 0.55,
+            "ель должна быть чуть темнее дуба: {spruce_lum:.0} vs {oak_lum:.0}"
+        );
+        let icon = Assets::build_small_icon(TextureId::SpruceLeaves);
+        assert_eq!(icon.dimensions(), (32, 32));
+        assert!(icon.pixels().filter(|p| p[3] > 0).count() > 300);
+        let tile = Assets::load_spruce_leaves_tile();
+        let (tr, tg, tb) = avg(&tile);
+        assert!(tr > 10.0 && tg > tr && tb > 10.0, "ель должна быть зелёной");
     }
 
     #[test]
@@ -1783,5 +2109,31 @@ mod tests {
         validator
             .validate(&module)
             .expect("water_overlay.wgsl не проходит валидацию");
+    }
+    #[test]
+    fn iron_armor_layers_have_opaque_regions_in_player_layout() {
+        let layer1 = Assets::load_armor_layer(include_bytes!("../../textures/armor/iron_3d.png"));
+        let layer2 =
+            Assets::load_armor_layer(include_bytes!("../../textures/armor/iron_leggings_3d.png"));
+        assert_eq!(layer1.dimensions(), (256, 256));
+        assert_eq!(layer2.dimensions(), (256, 256));
+        // Слой №1: шлем (верх головы), нагрудник (грудь) и ботинки (низ ноги).
+        assert!(layer1.get_pixel(50, 18)[3] > 128, "шлем должен быть виден");
+        assert!(
+            layer1.get_pixel(90, 90)[3] > 128,
+            "нагрудник должен быть виден"
+        );
+        assert!(
+            layer1.get_pixel(30, 116)[3] > 128,
+            "ботинки должны быть видны"
+        );
+        // Слой №2: поножи на ногах.
+        assert!(
+            layer2.get_pixel(30, 90)[3] > 128,
+            "поножи должны быть видны"
+        );
+        // Нижняя половина квадратного холста 64×64 пустая.
+        assert!(layer1.pixels().skip(256 * 128).all(|p| p[3] == 0));
+        assert!(layer2.pixels().skip(256 * 128).all(|p| p[3] == 0));
     }
 }

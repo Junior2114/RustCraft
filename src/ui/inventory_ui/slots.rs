@@ -12,6 +12,39 @@ pub(super) fn draw_inventory_slot(
     icons: &BlockIcons,
     pointer_pos: Option<egui::Pos2>,
 ) -> bool {
+    draw_slot_impl(
+        ui,
+        slot_rect,
+        stack,
+        is_hotbar_selected,
+        icons,
+        pointer_pos,
+        None,
+    )
+}
+
+/// Слот брони: пустой слот показывает полупрозрачную подсказку
+/// (шлем/нагрудник/поножи/ботинки), какой предмет сюда надевается.
+pub(super) fn draw_armor_slot(
+    ui: &mut egui::Ui,
+    slot_rect: egui::Rect,
+    stack: Option<ItemStack>,
+    icons: &BlockIcons,
+    pointer_pos: Option<egui::Pos2>,
+    hint: egui::TextureId,
+) -> bool {
+    draw_slot_impl(ui, slot_rect, stack, false, icons, pointer_pos, Some(hint))
+}
+
+fn draw_slot_impl(
+    ui: &mut egui::Ui,
+    slot_rect: egui::Rect,
+    stack: Option<ItemStack>,
+    is_hotbar_selected: bool,
+    icons: &BlockIcons,
+    pointer_pos: Option<egui::Pos2>,
+    hint: Option<egui::TextureId>,
+) -> bool {
     let hovered = pointer_pos.map(|p| slot_rect.contains(p)).unwrap_or(false);
     let painter = ui.painter();
 
@@ -68,6 +101,18 @@ pub(super) fn draw_inventory_slot(
                 egui::Color32::WHITE,
             );
         }
+    } else if let Some(hint) = hint {
+        // Подсказка пустого слота брони: бледный силуэт предмета.
+        let size = slot_rect.width() * 0.62;
+        let rect = egui::Rect::from_center_size(slot_rect.center(), egui::vec2(size, size));
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        let alpha = if hovered { 165 } else { 105 };
+        painter.image(
+            hint,
+            rect,
+            uv,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+        );
     }
 
     if hovered {

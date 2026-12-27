@@ -1,7 +1,7 @@
 use super::GameState;
 use crate::{
     camera::{CameraUniform, CameraUniformParams},
-    chunk::{Chunk, CHUNK_HEIGHT},
+    chunk::{Chunk, CHUNK_MAX_Y, CHUNK_MIN_Y},
     player::GameMode,
 };
 use glam::Vec3;
@@ -45,10 +45,6 @@ impl GameState {
         }
     }
 
-    pub fn advance_time_hours(&mut self, hours: f32) {
-        self.time_of_day = (self.time_of_day + hours / 24.0).rem_euclid(1.0);
-    }
-
     pub fn formatted_time(&self) -> String {
         let total_minutes = (self.time_of_day * 24.0 * 60.0) as u32;
         let hours = (total_minutes / 60) % 24;
@@ -83,10 +79,10 @@ impl GameState {
 
         let eye = self.player.eye_position();
         let px = eye.x.floor() as i32;
-        let py = (eye.y.floor() as i32 + 1).max(0);
+        let py = (eye.y.floor() as i32 + 1).max(CHUNK_MIN_Y);
         let pz = eye.z.floor() as i32;
 
-        if py >= CHUNK_HEIGHT as i32 {
+        if py >= CHUNK_MAX_Y {
             return 1.0;
         }
 
@@ -108,7 +104,7 @@ impl GameState {
         for (dx, dz, weight) in offsets {
             total_weight += weight;
             let mut roof_thickness = 0u32;
-            for y in py..(CHUNK_HEIGHT as i32) {
+            for y in py..CHUNK_MAX_Y {
                 if self.world.get_block(px + dx, y, pz + dz).is_opaque() {
                     roof_thickness += 1;
                     if roof_thickness >= 4 {

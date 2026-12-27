@@ -9,7 +9,10 @@ mod tree;
 
 use crate::{
     block::BlockType,
-    chunk::{chunk_coord_xz, local_coord_xz, Chunk, CHUNK_HEIGHT, CHUNK_SIZE},
+    chunk::{
+        chunk_coord_xz, local_coord_xz, world_type, y_from_index, y_in_range, y_index, Chunk,
+        WorldType, CHUNK_HEIGHT, CHUNK_SIZE,
+    },
     cube::Vertex,
 };
 use glam::Vec3;
@@ -125,18 +128,19 @@ fn is_fluid_simulation_edit(old: BlockType, new: BlockType) -> bool {
 /// в одном экземпляре и не расходился с генератором/мешером.
 #[inline]
 fn local_edit_key(wx: i32, wy: i32, wz: i32) -> Option<((i32, i32), u16)> {
-    if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+    if !y_in_range(wy) {
         return None;
     }
     let (cx, cz) = chunk_coord_xz(wx, wz);
     let (lx, lz) = local_coord_xz(wx, wz);
-    let key = Chunk::index(lx as usize, wy as usize, lz as usize) as u16;
+    let key = Chunk::index(lx as usize, y_index(wy), lz as usize) as u16;
     Some(((cx, cz), key))
 }
 
 struct ChunkGenTask {
     cx: i32,
     cz: i32,
+    kind: WorldType,
     modified_snapshot: Arc<ModifiedSnapshot>,
 }
 
@@ -211,11 +215,12 @@ fn for_each_chunk_torch(chunk: &Chunk, cx: i32, cz: i32, mut f: impl FnMut([i32;
     let base_x = cx * CHUNK_SIZE as i32;
     let base_z = cz * CHUNK_SIZE as i32;
     let max_y = chunk.max_surface_y.min(CHUNK_HEIGHT);
-    for y in 0..max_y {
+    for sy in 0..max_y {
+        let wy = y_from_index(sy);
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
-                if chunk.get_block(x, y, z) == BlockType::Torch {
-                    f([base_x + x as i32, y as i32, base_z + z as i32]);
+                if chunk.get_block(x, wy, z) == BlockType::Torch {
+                    f([base_x + x as i32, wy, base_z + z as i32]);
                 }
             }
         }
@@ -262,12 +267,15 @@ pub struct World {
 
     task_tx: Sender<ChunkGenTask>,
     result_rx: Receiver<ChunkGenResult>,
-    in_flight: HashSet<(i32, i32)>,
+    pub in_flight: HashSet<(i32, i32)>,
     pending_mesh_rebuilds: MeshRebuildQueue,
+    /// Тип генерации этого мира (обычный или плоский).
+    kind: WorldType,
 }
 
 impl World {
     pub fn new(modified_blocks: HashMap<[i32; 3], BlockType>) -> Self {
+        let kind = world_type();
         let (task_tx, task_rx) = mpsc::channel::<ChunkGenTask>();
         let (result_tx, result_rx) = mpsc::channel::<ChunkGenResult>();
         let shared_rx = Arc::new(Mutex::new(task_rx));
@@ -286,13 +294,13 @@ impl World {
                 };
                 let Ok(task) = task else { break };
 
-                let mut chunk = Chunk::generate(task.cx, task.cz);
+                let mut chunk = Chunk::generate_kind(task.cx, task.cz, task.kind);
 
                 if let Some(edits) = task.modified_snapshot.by_chunk.get(&(task.cx, task.cz)) {
                     for &(key, block) in edits {
                         let lx = (key & 15) as usize;
                         let lz = ((key >> 4) & 15) as usize;
-                        let ly = (key >> 8) as usize;
+                        let ly = y_from_index((key >> 8) as usize);
                         chunk.set_block(lx, ly, lz, block);
                     }
                 }
@@ -304,13 +312,13 @@ impl World {
                         if let Some(&modified) = task.modified_snapshot.global.get(&[wx, wy, wz]) {
                             return modified.is_opaque();
                         }
-                        Chunk::is_solid_world(wx, wy, wz)
+                        Chunk::is_solid_world_kind(wx, wy, wz, task.kind)
                     },
                     |wx, wy, wz| {
                         if let Some(&modified) = task.modified_snapshot.global.get(&[wx, wy, wz]) {
                             return modified;
                         }
-                        Chunk::generated_block(wx, wy, wz)
+                        Chunk::generated_block_kind(wx, wy, wz, task.kind)
                     },
                 );
 
@@ -364,6 +372,7 @@ impl World {
             result_rx,
             in_flight: HashSet::new(),
             pending_mesh_rebuilds: MeshRebuildQueue::default(),
+            kind,
         }
     }
 
@@ -377,7 +386,7 @@ impl World {
         for (&key, &block) in edits {
             let lx = (key & 15) as usize;
             let lz = ((key >> 4) & 15) as usize;
-            let ly = (key >> 8) as usize;
+            let ly = y_from_index((key >> 8) as usize);
             if chunk.set_block(lx, ly, lz, block) {
                 changed = true;
             }
@@ -417,7 +426,7 @@ impl World {
 
     /// Физическая коллизия (факел не колидирует). Для рейкаста — `is_selectable_at`.
     pub fn is_solid(&self, wx: i32, wy: i32, wz: i32) -> bool {
-        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        if !y_in_range(wy) {
             return false;
         }
         let (cx, cz) = chunk_coord_xz(wx, wz);
@@ -428,7 +437,7 @@ impl World {
         if let Some(&modified) = self.modified_blocks.get(&[wx, wy, wz]) {
             return modified.is_collision_solid();
         }
-        Chunk::is_solid_world(wx, wy, wz)
+        Chunk::is_solid_world_kind(wx, wy, wz, self.kind)
     }
 
     /// Вторая половина большого сундука (если сундук стоит вплотную
@@ -442,22 +451,20 @@ impl World {
     }
 
     pub fn get_block(&self, wx: i32, wy: i32, wz: i32) -> BlockType {
-        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        if !y_in_range(wy) {
             return BlockType::Air;
         }
         let (cx, cz) = chunk_coord_xz(wx, wz);
         if let Some(loaded) = self.chunks.get(&(cx, cz)) {
             let (lx, lz) = local_coord_xz(wx, wz);
-            return loaded
-                .chunk
-                .get_block(lx as usize, wy as usize, lz as usize);
+            return loaded.chunk.get_block(lx as usize, wy, lz as usize);
         }
         if let Some(&modified) = self.modified_blocks.get(&[wx, wy, wz]) {
             return modified;
         }
         // Для незагруженных чанков отдаём детерминированный блок,
         // который сгенерировал бы `Chunk::generate`.
-        Chunk::generated_block(wx, wy, wz)
+        Chunk::generated_block_kind(wx, wy, wz, self.kind)
     }
 
     fn create_gpu_buffers(
@@ -544,7 +551,7 @@ impl World {
                 }
             },
             |wx, wy, wz| {
-                if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+                if !y_in_range(wy) {
                     return BlockType::Air;
                 }
                 let (ncx, ncz) = chunk_coord_xz(wx, wz);
@@ -552,9 +559,7 @@ impl World {
                 if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
                     // `local_coord_xz` всегда внутри чанка, границы проверяет
                     // сам `Chunk::get_block`.
-                    neighbor
-                        .chunk
-                        .get_block(lx as usize, wy as usize, lz as usize)
+                    neighbor.chunk.get_block(lx as usize, wy, lz as usize)
                 } else if let Some(&modified) = modified_blocks.get(&[wx, wy, wz]) {
                     modified
                 } else {
@@ -594,8 +599,8 @@ impl World {
         let mut replaced_from = None;
         let changed = if let Some(loaded) = self.chunks.get_mut(&(cx, cz)) {
             let old_count = loaded.chunk.solid_count;
-            let old_block = loaded.chunk.get_block(lx, wy as usize, lz);
-            let ok = loaded.chunk.set_block(lx, wy as usize, lz, block);
+            let old_block = loaded.chunk.get_block(lx, wy, lz);
+            let ok = loaded.chunk.set_block(lx, wy, lz, block);
             if ok {
                 replaced_from = Some(old_block);
                 self.total_blocks = self.total_blocks - old_count + loaded.chunk.solid_count;
@@ -667,13 +672,13 @@ impl World {
     /// GPU-устройство здесь не нужно: меши перестраиваются отложенно в
     /// [`World::update`] по бюджету времени кадра.
     pub fn set_block(&mut self, wx: i32, wy: i32, wz: i32, block: BlockType) {
-        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        if !y_in_range(wy) {
             return;
         }
 
         self.apply_single_block(wx, wy, wz, block);
 
-        if wy > 0 {
+        if wy > crate::chunk::CHUNK_MIN_Y {
             let below = [wx, wy - 1, wz];
             if block != BlockType::Air {
                 if self.get_block(wx, wy - 1, wz) == BlockType::Grass {
@@ -830,7 +835,7 @@ impl World {
                 if generated > 0 && Instant::now() >= budget_deadline {
                     break;
                 }
-                let mut chunk = Chunk::generate(*cx, *cz);
+                let mut chunk = Chunk::generate_kind(*cx, *cz, self.kind);
                 Self::apply_chunk_edits(&mut chunk, self.modified_by_chunk.get(&(*cx, *cz)));
                 let mesh = Self::upload_mesh(
                     device,
@@ -861,6 +866,7 @@ impl World {
             let _ = self.task_tx.send(ChunkGenTask {
                 cx,
                 cz,
+                kind: self.kind,
                 modified_snapshot: Arc::clone(&snapshot),
             });
         }

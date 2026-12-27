@@ -232,6 +232,48 @@ pub enum BlockType {
     SpruceLeaves = 98,
     /// Еловые доски: крафтятся из елового бревна.
     SprucePlanks = 99,
+    /// Сырая говядина.
+    Beef = 100,
+    /// Жареная говядина (стейк).
+    CookedBeef = 101,
+    /// Сырая курица.
+    RawChicken = 102,
+    /// Жареная курица.
+    CookedChicken = 103,
+    /// Сырая треска.
+    Cod = 104,
+    /// Жареная треска.
+    CookedCod = 105,
+    /// Сырой лосось.
+    Salmon = 106,
+    /// Жареный лосось.
+    CookedSalmon = 107,
+    /// Сырая баранина.
+    Mutton = 108,
+    /// Жареная баранина.
+    CookedMutton = 109,
+    /// Сырая свинина.
+    Porkchop = 110,
+    /// Жареная свинина.
+    CookedPorkchop = 111,
+    /// Картофель.
+    Potato = 112,
+    /// Печёный картофель.
+    BakedPotato = 113,
+    /// Морковь.
+    Carrot = 114,
+    /// Свёкла.
+    Beetroot = 115,
+    /// Хлеб.
+    Bread = 116,
+    /// Печенье.
+    Cookie = 117,
+    /// Фонарь: носится в особом слоте инвентаря, светит в руке.
+    Lantern = 118,
+    /// Древесный уголь: получается в печи из брёвен, как в Minecraft.
+    Charcoal = 119,
+    /// Бедрок: неразрушим в выживании, но разрушается в творческом режиме.
+    Bedrock = 120,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -242,291 +284,12 @@ pub enum CreativeCategory {
     Functional,
     Tools,
     Materials,
+    /// Вкладка рюкзака: показывает оставшиеся 27 слотов инвентаря (9..36).
+    /// Это не раздел предметов, а доступ к хранилищу игрока.
+    Storage,
 }
 
-impl CreativeCategory {
-    pub const ALL: [Self; 5] = [
-        Self::Blocks,
-        Self::Natural,
-        Self::Functional,
-        Self::Tools,
-        Self::Materials,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Blocks => "Блоки",
-            Self::Natural => "Природа",
-            Self::Functional => "Функции",
-            Self::Tools => "Инструменты",
-            Self::Materials => "Материалы",
-        }
-    }
-
-    /// Короткие подписи для узких вкладок на телефоне.
-    pub const fn short_name(self) -> &'static str {
-        match self {
-            Self::Blocks => "Блоки",
-            Self::Natural => "Природа",
-            Self::Functional => "Функции",
-            Self::Tools => "Инструм.",
-            Self::Materials => "Матер.",
-        }
-    }
-}
-
-impl BlockType {
-    pub const ALL: [BlockType; 62] = [
-        Self::Grass,
-        Self::Dirt,
-        Self::Stone,
-        Self::Cobblestone,
-        Self::OakLog,
-        Self::Leaves,
-        Self::CompactedDirt,
-        Self::OakPlanks,
-        Self::CraftingTable,
-        Self::Stick,
-        Self::WoodenShovel,
-        Self::WoodenPickaxe,
-        Self::WoodenAxe,
-        Self::CoalOre,
-        Self::IronOre,
-        Self::Coal,
-        Self::RawIron,
-        Self::IronIngot,
-        Self::StoneShovel,
-        Self::StonePickaxe,
-        Self::StoneAxe,
-        Self::IronShovel,
-        Self::IronPickaxe,
-        Self::IronAxe,
-        Self::GoldOre,
-        Self::DiamondOre,
-        Self::RawGold,
-        Self::GoldIngot,
-        Self::Diamond,
-        Self::GoldShovel,
-        Self::GoldPickaxe,
-        Self::GoldAxe,
-        Self::DiamondShovel,
-        Self::DiamondPickaxe,
-        Self::DiamondAxe,
-        Self::Furnace,
-        Self::Chest,
-        Self::Torch,
-        Self::ShortGrass,
-        Self::Ladder,
-        Self::Apple,
-        Self::GoldenApple,
-        Self::Sand,
-        Self::Water,
-        Self::EmptyBucket,
-        Self::WaterBucket,
-        Self::IronHelmet,
-        Self::IronChestplate,
-        Self::IronLeggings,
-        Self::IronBoots,
-        Self::BirchLog,
-        Self::BirchLeaves,
-        Self::BirchPlanks,
-        Self::Cauldron,
-        Self::Shears,
-        Self::WhiteWool,
-        Self::SheepSpawnEgg,
-        Self::CowSpawnEgg,
-        Self::ChickenSpawnEgg,
-        Self::SpruceLog,
-        Self::SpruceLeaves,
-        Self::SprucePlanks,
-    ];
-
-    /// Течущие варианты воды по уровню 1..7.
-    pub const WATER_LEVELS: [Self; 7] = [
-        Self::Water1,
-        Self::Water2,
-        Self::Water3,
-        Self::Water4,
-        Self::Water5,
-        Self::Water6,
-        Self::Water7,
-    ];
-
-    /// Все визуальные варианты дубовой листвы с яблоком.
-    pub const APPLE_LEAVES: [Self; 6] = [
-        Self::LeavesApple,
-        Self::LeavesApple2,
-        Self::LeavesApple3,
-        Self::LeavesApple4,
-        Self::LeavesApple5,
-        Self::LeavesApple6,
-    ];
-    /// Все визуальные варианты берёзовой листвы с яблоком.
-    pub const BIRCH_APPLE_LEAVES: [Self; 6] = [
-        Self::BirchLeavesApple,
-        Self::BirchLeavesApple2,
-        Self::BirchLeavesApple3,
-        Self::BirchLeavesApple4,
-        Self::BirchLeavesApple5,
-        Self::BirchLeavesApple6,
-    ];
-    pub const fn from_u8(id: u8) -> Option<Self> {
-        match id {
-            0 => Some(Self::Air),
-            1 => Some(Self::Grass),
-            2 => Some(Self::Dirt),
-            3 => Some(Self::Stone),
-            4 => Some(Self::OakLog),
-            5 => Some(Self::Leaves),
-            6 => Some(Self::CompactedDirt),
-            7 => Some(Self::OakPlanks),
-            8 => Some(Self::CraftingTable),
-            9 => Some(Self::Stick),
-            10 => Some(Self::WoodenShovel),
-            11 => Some(Self::WoodenPickaxe),
-            12 => Some(Self::WoodenAxe),
-            13 => Some(Self::Cobblestone),
-            14 => Some(Self::CoalOre),
-            15 => Some(Self::IronOre),
-            16 => Some(Self::Coal),
-            17 => Some(Self::RawIron),
-            18 => Some(Self::StoneShovel),
-            19 => Some(Self::StonePickaxe),
-            20 => Some(Self::StoneAxe),
-            21 => Some(Self::Furnace),
-            22 => Some(Self::IronIngot),
-            23 => Some(Self::FurnaceLit),
-            24 => Some(Self::FurnaceNorth),
-            25 => Some(Self::FurnaceEast),
-            26 => Some(Self::FurnaceWest),
-            27 => Some(Self::FurnaceLitNorth),
-            28 => Some(Self::FurnaceLitEast),
-            29 => Some(Self::FurnaceLitWest),
-            30 => Some(Self::IronShovel),
-            31 => Some(Self::IronPickaxe),
-            32 => Some(Self::IronAxe),
-            33 => Some(Self::GoldOre),
-            34 => Some(Self::DiamondOre),
-            35 => Some(Self::RawGold),
-            36 => Some(Self::GoldIngot),
-            37 => Some(Self::Diamond),
-            38 => Some(Self::GoldShovel),
-            39 => Some(Self::GoldPickaxe),
-            40 => Some(Self::GoldAxe),
-            41 => Some(Self::DiamondShovel),
-            42 => Some(Self::DiamondPickaxe),
-            43 => Some(Self::DiamondAxe),
-            44 => Some(Self::Chest),
-            45 => Some(Self::ChestNorth),
-            46 => Some(Self::ChestEast),
-            47 => Some(Self::ChestWest),
-            48 => Some(Self::Torch),
-            49 => Some(Self::ShortGrass),
-            50 => Some(Self::Ladder),
-            51 => Some(Self::LadderNorth),
-            52 => Some(Self::LadderEast),
-            53 => Some(Self::LadderWest),
-            54 => Some(Self::Apple),
-            55..=60 => Some(Self::APPLE_LEAVES[(id - 55) as usize]),
-            61 => Some(Self::GoldenApple),
-            62 => Some(Self::Sand),
-            63 => Some(Self::Water),
-            64..=70 => Some(Self::WATER_LEVELS[(id - 64) as usize]),
-            71 => Some(Self::WaterFalling),
-            72 => Some(Self::EmptyBucket),
-            73 => Some(Self::WaterBucket),
-            74 => Some(Self::IronHelmet),
-            75 => Some(Self::IronChestplate),
-            76 => Some(Self::IronLeggings),
-            77 => Some(Self::IronBoots),
-            78 => Some(Self::BirchLog),
-            79 => Some(Self::BirchLeaves),
-            80 => Some(Self::BirchPlanks),
-            81..=86 => Some(Self::BIRCH_APPLE_LEAVES[(id - 81) as usize]),
-            87 => Some(Self::Cauldron),
-            88 => Some(Self::LeavesAppleThree),
-            89 => Some(Self::LeavesAppleFour),
-            90 => Some(Self::BirchLeavesAppleThree),
-            91 => Some(Self::BirchLeavesAppleFour),
-            92 => Some(Self::Shears),
-            93 => Some(Self::WhiteWool),
-            94 => Some(Self::SheepSpawnEgg),
-            95 => Some(Self::CowSpawnEgg),
-            96 => Some(Self::ChickenSpawnEgg),
-            97 => Some(Self::SpruceLog),
-            98 => Some(Self::SpruceLeaves),
-            99 => Some(Self::SprucePlanks),
-            _ => None,
-        }
-    }
-
-    /// Раздел творческого инвентаря для предмета/блока.
-    pub const fn creative_category(self) -> Option<CreativeCategory> {
-        match self {
-            Self::Grass
-            | Self::Dirt
-            | Self::Stone
-            | Self::Cobblestone
-            | Self::CompactedDirt
-            | Self::OakPlanks
-            | Self::OakLog
-            | Self::Leaves
-            | Self::BirchPlanks
-            | Self::BirchLog
-            | Self::BirchLeaves
-            | Self::SprucePlanks
-            | Self::SpruceLog
-            | Self::SpruceLeaves => Some(CreativeCategory::Blocks),
-            Self::CoalOre
-            | Self::IronOre
-            | Self::GoldOre
-            | Self::DiamondOre
-            | Self::ShortGrass
-            | Self::Apple
-            | Self::GoldenApple
-            | Self::Sand
-            | Self::Water => Some(CreativeCategory::Natural),
-            Self::CraftingTable
-            | Self::Furnace
-            | Self::Chest
-            | Self::Torch
-            | Self::Ladder
-            | Self::Cauldron => Some(CreativeCategory::Functional),
-            Self::WoodenShovel
-            | Self::WoodenPickaxe
-            | Self::WoodenAxe
-            | Self::StoneShovel
-            | Self::StonePickaxe
-            | Self::StoneAxe
-            | Self::IronShovel
-            | Self::IronPickaxe
-            | Self::IronAxe
-            | Self::GoldShovel
-            | Self::GoldPickaxe
-            | Self::GoldAxe
-            | Self::DiamondShovel
-            | Self::DiamondPickaxe
-            | Self::DiamondAxe => Some(CreativeCategory::Tools),
-            Self::Stick
-            | Self::Coal
-            | Self::RawIron
-            | Self::IronIngot
-            | Self::RawGold
-            | Self::GoldIngot
-            | Self::Diamond => Some(CreativeCategory::Materials),
-            Self::EmptyBucket | Self::WaterBucket => Some(CreativeCategory::Materials),
-            Self::IronHelmet | Self::IronChestplate | Self::IronLeggings | Self::IronBoots => {
-                Some(CreativeCategory::Tools)
-            }
-            Self::Shears => Some(CreativeCategory::Tools),
-            Self::WhiteWool => Some(CreativeCategory::Blocks),
-            Self::SheepSpawnEgg | Self::CowSpawnEgg | Self::ChickenSpawnEgg => {
-                Some(CreativeCategory::Natural)
-            }
-            _ => None,
-        }
-    }
-}
+mod registry;
 
 mod defs;
 
@@ -851,12 +614,28 @@ impl BlockType {
         self.def().tool_info.is_some()
     }
 
-    /// Пищевая ценность предмета (яблоко, золотое яблоко).
+    /// Пищевая ценность предмета. Значения сытости как в Minecraft;
+    /// приготовленная еда сытнее сырой.
     #[inline]
     pub const fn food_info(self) -> Option<FoodInfo> {
         match self {
             Self::Apple => Some(FoodInfo { hunger: 4, heal: 2 }),
-            Self::GoldenApple => Some(FoodInfo { hunger: 8, heal: 8 }),
+            // В Minecraft золотое яблоко даёт 4 сытости и эффект регенерации,
+            // а не больше сытости, чем обычное яблоко.
+            Self::GoldenApple => Some(FoodInfo { hunger: 4, heal: 8 }),
+            Self::Beef | Self::Porkchop => Some(FoodInfo { hunger: 3, heal: 0 }),
+            Self::CookedBeef | Self::CookedPorkchop => Some(FoodInfo { hunger: 8, heal: 0 }),
+            Self::RawChicken | Self::Cod | Self::Salmon | Self::Mutton => {
+                Some(FoodInfo { hunger: 2, heal: 0 })
+            }
+            Self::CookedChicken | Self::CookedSalmon | Self::CookedMutton => {
+                Some(FoodInfo { hunger: 6, heal: 0 })
+            }
+            Self::CookedCod => Some(FoodInfo { hunger: 5, heal: 0 }),
+            Self::Potato | Self::Beetroot => Some(FoodInfo { hunger: 1, heal: 0 }),
+            Self::BakedPotato | Self::Bread => Some(FoodInfo { hunger: 5, heal: 0 }),
+            Self::Carrot => Some(FoodInfo { hunger: 3, heal: 0 }),
+            Self::Cookie => Some(FoodInfo { hunger: 2, heal: 0 }),
             _ => None,
         }
     }
@@ -875,14 +654,15 @@ impl BlockType {
         )
     }
 
-    /// Очки защиты брони (как в Minecraft: шлем 1, нагрудник 3, поножи 2, ботинки 1).
+    /// Очки защиты брони, как в Minecraft: шлем 2, нагрудник 6,
+    /// поножи 5, ботинки 2 (полный железный комплект — 15).
     #[inline]
     pub const fn armor_points(self) -> u8 {
         match self {
-            Self::IronHelmet => 1,
-            Self::IronChestplate => 3,
-            Self::IronLeggings => 2,
-            Self::IronBoots => 1,
+            Self::IronHelmet => 2,
+            Self::IronChestplate => 6,
+            Self::IronLeggings => 5,
+            Self::IronBoots => 2,
             _ => 0,
         }
     }
@@ -1000,10 +780,18 @@ impl BlockType {
 
     #[inline]
     pub const fn max_stack_size(self) -> u8 {
-        if self.is_tool() || self.is_armor() || self.is_shears() {
-            1
-        } else {
-            64
+        match self {
+            // В Minecraft пустое ведро стакается по 16, полное — по 1.
+            Self::EmptyBucket => 16,
+            Self::WaterBucket => 1,
+            _ if self.is_tool()
+                || self.is_armor()
+                || self.is_shears()
+                || matches!(self, Self::Lantern) =>
+            {
+                1
+            }
+            _ => 64,
         }
     }
 
@@ -1011,6 +799,8 @@ impl BlockType {
     pub const fn max_durability(self) -> Option<u16> {
         match self.def().tool_info {
             Some((_, tier)) => Some(tier.max_durability()),
+            // Ножницы в Minecraft выдерживают 238 использований.
+            None if self.is_shears() => Some(238),
             None => None,
         }
     }
@@ -1067,6 +857,11 @@ impl BlockType {
 
     /// Время добычи в секундах, округлённое до игрового тика (1/20 с), как в Minecraft.
     pub fn break_time_with_tool(self, held: Option<BlockType>) -> f32 {
+        // Бедрок нельзя сломать в выживании; в творческом режиме он
+        // разрушается сразу, минуя расчёт времени добычи.
+        if self == Self::Bedrock {
+            return f32::INFINITY;
+        }
         let hardness = self.hardness();
         if hardness <= 0.0 {
             return 0.05;
@@ -1160,265 +955,4 @@ impl BlockType {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn assert_time(block: BlockType, tool: Option<BlockType>, expected: f32) {
-        let actual = block.break_time_with_tool(tool);
-        assert!(
-            (actual - expected).abs() < 1e-4,
-            "{block:?} with {tool:?}: expected {expected}, got {actual}"
-        );
-    }
-
-    #[test]
-    fn creative_categories_cover_every_item() {
-        for block in BlockType::ALL {
-            if block.in_creative() {
-                assert!(
-                    block.creative_category().is_some(),
-                    "{block:?} отсутствует в разделах творческого инвентаря"
-                );
-            }
-        }
-        for category in CreativeCategory::ALL {
-            assert!(
-                BlockType::ALL
-                    .iter()
-                    .any(|b| { b.in_creative() && b.creative_category() == Some(category) }),
-                "раздел {category:?} пуст"
-            );
-        }
-    }
-
-    #[test]
-    fn chest_uses_chest_textures() {
-        assert_eq!(BlockType::Chest.icon_texture(), TextureId::ChestNormal);
-        assert_eq!(BlockType::ChestNorth.icon_texture(), TextureId::ChestNormal);
-        for face in 2..=5 {
-            let (layer, _) = BlockType::Chest.face_texture(face);
-            assert_eq!(layer, TextureId::ChestNormal.layer());
-        }
-    }
-
-    #[test]
-    fn short_grass_is_cross_plant_without_collision() {
-        assert_eq!(BlockType::from_u8(49), Some(BlockType::ShortGrass));
-        assert_eq!(BlockType::from_u8(54), Some(BlockType::Apple));
-        assert!(BlockType::Apple.is_flat_item());
-        assert!(!BlockType::Apple.is_placeable_block());
-        assert_eq!(BlockType::Apple.icon_texture(), TextureId::Apple);
-        assert_eq!(
-            BlockType::Apple.creative_category(),
-            Some(CreativeCategory::Natural)
-        );
-        assert_eq!(BlockType::from_u8(55), Some(BlockType::LeavesApple));
-        assert_eq!(BlockType::from_u8(61), Some(BlockType::GoldenApple));
-        for (idx, variant) in BlockType::APPLE_LEAVES.iter().enumerate() {
-            assert_eq!(BlockType::from_u8(55 + idx as u8), Some(*variant));
-            assert_eq!(BlockType::apple_leaves_variant(idx as u32), *variant);
-            assert!(variant.is_apple_leaves());
-            assert!(!variant.in_creative());
-            assert!(!variant.is_opaque());
-            assert_eq!(variant.drop_item_with_tool(None), Some(BlockType::Apple));
-            assert_ne!(variant.icon_texture(), TextureId::Grass);
-        }
-        assert_eq!(
-            BlockType::LeavesApple.icon_texture(),
-            TextureId::LeavesApple
-        );
-        assert!(BlockType::GoldenApple.is_flat_item());
-        assert!(!BlockType::GoldenApple.is_placeable_block());
-        assert_eq!(
-            BlockType::GoldenApple.icon_texture(),
-            TextureId::GoldenApple
-        );
-        assert_eq!(
-            BlockType::GoldenApple.creative_category(),
-            Some(CreativeCategory::Natural)
-        );
-        assert_eq!(
-            BlockType::GoldenApple.drop_item_with_tool(None),
-            Some(BlockType::GoldenApple)
-        );
-        assert!(!BlockType::Leaves.is_apple_leaves());
-        assert_eq!(BlockType::LadderNorth.canonical_item(), BlockType::Ladder);
-        assert_eq!(BlockType::LadderWest.canonical_item(), BlockType::Ladder);
-        assert!(BlockType::ShortGrass.is_cross_plant());
-        assert!(BlockType::ShortGrass.is_selectable());
-        assert!(BlockType::ShortGrass.is_placeable_block());
-        assert!(!BlockType::ShortGrass.is_collision_solid());
-        assert!(!BlockType::ShortGrass.is_opaque());
-        assert_eq!(BlockType::ShortGrass.icon_texture(), TextureId::ShortGrass);
-        assert_eq!(
-            BlockType::ShortGrass.face_texture(2).0,
-            TextureId::ShortGrass.layer()
-        );
-    }
-
-    #[test]
-    fn torch_is_selectable_not_collision_solid() {
-        assert!(BlockType::Torch.is_selectable());
-        assert!(!BlockType::Torch.is_collision_solid());
-        assert!(!BlockType::Torch.is_opaque());
-        assert!(BlockType::Torch.is_placeable_block());
-        assert_eq!(BlockType::Torch.icon_texture(), TextureId::Torch);
-        assert_eq!(BlockType::Torch.face_texture(2).0, TextureId::Torch.layer());
-    }
-
-    #[test]
-    fn tool_tier_values_match_minecraft() {
-        assert_eq!(ToolTier::Wood.speed_multiplier(), 2.0);
-        assert_eq!(ToolTier::Stone.speed_multiplier(), 4.0);
-        assert_eq!(ToolTier::Iron.speed_multiplier(), 6.0);
-        assert_eq!(ToolTier::Gold.speed_multiplier(), 12.0);
-        assert_eq!(ToolTier::Diamond.speed_multiplier(), 8.0);
-
-        assert_eq!(ToolTier::Wood.max_durability(), 59);
-        assert_eq!(ToolTier::Stone.max_durability(), 131);
-        assert_eq!(ToolTier::Iron.max_durability(), 250);
-        assert_eq!(ToolTier::Gold.max_durability(), 32);
-        assert_eq!(ToolTier::Diamond.max_durability(), 1561);
-
-        // Золото по уровню добычи равно дереву, а не железу.
-        assert_eq!(
-            ToolTier::Gold.harvest_level(),
-            ToolTier::Wood.harvest_level()
-        );
-        assert_eq!(ToolTier::Stone.harvest_level(), 1);
-        assert_eq!(ToolTier::Iron.harvest_level(), 2);
-        assert_eq!(ToolTier::Diamond.harvest_level(), 3);
-    }
-
-    #[test]
-    fn stone_break_times_match_minecraft() {
-        assert_time(BlockType::Stone, None, 7.5);
-        assert_time(BlockType::Stone, Some(BlockType::WoodenPickaxe), 1.15);
-        assert_time(BlockType::Stone, Some(BlockType::StonePickaxe), 0.6);
-        assert_time(BlockType::Stone, Some(BlockType::IronPickaxe), 0.4);
-        assert_time(BlockType::Stone, Some(BlockType::GoldPickaxe), 0.2);
-        assert_time(BlockType::Stone, Some(BlockType::DiamondPickaxe), 0.3);
-    }
-
-    #[test]
-    fn shovel_and_axe_break_times_match_minecraft() {
-        assert_time(BlockType::Dirt, None, 0.75);
-        assert_time(BlockType::Dirt, Some(BlockType::WoodenShovel), 0.4);
-        assert_time(BlockType::Dirt, Some(BlockType::StoneShovel), 0.2);
-        assert_time(BlockType::Dirt, Some(BlockType::IronShovel), 0.15);
-        assert_time(BlockType::Dirt, Some(BlockType::GoldShovel), 0.1);
-        assert_time(BlockType::Dirt, Some(BlockType::DiamondShovel), 0.1);
-
-        assert_time(BlockType::Grass, None, 0.9);
-        assert_time(BlockType::Grass, Some(BlockType::WoodenShovel), 0.45);
-        assert_time(BlockType::Grass, Some(BlockType::IronShovel), 0.15);
-
-        assert_time(BlockType::OakLog, None, 3.0);
-        assert_time(BlockType::OakLog, Some(BlockType::WoodenAxe), 1.5);
-        assert_time(BlockType::OakLog, Some(BlockType::StoneAxe), 0.75);
-        assert_time(BlockType::OakLog, Some(BlockType::IronAxe), 0.5);
-        assert_time(BlockType::OakLog, Some(BlockType::GoldAxe), 0.25);
-        assert_time(BlockType::OakLog, Some(BlockType::DiamondAxe), 0.4);
-    }
-
-    #[test]
-    fn ore_break_times_match_minecraft() {
-        assert_time(BlockType::IronOre, None, 15.0);
-        // Деревянная кирка ускоряет, но руду не добывает.
-        assert_time(BlockType::IronOre, Some(BlockType::WoodenPickaxe), 7.5);
-        assert_time(BlockType::IronOre, Some(BlockType::StonePickaxe), 1.15);
-        assert_time(BlockType::IronOre, Some(BlockType::IronPickaxe), 0.75);
-        assert_time(BlockType::IronOre, Some(BlockType::DiamondPickaxe), 0.6);
-
-        assert_time(BlockType::GoldOre, Some(BlockType::StonePickaxe), 3.75);
-        assert_time(BlockType::GoldOre, Some(BlockType::IronPickaxe), 0.75);
-        assert_time(BlockType::GoldOre, Some(BlockType::DiamondPickaxe), 0.6);
-        // Золотая кирка быстрая, но золотую руду не берёт.
-        assert_time(BlockType::GoldOre, Some(BlockType::GoldPickaxe), 1.25);
-
-        assert_time(BlockType::DiamondOre, Some(BlockType::StonePickaxe), 3.75);
-        assert_time(BlockType::DiamondOre, Some(BlockType::IronPickaxe), 0.75);
-        assert_time(BlockType::DiamondOre, Some(BlockType::DiamondPickaxe), 0.6);
-    }
-
-    #[test]
-    fn water_levels_map_to_vanilla_surface_heights() {
-        assert_eq!(BlockType::Water.water_level(), Some(0));
-        assert_eq!(BlockType::Water.water_surface_height(), 8.0 / 9.0);
-        for level in 1..=7u8 {
-            let block = BlockType::water_with_level(level);
-            assert_eq!(block.water_level(), Some(level));
-            assert_eq!(block.water_surface_height(), (8 - level) as f32 / 9.0);
-            assert!(block.is_water());
-            assert_ne!(block, BlockType::Water);
-        }
-        assert_eq!(BlockType::WaterFalling.water_level(), Some(0));
-        assert_eq!(BlockType::WaterFalling.water_surface_height(), 1.0);
-        assert!(BlockType::WaterFalling.is_water());
-        assert!(BlockType::WaterFalling.is_falling_water());
-        assert_eq!(BlockType::from_u8(71), Some(BlockType::WaterFalling));
-        assert_eq!(BlockType::from_u8(72), Some(BlockType::EmptyBucket));
-        assert_eq!(BlockType::from_u8(73), Some(BlockType::WaterBucket));
-        assert_eq!(BlockType::from_u8(74), Some(BlockType::IronHelmet));
-        assert_eq!(BlockType::from_u8(75), Some(BlockType::IronChestplate));
-        assert_eq!(BlockType::from_u8(76), Some(BlockType::IronLeggings));
-        assert_eq!(BlockType::from_u8(77), Some(BlockType::IronBoots));
-        assert_eq!(BlockType::from_u8(78), Some(BlockType::BirchLog));
-        assert_eq!(BlockType::from_u8(79), Some(BlockType::BirchLeaves));
-        assert_eq!(BlockType::from_u8(80), Some(BlockType::BirchPlanks));
-        assert_eq!(BlockType::from_u8(81), Some(BlockType::BirchLeavesApple));
-        assert_eq!(BlockType::from_u8(86), Some(BlockType::BirchLeavesApple6));
-        assert_eq!(BlockType::from_u8(87), Some(BlockType::Cauldron));
-        assert_eq!(BlockType::from_u8(92), Some(BlockType::Shears));
-        assert_eq!(BlockType::from_u8(93), Some(BlockType::WhiteWool));
-        assert_eq!(BlockType::from_u8(94), Some(BlockType::SheepSpawnEgg));
-        assert_eq!(BlockType::from_u8(95), Some(BlockType::CowSpawnEgg));
-        assert_eq!(BlockType::from_u8(96), Some(BlockType::ChickenSpawnEgg));
-        assert_eq!(BlockType::from_u8(97), Some(BlockType::SpruceLog));
-        assert_eq!(BlockType::from_u8(98), Some(BlockType::SpruceLeaves));
-        assert_eq!(BlockType::from_u8(99), Some(BlockType::SprucePlanks));
-        assert_eq!(BlockType::from_u8(100), None);
-        assert!(BlockType::SheepSpawnEgg.is_spawn_egg());
-        assert!(BlockType::CowSpawnEgg.is_spawn_egg());
-        assert!(BlockType::ChickenSpawnEgg.is_spawn_egg());
-        assert!(!BlockType::Shears.is_spawn_egg());
-        for (idx, variant) in BlockType::BIRCH_APPLE_LEAVES.iter().enumerate() {
-            assert_eq!(BlockType::from_u8(81 + idx as u8), Some(*variant));
-            assert_eq!(BlockType::birch_apple_leaves_variant(idx as u32), *variant);
-            assert!(variant.is_apple_leaves());
-            assert!(variant.is_birch_apple_leaves());
-            assert!(!variant.is_oak_apple_leaves());
-            assert!(!variant.in_creative());
-            assert!(!variant.is_opaque());
-            assert_eq!(variant.drop_item_with_tool(None), Some(BlockType::Apple));
-        }
-    }
-
-    #[test]
-    fn ore_drops_require_correct_tier() {
-        assert_eq!(
-            BlockType::IronOre.drop_item_with_tool(Some(BlockType::StonePickaxe)),
-            Some(BlockType::RawIron)
-        );
-        assert_eq!(
-            BlockType::IronOre.drop_item_with_tool(Some(BlockType::WoodenPickaxe)),
-            None
-        );
-        assert_eq!(
-            BlockType::GoldOre.drop_item_with_tool(Some(BlockType::IronPickaxe)),
-            Some(BlockType::RawGold)
-        );
-        assert_eq!(
-            BlockType::GoldOre.drop_item_with_tool(Some(BlockType::StonePickaxe)),
-            None
-        );
-        assert_eq!(
-            BlockType::DiamondOre.drop_item_with_tool(Some(BlockType::IronPickaxe)),
-            Some(BlockType::Diamond)
-        );
-        assert_eq!(
-            BlockType::DiamondOre.drop_item_with_tool(Some(BlockType::GoldPickaxe)),
-            None
-        );
-    }
-}
+mod tests;

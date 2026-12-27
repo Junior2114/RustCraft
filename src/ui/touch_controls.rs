@@ -373,6 +373,11 @@ impl TouchController {
                         }
 
                         let sens = gpu.game.settings.mouse_sensitivity * 2.0;
+                        let dy = if gpu.game.settings.invert_mouse_y {
+                            -dy
+                        } else {
+                            dy
+                        };
                         gpu.game
                             .player
                             .process_touch_look(dx as f64, dy as f64, sens);
@@ -405,6 +410,11 @@ impl TouchController {
                                 // При низком FPS Android может не прислать промежуточные
                                 // move-события — обрабатываем весь путь как обзор.
                                 let sens = gpu.game.settings.mouse_sensitivity * 2.0;
+                                let dy = if gpu.game.settings.invert_mouse_y {
+                                    -dy
+                                } else {
+                                    dy
+                                };
                                 gpu.game
                                     .player
                                     .process_touch_look(dx as f64, dy as f64, sens);

@@ -2,7 +2,7 @@ use super::GameState;
 use crate::{
     audio::{Material, SoundEvent},
     block::BlockType,
-    chunk::CHUNK_HEIGHT,
+    chunk::{y_in_range, CHUNK_MAX_Y},
     items::ItemStack,
     mobs::MobKind,
     player::GameMode,
@@ -34,7 +34,7 @@ impl GameState {
         let count = block.apple_count().unwrap_or(1) as u32;
         self.trigger_apple_drop_feedback(coord, seed);
         for i in 0..count {
-            let item_seed = seed.wrapping_add(i.wrapping_mul(0x45D9_F3B));
+            let item_seed = seed.wrapping_add(i.wrapping_mul(0x045D_9F3B));
             self.dropped_items.spawn_with_delay(
                 BlockType::Apple,
                 coord,
@@ -46,6 +46,7 @@ impl GameState {
 
     /// Срубает всё дерево целиком: ствол, листву и яблоки на ней.
     /// `drop_loot = false` в творческом режиме — блоки просто исчезают.
+    /// Возвращает число срубленных брёвен (для расхода прочности инструмента).
     fn break_tree(
         &mut self,
         hit_coord: [i32; 3],
@@ -53,10 +54,11 @@ impl GameState {
         held_tool: Option<BlockType>,
         seed: u32,
         drop_loot: bool,
-    ) {
+    ) -> u32 {
         let blocks = self.world.tree_blocks(hit_coord);
         self.audio
             .play(SoundEvent::BlockBreak(Material::of(log_block)));
+        let mut logs_broken = 0u32;
         for (idx, pos) in blocks.into_iter().enumerate() {
             let block = self.world.get_block(pos[0], pos[1], pos[2]);
             if block == BlockType::Air {
@@ -64,6 +66,9 @@ impl GameState {
             }
             let item_seed = seed.wrapping_add((idx as u32).wrapping_mul(0x9E37_79B1));
             self.particles.spawn_break(block, pos, item_seed);
+            if block.is_log() {
+                logs_broken += 1;
+            }
             if drop_loot {
                 if block.is_log() {
                     if let Some(drop) = block.drop_item_with_tool(held_tool) {
@@ -76,6 +81,7 @@ impl GameState {
             self.on_block_removed(pos, item_seed);
             self.world.set_block(pos[0], pos[1], pos[2], BlockType::Air);
         }
+        logs_broken
     }
 
     fn on_block_removed(&mut self, coord: [i32; 3], seed: u32) {
@@ -117,8 +123,52 @@ impl GameState {
         }
     }
 
+    /// ЛКМ по мобу: бьёт его, если моб ближе блока под прицелом.
+    /// Возвращает true, если попал по мобу (тогда копание не начинается).
+    fn try_attack_mob(&mut self) -> bool {
+        let eye = self.player.eye_position();
+        let dir = self.player.camera.forward();
+        let Some((index, dist)) = self.mobs.ray_hit(eye, dir, REACH_DISTANCE) else {
+            return false;
+        };
+        let block_dist = self
+            .world
+            .raycast(eye, dir, REACH_DISTANCE)
+            .map(|h| h.dist)
+            .unwrap_or(f32::INFINITY);
+        if dist > block_dist {
+            return false;
+        }
+
+        let seed = (self.elapsed_time * 1000.0) as u32 ^ (index as u32).wrapping_mul(0x9E37_79B1);
+        self.player.trigger_punch();
+        self.audio.play(SoundEvent::Swing);
+        if let Some((pos, kind)) = self.mobs.attack(index, self.player.position, 2) {
+            let coord = [
+                pos.x.floor() as i32,
+                pos.y.floor() as i32,
+                pos.z.floor() as i32,
+            ];
+            let drop = kind.drop_item();
+            let count = 1 + (seed & 1);
+            for i in 0..count {
+                self.dropped_items.spawn(
+                    drop,
+                    coord,
+                    seed.wrapping_add(i.wrapping_mul(0x045D_9F3B)),
+                );
+            }
+        }
+        self.audio.play(SoundEvent::Hurt);
+        true
+    }
+
     pub fn set_mining(&mut self, mining: bool) {
         if self.game_mode == GameMode::Spectator {
+            self.is_mining = false;
+            return;
+        }
+        if mining && self.try_attack_mob() {
             self.is_mining = false;
             return;
         }
@@ -203,8 +253,10 @@ impl GameState {
         self.mining_progress += dt / break_time;
         if self.mining_progress >= 1.0 {
             let seed = (self.elapsed_time * 1000.0) as u32;
-            if self.feller_mode && block.is_log() {
-                self.break_tree(hit.block, block, held_tool, seed, true);
+            // Срубка дерева тратит прочность за каждое срубленное бревно.
+            let tool_uses: u32 = if self.feller_mode && block.is_log() {
+                self.break_tree(hit.block, block, held_tool, seed, true)
+                    .max(1)
             } else {
                 self.particles.spawn_break(block, hit.block, seed);
                 self.audio.play(SoundEvent::BlockBreak(Material::of(block)));
@@ -243,9 +295,17 @@ impl GameState {
 
                 self.world
                     .set_block(hit.block[0], hit.block[1], hit.block[2], BlockType::Air);
-            }
+                1
+            };
 
-            if self.hotbar.damage_selected_tool(self.game_mode) {
+            let mut tool_broke = false;
+            for _ in 0..tool_uses {
+                if self.hotbar.damage_selected_tool(self.game_mode) {
+                    tool_broke = true;
+                    break;
+                }
+            }
+            if tool_broke {
                 self.audio.play(SoundEvent::ToolBreak);
             }
 
@@ -301,7 +361,17 @@ impl GameState {
                             sheep_pos.y.floor() as i32,
                             sheep_pos.z.floor() as i32,
                         ];
-                        self.dropped_items.spawn(BlockType::WhiteWool, coord, seed);
+                        // В Minecraft овца даёт 1–3 шерсти, ножницы теряют
+                        // 1 прочность за стрижку.
+                        let count = 1 + seed % 3;
+                        for i in 0..count {
+                            let item_seed = seed.wrapping_add(i.wrapping_mul(0x045D_9F3B));
+                            self.dropped_items
+                                .spawn(BlockType::WhiteWool, coord, item_seed);
+                        }
+                        if self.hotbar.damage_selected_tool(self.game_mode) {
+                            self.audio.play(SoundEvent::ToolBreak);
+                        }
                         self.player.trigger_punch();
                         self.audio.play(SoundEvent::Swing);
                         self.hotbar.show_drop_notice("С овцы снята шерсть");
@@ -321,12 +391,12 @@ impl GameState {
             if !self.player.is_sneaking {
                 if target_block == BlockType::CraftingTable {
                     self.player.trigger_punch();
-                    self.audio.play(SoundEvent::ContainerOpen);
+                    self.audio.play(SoundEvent::DoorOpen);
                     return InteractResult::OpenCraftingTable;
                 }
                 if target_block.is_furnace() {
                     self.player.trigger_punch();
-                    self.audio.play(SoundEvent::ContainerOpen);
+                    self.audio.play(SoundEvent::DoorOpen);
                     self.furnaces.entry(hit.block).or_default();
                     return InteractResult::OpenFurnace(hit.block);
                 }
@@ -347,8 +417,8 @@ impl GameState {
         if let Some(kind) = MobKind::from_spawn_egg(selected_block) {
             if let Some(hit) = hit {
                 let free = |c: [i32; 3]| -> bool {
-                    c[1] >= 0
-                        && c[1] + 1 < CHUNK_HEIGHT as i32
+                    c[1] >= crate::chunk::CHUNK_MIN_Y
+                        && c[1] + 1 < CHUNK_MAX_Y
                         && matches!(
                             self.world.get_block(c[0], c[1], c[2]),
                             BlockType::Air | BlockType::ShortGrass
@@ -420,10 +490,13 @@ impl GameState {
         }
 
         // Еду можно есть, даже глядя в небо или на блок без цели.
+        // Как в Minecraft: ПКМ нужно удерживать EAT_USE_SECONDS, пока идёт
+        // анимация поедания; еда применится в конце удержания.
         if let Some(food) = selected_block.food_info() {
-            if self.game_mode == GameMode::Survival && self.player.eat(food) {
-                self.audio.play(SoundEvent::Eat);
-                self.hotbar.consume_selected(self.game_mode);
+            if self.game_mode == GameMode::Survival && self.player.start_eating(food) {
+                self.eating_block = Some(selected_block);
+                self.eat_sound_timer = 0.2;
+                self.eat_crumb_timer = 0.15;
             }
             return InteractResult::None;
         }
@@ -436,7 +509,7 @@ impl GameState {
             let tx = hit.block[0] + hit.normal[0];
             let ty = hit.block[1] + hit.normal[1];
             let tz = hit.block[2] + hit.normal[2];
-            if ty < 0 || ty >= CHUNK_HEIGHT as i32 {
+            if !y_in_range(ty) {
                 return InteractResult::None;
             }
             let existing = self.world.get_block(tx, ty, tz);

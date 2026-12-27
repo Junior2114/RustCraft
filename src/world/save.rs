@@ -1,7 +1,7 @@
 use crate::{
     block::BlockType,
     chest::ChestState,
-    chunk::CHUNK_HEIGHT,
+    chunk::{y_in_range, WorldType},
     furnace::FurnaceState,
     items::{Hotbar, ItemStack},
     player::{GameMode, DEFAULT_MAX_HEALTH, DEFAULT_MAX_HUNGER},
@@ -12,28 +12,331 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{mpsc, OnceLock},
+    sync::{mpsc, Mutex, OnceLock},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
+#[cfg(test)]
+use crate::chunk::CHUNK_HEIGHT;
+
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// id активного мира. `None` — основной мир в корне папки данных
+/// (старый `world.dat`); `Some(id)` — мир из `worlds/<id>/`.
+static ACTIVE_WORLD: Mutex<Option<String>> = Mutex::new(None);
+
+/// Имя файла с названием и режимом мира внутри `worlds/<id>/`.
+const WORLD_META_FILE: &str = "world.meta";
 
 pub fn init_storage_dir(dir: PathBuf) {
     let _ = fs::create_dir_all(&dir);
     let _ = DATA_DIR.set(dir);
 }
 
-fn save_path() -> PathBuf {
+fn base_dir() -> PathBuf {
     DATA_DIR
         .get()
-        .map(|d| d.join("world.dat"))
-        .unwrap_or_else(|| PathBuf::from("world.dat"))
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+fn worlds_dir_in(base: &Path) -> PathBuf {
+    base.join("worlds")
+}
+
+fn active_world_id() -> Option<String> {
+    ACTIVE_WORLD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Делает мир с данным id активным ("" — основной мир в корне данных).
+/// После смены все чтения и записи сохранения идут в папку этого мира.
+pub fn set_active_world(id: &str) {
+    *ACTIVE_WORLD.lock().unwrap_or_else(|e| e.into_inner()) = if id.is_empty() {
+        None
+    } else {
+        Some(id.to_owned())
+    };
+}
+
+pub fn active_world() -> String {
+    active_world_id().unwrap_or_default()
+}
+
+fn world_dir_in(base: &Path, id: Option<&str>) -> PathBuf {
+    match id {
+        Some(id) if !id.is_empty() => worlds_dir_in(base).join(id),
+        _ => base.to_path_buf(),
+    }
+}
+
+fn save_path() -> PathBuf {
+    world_dir_in(&base_dir(), active_world_id().as_deref()).join("world.dat")
 }
 
 fn settings_path() -> PathBuf {
-    DATA_DIR
-        .get()
-        .map(|d| d.join("settings.dat"))
-        .unwrap_or_else(|| PathBuf::from("settings.dat"))
+    base_dir().join("settings.dat")
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn file_mtime(path: &Path) -> u64 {
+    fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn mode_key(mode: GameMode) -> &'static str {
+    match mode {
+        GameMode::Survival => "survival",
+        GameMode::Creative => "creative",
+        GameMode::Spectator => "spectator",
+    }
+}
+
+fn parse_mode_key(s: &str) -> GameMode {
+    match s.trim() {
+        "creative" => GameMode::Creative,
+        "spectator" => GameMode::Spectator,
+        _ => GameMode::Survival,
+    }
+}
+
+/// Информация о мире для списка миров в главном меню.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldInfo {
+    /// id мира; пустая строка — основной мир в корне папки данных.
+    pub id: String,
+    pub name: String,
+    pub mode: GameMode,
+    /// Тип генерации: обычный или плоский.
+    pub kind: WorldType,
+    /// Время последней игры (секунды с эпохи, 0 — неизвестно).
+    pub last_played: u64,
+}
+
+struct WorldMeta {
+    name: String,
+    mode: GameMode,
+    kind: WorldType,
+    last: u64,
+}
+
+fn read_world_meta(dir: &Path) -> Option<WorldMeta> {
+    let text = fs::read_to_string(dir.join(WORLD_META_FILE)).ok()?;
+    let mut meta = WorldMeta {
+        name: String::new(),
+        mode: GameMode::Survival,
+        kind: WorldType::Natural,
+        last: 0,
+    };
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("name=") {
+            meta.name = v.trim().to_owned();
+        } else if let Some(v) = line.strip_prefix("mode=") {
+            meta.mode = parse_mode_key(v);
+        } else if let Some(v) = line.strip_prefix("kind=") {
+            meta.kind = WorldType::from_key(v).unwrap_or(WorldType::Natural);
+        } else if let Some(v) = line.strip_prefix("last=") {
+            meta.last = v.trim().parse().unwrap_or(0);
+        }
+    }
+    Some(meta)
+}
+
+fn write_world_meta(dir: &Path, name: &str, mode: GameMode, kind: WorldType) {
+    let _ = fs::create_dir_all(dir);
+    let _ = fs::write(
+        dir.join(WORLD_META_FILE),
+        format!(
+            "name={name}\nmode={}\nkind={}\nlast={}\n",
+            mode_key(mode),
+            kind.key(),
+            unix_now()
+        ),
+    );
+}
+
+/// Режим мира, который ещё ни разу не сохранялся (только создан в меню).
+pub fn active_world_mode() -> Option<GameMode> {
+    let id = active_world_id()?;
+    read_world_meta(&worlds_dir_in(&base_dir()).join(id)).map(|m| m.mode)
+}
+
+/// Тип активного мира. Основной старый мир всегда обычный.
+pub fn active_world_type() -> WorldType {
+    let Some(id) = active_world_id() else {
+        return WorldType::Natural;
+    };
+    read_world_meta(&worlds_dir_in(&base_dir()).join(id))
+        .map(|m| m.kind)
+        .unwrap_or(WorldType::Natural)
+}
+
+/// Обновляет мету активного мира (режим и время последней игры). Для
+/// основного мира в корне мета не ведётся: его режим читается из сохранения.
+fn touch_active_world_meta(mode: GameMode) {
+    let Some(id) = active_world_id() else {
+        return;
+    };
+    let dir = worlds_dir_in(&base_dir()).join(&id);
+    let meta = read_world_meta(&dir);
+    let name = meta
+        .as_ref()
+        .map(|m| m.name.clone())
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| id.clone());
+    let kind = meta.map(|m| m.kind).unwrap_or(WorldType::Natural);
+    write_world_meta(&dir, &name, mode, kind);
+}
+
+fn world_file_mode(path: &Path) -> Option<GameMode> {
+    let data = read_save_file(path)?;
+    parse_world(&data).map(|w| w.game_mode)
+}
+
+fn sanitize_world_name(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            }
+        })
+        .take(32)
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "Новый мир".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn list_worlds_in(base: &Path) -> Vec<WorldInfo> {
+    let mut out = Vec::new();
+    // Основной мир: старый world.dat в корне папки данных.
+    let root_world = base.join("world.dat");
+    if root_world.exists() {
+        let mode = world_file_mode(&root_world).unwrap_or(GameMode::Survival);
+        out.push(WorldInfo {
+            id: String::new(),
+            name: "Основной мир".to_owned(),
+            mode,
+            kind: WorldType::Natural,
+            last_played: file_mtime(&root_world),
+        });
+    }
+    if let Ok(entries) = fs::read_dir(worlds_dir_in(base)) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let Some(id) = dir.file_name().and_then(|n| n.to_str()).map(str::to_owned) else {
+                continue;
+            };
+            let world_file = dir.join("world.dat");
+            let meta = read_world_meta(&dir);
+            if !world_file.exists() && meta.is_none() {
+                continue;
+            }
+            let name = meta
+                .as_ref()
+                .map(|m| m.name.clone())
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| id.clone());
+            let mode = meta
+                .as_ref()
+                .map(|m| m.mode)
+                .or_else(|| world_file_mode(&world_file))
+                .unwrap_or(GameMode::Survival);
+            let kind = meta.as_ref().map(|m| m.kind).unwrap_or(WorldType::Natural);
+            let last = meta
+                .as_ref()
+                .map(|m| m.last)
+                .unwrap_or(0)
+                .max(file_mtime(&world_file))
+                .max(file_mtime(&dir));
+            out.push(WorldInfo {
+                id,
+                name,
+                mode,
+                kind,
+                last_played: last,
+            });
+        }
+    }
+    out.sort_by_key(|w| std::cmp::Reverse(w.last_played));
+    out
+}
+
+fn create_world_in(base: &Path, name: &str, mode: GameMode, kind: WorldType) -> WorldInfo {
+    let worlds = worlds_dir_in(base);
+    let _ = fs::create_dir_all(&worlds);
+    let mut n = 1u32;
+    let id = loop {
+        let candidate = format!("w{n}");
+        if !worlds.join(&candidate).exists() {
+            break candidate;
+        }
+        n += 1;
+    };
+    let name = sanitize_world_name(name);
+    write_world_meta(&worlds.join(&id), &name, mode, kind);
+    WorldInfo {
+        id,
+        name,
+        mode,
+        kind,
+        last_played: unix_now(),
+    }
+}
+
+fn delete_world_in(base: &Path, id: &str) -> bool {
+    if id.is_empty() {
+        let mut ok = false;
+        for file in ["world.dat", "world.dat.bak"] {
+            let path = base.join(file);
+            if path.exists() {
+                ok |= fs::remove_file(path).is_ok();
+            }
+        }
+        return ok;
+    }
+    if id.contains('/') || id.contains('\\') || id.contains("..") {
+        return false;
+    }
+    fs::remove_dir_all(worlds_dir_in(base).join(id)).is_ok()
+}
+
+/// Список всех миров: основной мир и миры из `worlds/`.
+pub fn list_worlds() -> Vec<WorldInfo> {
+    list_worlds_in(&base_dir())
+}
+
+/// Создаёт папку нового мира с названием, режимом и типом генерации. Мир
+/// появится в списке сразу, даже до первого сохранения.
+pub fn create_world(name: &str, mode: GameMode, kind: WorldType) -> WorldInfo {
+    create_world_in(&base_dir(), name, mode, kind)
+}
+
+/// Удаляет мир навсегда (мир из `worlds/` — всю папку, основной — файлы
+/// сохранения в корне папки данных).
+pub fn delete_world(id: &str) -> bool {
+    delete_world_in(&base_dir(), id)
 }
 
 const MAGIC_WORLD_V1: &[u8; 8] = b"RCRAFT01";
@@ -41,8 +344,9 @@ const MAGIC_WORLD_V2: &[u8; 8] = b"RCRAFT02";
 const MAGIC_WORLD_V3: &[u8; 8] = b"RCRAFT03";
 const MAGIC_WORLD_V4: &[u8; 8] = b"RCRAFT04";
 const MAGIC_WORLD_V5: &[u8; 8] = b"RCRAFT05";
-/// Текущая версия: к формату RCRAFT05 добавлен хвост `health, hunger`.
-const MAGIC_WORLD: &[u8; 8] = b"RCRAFT06";
+const MAGIC_WORLD_V6: &[u8; 8] = b"RCRAFT06";
+/// Текущая версия: к формату RCRAFT06 добавлен слот фонаря.
+const MAGIC_WORLD: &[u8; 8] = b"RCRAFT07";
 
 const MAGIC_SETTINGS_V1: &[u8; 8] = b"RCSETT01";
 const MAGIC_SETTINGS: &[u8; 8] = b"RCSETT02";
@@ -80,6 +384,12 @@ pub struct GameSettings {
     pub brightness: f32,
     /// Громкость звуков 0..1 (синтезируются кодом, см. `audio`).
     pub volume: f32,
+    /// Идёт ли смена дня и ночи.
+    pub day_night_cycle: bool,
+    /// Инверсия обзора по вертикали (как в настройках Minecraft).
+    pub invert_mouse_y: bool,
+    /// Показ частиц разрушения блоков, искр и т. п.
+    pub particles_enabled: bool,
 }
 
 impl Default for GameSettings {
@@ -100,6 +410,9 @@ impl Default for GameSettings {
             view_bobbing: true,
             brightness: 0.5,
             volume: 0.8,
+            day_night_cycle: true,
+            invert_mouse_y: false,
+            particles_enabled: true,
         }
     }
 }
@@ -129,6 +442,7 @@ pub struct SavedWorld {
     pub selected_slot: usize,
     pub slots: [Option<ItemStack>; 36],
     pub armor_slots: [Option<ItemStack>; 4],
+    pub lantern_slot: Option<ItemStack>,
     pub health: u8,
     pub hunger: u8,
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
@@ -255,6 +569,7 @@ fn encode_world(data: &WorldSaveData<'_>) -> Vec<u8> {
     for slot in &data.hotbar.armor_slots {
         write_slot(&mut buf, slot);
     }
+    write_slot(&mut buf, &data.hotbar.lantern_slot);
 
     let count = data.modified_blocks.len() as u32;
     buf.extend_from_slice(&count.to_le_bytes());
@@ -364,6 +679,7 @@ fn write_world_file(buf: &[u8], target: &Path, backup: &Path) {
 /// поставленных в очередь автосохранений, поэтому новое состояние не будет
 /// перезаписано более старым.
 pub fn save_world(data: &WorldSaveData<'_>) {
+    touch_active_world_meta(data.game_mode);
     if let Some(tx) = save_worker() {
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let job = SaveJob::Write {
@@ -397,6 +713,7 @@ pub fn save_world(data: &WorldSaveData<'_>) {
 /// Неблокирующее сохранение для периодического автосейва: сериализация
 /// занимает микросекунды, а запись и резервная копия уходят в фоновый поток.
 pub fn save_world_async(data: &WorldSaveData<'_>) {
+    touch_active_world_meta(data.game_mode);
     if let Some(tx) = save_worker() {
         let job = SaveJob::Write {
             bytes: encode_world(data),
@@ -426,8 +743,22 @@ pub fn save_world_async(data: &WorldSaveData<'_>) {
 fn replace_file(tmp: &Path, target: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
+        // Не удаляем старый файл заранее: сначала уводим его в .old, чтобы при
+        // сбое между шагами можно было вернуть прежнее состояние.
         if target.exists() {
-            fs::remove_file(target)?;
+            let old = target.with_extension("dat.old");
+            let _ = fs::remove_file(&old);
+            fs::rename(target, &old)?;
+            return match fs::rename(tmp, target) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&old);
+                    Ok(())
+                }
+                Err(err) => {
+                    let _ = fs::rename(&old, target);
+                    Err(err)
+                }
+            };
         }
     }
     fs::rename(tmp, target)
@@ -435,10 +766,7 @@ fn replace_file(tmp: &Path, target: &Path) -> std::io::Result<()> {
 
 /// Путь к резервной копии мира (`world.dat.bak`).
 fn backup_path() -> PathBuf {
-    DATA_DIR
-        .get()
-        .map(|d| d.join("world.dat.bak"))
-        .unwrap_or_else(|| PathBuf::from("world.dat.bak"))
+    world_dir_in(&base_dir(), active_world_id().as_deref()).join("world.dat.bak")
 }
 
 pub fn load_world() -> Option<SavedWorld> {
@@ -489,13 +817,14 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     }
 
     let magic = &data[0..8];
-    let is_v6 = magic == MAGIC_WORLD;
+    let is_v7 = magic == MAGIC_WORLD;
+    let is_v6 = magic == MAGIC_WORLD_V6;
     let is_v5 = magic == MAGIC_WORLD_V5;
     let is_v4 = magic == MAGIC_WORLD_V4;
     let is_v3 = magic == MAGIC_WORLD_V3;
     let is_v2 = magic == MAGIC_WORLD_V2;
     let is_v1 = magic == MAGIC_WORLD_V1;
-    if !is_v1 && !is_v2 && !is_v3 && !is_v4 && !is_v5 && !is_v6 {
+    if !is_v1 && !is_v2 && !is_v3 && !is_v4 && !is_v5 && !is_v6 && !is_v7 {
         return None;
     }
 
@@ -529,13 +858,17 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
 
     let mut slots = [None; 36];
     let mut armor_slots = [None; 4];
+    let mut lantern_slot = None;
 
-    if is_v6 || is_v5 || is_v4 || is_v3 {
+    if is_v7 || is_v6 || is_v5 || is_v4 || is_v3 {
         for slot in &mut slots {
             *slot = r.read_slot_v2()?;
         }
         for slot in &mut armor_slots {
             *slot = r.read_slot_v2()?;
+        }
+        if is_v7 {
+            lantern_slot = r.read_slot_v2()?;
         }
     } else if is_v2 {
         for slot in &mut slots {
@@ -565,7 +898,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         let y = r.read_i32()?;
         let z = r.read_i32()?;
         let block_id = r.read_u8()?;
-        if (y as u32) >= CHUNK_HEIGHT as u32 {
+        if !y_in_range(y) {
             continue;
         }
         if let Some(block) = BlockType::from_u8(block_id) {
@@ -580,7 +913,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     modified_blocks.retain(|_, &mut block| !(block.is_water() && block != BlockType::Water));
 
     let mut furnaces = HashMap::new();
-    if is_v6 || is_v5 || is_v4 {
+    if is_v7 || is_v6 || is_v5 || is_v4 {
         let furnace_count = r.read_u32()? as usize;
         if furnace_count > r.remaining() / FURNACE_ENTRY_BYTES {
             return None;
@@ -598,7 +931,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
             let cook_time = read_non_negative_f32(&mut r)?.min(MAX_SAVED_TIMER_SECS);
             let max_burn_time = raw_max_burn_time.min(MAX_SAVED_TIMER_SECS);
             let burn_time = raw_burn_time.min(MAX_SAVED_TIMER_SECS).min(max_burn_time);
-            if (y as u32) >= CHUNK_HEIGHT as u32 {
+            if !y_in_range(y) {
                 continue;
             }
             furnaces.insert(
@@ -616,7 +949,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     }
 
     let mut chests = HashMap::new();
-    if is_v6 || is_v5 {
+    if is_v7 || is_v6 || is_v5 {
         let chest_count = r.read_u32()? as usize;
         if chest_count > r.remaining() / CHEST_ENTRY_BYTES {
             return None;
@@ -630,14 +963,14 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
             for slot in &mut chest.slots {
                 *slot = r.read_slot_v2()?;
             }
-            if (y as u32) >= CHUNK_HEIGHT as u32 {
+            if !y_in_range(y) {
                 continue;
             }
             chests.insert([x, y, z], chest);
         }
     }
 
-    let (health, hunger) = if is_v6 {
+    let (health, hunger) = if is_v7 || is_v6 {
         (
             r.read_u8()?.min(DEFAULT_MAX_HEALTH),
             r.read_u8()?.min(DEFAULT_MAX_HUNGER),
@@ -667,6 +1000,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         selected_slot,
         slots,
         armor_slots,
+        lantern_slot,
         health,
         hunger,
         modified_blocks,
@@ -700,6 +1034,10 @@ pub fn save_settings(settings: &GameSettings) {
     buf.push(settings.cloud_quality);
     // Хвост формата RCSETT02: читается только если файл длиннее 41 байта.
     buf.extend_from_slice(&settings.volume.clamp(0.0, 1.0).to_le_bytes());
+    // Необязательный хвост RCSETT02: новые переключатели.
+    buf.push(u8::from(settings.day_night_cycle));
+    buf.push(u8::from(settings.invert_mouse_y));
+    buf.push(u8::from(settings.particles_enabled));
 
     let target = settings_path();
     let tmp_file = target.with_extension("dat.tmp");
@@ -783,6 +1121,13 @@ fn parse_settings(data: &[u8]) -> GameSettings {
         0.8
     };
 
+    // Новые переключатели: в старых файлах их нет — берём дефолты.
+    let (day_night_cycle, invert_mouse_y, particles_enabled) = if data.len() >= 44 {
+        (data[41] != 0, data[42] != 0, data[43] != 0)
+    } else {
+        (true, false, true)
+    };
+
     GameSettings {
         fov,
         render_distance,
@@ -796,6 +1141,9 @@ fn parse_settings(data: &[u8]) -> GameSettings {
         view_bobbing,
         brightness,
         volume,
+        day_night_cycle,
+        invert_mouse_y,
+        particles_enabled,
     }
 }
 
@@ -874,6 +1222,9 @@ mod tests {
         data.health = 4;
         data.hunger = 1;
         let mut bytes = encode_world(&data);
+        // Убираем 4-байтовый слот фонаря (формат V7), получая раскладку V6/V5.
+        let lantern_at = 34 + 36 * 4 + 4 * 4;
+        bytes.drain(lantern_at..lantern_at + 4);
         bytes[0..8].copy_from_slice(MAGIC_WORLD_V5);
         bytes.truncate(bytes.len() - 2);
 
@@ -906,7 +1257,7 @@ mod tests {
         );
 
         // Огромный счётчик блоков не должен приводить к выделению памяти.
-        let count_offset = 34 + 36 * 4 + 4 * 4;
+        let count_offset = 34 + 36 * 4 + 4 * 4 + 4;
         bytes[count_offset..count_offset + 4].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(parse_world(&bytes).is_none());
 
@@ -1080,7 +1431,7 @@ mod tests {
         }
 
         // Счётчики начинаются после заголовка, 40 слотов и пустого списка блоков.
-        let furnace_count_offset = 34 + 36 * 4 + 4 * 4 + 4;
+        let furnace_count_offset = 34 + 36 * 4 + 4 * 4 + 4 + 4;
 
         // Огромный счётчик печей не должен резервировать память.
         let mut huge_furnaces = bytes.clone();
@@ -1178,5 +1529,104 @@ mod tests {
         assert!(!loaded
             .modified_blocks
             .contains_key(&[7, CHUNK_HEIGHT as i32 + 5, 7]));
+    }
+}
+
+#[cfg(test)]
+mod world_list_tests {
+    use super::*;
+
+    fn temp_base(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "rustcraft_worlds_{tag}_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn created_worlds_are_listed_named_and_deletable() {
+        let base = temp_base("list");
+        // Основного мира нет — список пуст.
+        assert!(list_worlds_in(&base).is_empty());
+
+        let w1 = create_world_in(&base, "  Мой мир  ", GameMode::Creative, WorldType::Flat);
+        let w2 = create_world_in(&base, "", GameMode::Survival, WorldType::Natural);
+        assert_ne!(w1.id, w2.id);
+        assert_eq!(w1.name, "Мой мир");
+        assert_eq!(w1.mode, GameMode::Creative);
+        assert_eq!(w1.kind, WorldType::Flat);
+        assert_eq!(w2.kind, WorldType::Natural);
+        assert_eq!(w2.name, "Новый мир");
+        assert_eq!(w2.mode, GameMode::Survival);
+
+        let list = list_worlds_in(&base);
+        assert_eq!(list.len(), 2);
+        assert!(list.iter().any(|w| w.id == w1.id && w.name == "Мой мир"));
+        assert!(list
+            .iter()
+            .any(|w| w.id == w2.id && w.mode == GameMode::Survival));
+
+        // Мета переживает повторное чтение (режим и имя).
+        let meta = read_world_meta(&worlds_dir_in(&base).join(&w1.id)).expect("мета есть");
+        assert_eq!(meta.name, "Мой мир");
+        assert_eq!(meta.mode, GameMode::Creative);
+        assert_eq!(meta.kind, WorldType::Flat);
+        assert!(meta.last > 0);
+        // Тип мира виден в списке.
+        assert!(list
+            .iter()
+            .any(|w| w.id == w1.id && w.kind == WorldType::Flat));
+
+        assert!(delete_world_in(&base, &w1.id));
+        let list = list_worlds_in(&base);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, w2.id);
+
+        // Защита от выхода из папки worlds.
+        assert!(!delete_world_in(&base, "../.."));
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn legacy_root_world_is_listed_first() {
+        let base = temp_base("legacy");
+        let hotbar = Hotbar::default();
+        let modified = HashMap::new();
+        let furnaces = HashMap::new();
+        let chests = HashMap::new();
+        let data = WorldSaveData {
+            player_pos: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            time_of_day: 0.3,
+            game_mode: GameMode::Spectator,
+            hotbar: &hotbar,
+            health: 20,
+            hunger: 20,
+            modified_blocks: &modified,
+            furnaces: &furnaces,
+            chests: &chests,
+        };
+        write_world_file(
+            &encode_world(&data),
+            &base.join("world.dat"),
+            &base.join("world.dat.bak"),
+        );
+
+        let list = list_worlds_in(&base);
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].id, "");
+        assert_eq!(list[0].name, "Основной мир");
+        assert_eq!(list[0].mode, GameMode::Spectator);
+
+        assert!(delete_world_in(&base, ""));
+        assert!(list_worlds_in(&base).is_empty());
+        let _ = fs::remove_dir_all(base);
     }
 }

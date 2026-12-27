@@ -12,8 +12,13 @@ pub(super) fn append_sheep(
     walk_phase: f32,
     moving: f32,
     sheared: bool,
+    death_roll: f32,
 ) {
-    let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw);
+    // При смерти модель заваливается на бок вокруг оси Z (как в Minecraft)
+    // и чуть приподнимается, чтобы не уйти в землю.
+    let root = Mat4::from_translation(pos + Vec3::new(0.0, death_roll.sin() * 0.30, 0.0))
+        * Mat4::from_rotation_y(yaw)
+        * Mat4::from_rotation_z(death_roll);
     let skin = TextureId::Sheep.layer();
     let wool = TextureId::SheepWool.layer();
 
@@ -140,8 +145,11 @@ pub(super) fn append_cow(
     yaw: f32,
     walk_phase: f32,
     moving: f32,
+    death_roll: f32,
 ) {
-    let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw);
+    let root = Mat4::from_translation(pos + Vec3::new(0.0, death_roll.sin() * 0.38, 0.0))
+        * Mat4::from_rotation_y(yaw)
+        * Mat4::from_rotation_z(death_roll);
     let layer = TextureId::Cow.layer();
 
     let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
@@ -229,8 +237,11 @@ pub(super) fn append_chicken(
     moving: f32,
     anim_time: f32,
     on_ground: bool,
+    death_roll: f32,
 ) {
-    let root = Mat4::from_translation(pos) * Mat4::from_rotation_y(yaw);
+    let root = Mat4::from_translation(pos + Vec3::new(0.0, death_roll.sin() * 0.20, 0.0))
+        * Mat4::from_rotation_y(yaw)
+        * Mat4::from_rotation_z(death_roll);
     let layer = TextureId::Chicken.layer();
 
     let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {

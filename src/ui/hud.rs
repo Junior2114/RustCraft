@@ -439,3 +439,77 @@ pub fn draw_hotbar(
             });
         });
 }
+
+/// Командная строка и история сообщений чата над хотбаром.
+///
+/// `messages` — пары (текст, оставшееся время показа). Когда строка ввода
+/// открыта (`open`), внизу рисуется поле `> текст_`.
+pub fn draw_chat(ui: &mut egui::Ui, open: bool, input: &str, messages: &[(String, f32)]) {
+    if !open && messages.is_empty() {
+        return;
+    }
+    const WIDTH: f32 = 620.0;
+    egui::Area::new(egui::Id::unique("mc_chat"))
+        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(14.0, -128.0))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            // Снизу вверх: поле ввода, затем сообщения (новые — ближе к полю).
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
+                if open {
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(WIDTH, 26.0), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(rect, 2.0, egui::Color32::from_black_alpha(180));
+                    p.rect_stroke(
+                        rect,
+                        2.0,
+                        egui::Stroke::new(1.5, egui::Color32::from_gray(200)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let line = format!("> {input}_");
+                    let pos = rect.left_center() + egui::vec2(6.0, 0.0);
+                    p.text(
+                        pos + egui::vec2(1.0, 1.0),
+                        egui::Align2::LEFT_CENTER,
+                        &line,
+                        egui::FontId::proportional(18.0),
+                        egui::Color32::from_black_alpha(220),
+                    );
+                    p.text(
+                        pos,
+                        egui::Align2::LEFT_CENTER,
+                        &line,
+                        egui::FontId::proportional(18.0),
+                        egui::Color32::WHITE,
+                    );
+                }
+                for (text, ttl) in messages.iter().rev() {
+                    let alpha = ((ttl.clamp(0.0, 1.0) * 255.0) as u8).max(30);
+                    let (rect, _) =
+                        ui.allocate_exact_size(egui::vec2(WIDTH, 22.0), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(
+                        rect,
+                        2.0,
+                        egui::Color32::from_black_alpha((alpha as f32 * 0.45) as u8),
+                    );
+                    let pos = rect.left_center() + egui::vec2(6.0, 0.0);
+                    p.text(
+                        pos + egui::vec2(1.0, 1.0),
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        egui::FontId::proportional(17.0),
+                        egui::Color32::from_black_alpha(alpha),
+                    );
+                    p.text(
+                        pos,
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        egui::FontId::proportional(17.0),
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+                    );
+                }
+            });
+        });
+}

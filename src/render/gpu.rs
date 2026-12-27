@@ -1,9 +1,12 @@
 use crate::{
+    assets::Assets,
     audio::SoundEvent,
     game::GameState,
     gameplay::game::interaction::InteractResult,
+    main_menu::{MainMenu, MainMenuAction},
     pause_menu::{PauseAction, PauseMenu},
     renderer::Renderer,
+    save,
     touch_controls::{draw_touch_hud, TouchController},
     ui::{self, Overlay, UiContext},
 };
@@ -36,6 +39,9 @@ pub struct GpuState {
     pub game: GameState,
     ui: UiContext,
     pause_menu: PauseMenu,
+    assets: Arc<Assets>,
+    audio_disabled: bool,
+    pub menu: MainMenu,
 }
 
 impl GpuState {
@@ -131,6 +137,7 @@ impl GpuState {
         );
         let ui = UiContext::new(&device, config.format, &window, &assets);
         let pause_menu = PauseMenu::default();
+        let menu = MainMenu::default();
 
         let scale = window.scale_factor() as f32;
         let ui_zoom = ui::ui_zoom_for(width as f32 / scale, height as f32 / scale);
@@ -149,7 +156,136 @@ impl GpuState {
             game,
             ui,
             pause_menu,
+            assets,
+            audio_disabled,
+            menu,
         }
+    }
+
+    /// Загружает мир с данным id ("" — основной мир в корне данных) и
+    /// применяет его настройки к рендеру и звуку. Текущий мир должен быть
+    /// уже сохранён вызывающим кодом (кнопка «Выйти в меню» сохраняет его).
+    pub fn enter_world(&mut self, id: &str) {
+        save::set_active_world(id);
+        self.game = GameState::new(
+            &self.device,
+            self.assets.clone(),
+            self.config.width,
+            self.config.height,
+            self.audio_disabled,
+        );
+        self.game.audio.set_volume(self.game.settings.volume);
+        self.game.player.camera.fovy = self.game.settings.fov.to_radians();
+        self.renderer
+            .set_shadow_resolution(&self.device, self.game.settings.shadow_resolution);
+        self.renderer.sync_uniforms(&self.queue, &self.game);
+        self.pause_menu.reset_page();
+        // Сразу создаём файл сохранения нового мира (в т.ч. в выбранном режиме).
+        self.game.save_all();
+    }
+
+    /// Забирает кадр поверхности для рисования.
+    fn acquire_frame(&mut self) -> Option<wgpu::SurfaceTexture> {
+        let surface = self.surface.as_ref()?;
+        match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Some(frame),
+            wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
+                surface.configure(&self.device, &self.config);
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Отправляет кадр на экран и обновляет режим показа (VSync).
+    fn finish_frame(&mut self, encoder: wgpu::CommandEncoder, output: wgpu::SurfaceTexture) {
+        self.queue.submit(std::iter::once(encoder.finish()));
+        self.queue.present(output);
+        // configure() теперь безопасен: output из get_current_texture уже
+        // отправлен в present().
+        if let Some(surface) = &self.surface {
+            let target_present =
+                Self::pick_present_mode(&self.present_modes, self.game.settings.vsync);
+            if self.config.present_mode != target_present {
+                self.config.present_mode = target_present;
+                surface.configure(&self.device, &self.config);
+            }
+        }
+    }
+
+    /// Рисует главное меню с панорамой на фоне и возвращает действие игрока.
+    pub fn render_menu(&mut self, window: &Arc<Window>) -> MainMenuAction {
+        let scale_factor = window.scale_factor() as f32;
+        self.ui_zoom = ui::ui_zoom_for(
+            self.config.width as f32 / scale_factor,
+            self.config.height as f32 / scale_factor,
+        );
+        self.ui.set_zoom(self.ui_zoom);
+
+        let Some(output) = self.acquire_frame() else {
+            return MainMenuAction::None;
+        };
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Menu Render Encoder"),
+            });
+        // Фон меню — панорама из текстур (рисуется в UI), поэтому кадр
+        // сначала очищается, а 3D-мир в меню не рендерится.
+        {
+            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Menu Clear Pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.05,
+                            g: 0.06,
+                            b: 0.09,
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                occlusion_query_set: None,
+                timestamp_writes: None,
+                multiview_mask: None,
+            });
+        }
+
+        let mut action = MainMenuAction::None;
+        let menu = &mut self.menu;
+        let settings = &mut self.game.settings;
+        self.ui.render(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            window,
+            &view,
+            self.config.width,
+            self.config.height,
+            true,
+            |ctx, icons| {
+                action = menu.draw(ctx, settings, icons);
+            },
+        );
+        self.game.audio.set_volume(self.game.settings.volume);
+        self.game.player.camera.fovy = self.game.settings.fov.to_radians();
+        self.renderer
+            .set_shadow_resolution(&self.device, self.game.settings.shadow_resolution);
+        self.finish_frame(encoder, output);
+
+        if action == MainMenuAction::UiClick {
+            self.game.audio.play(SoundEvent::UiClick);
+        }
+        action
     }
 
     /// Масштаб интерфейса (учитывает маленькие экраны телефонов).
@@ -193,6 +329,11 @@ impl GpuState {
 
     pub fn place_block(&mut self) -> InteractResult {
         self.game.place_block()
+    }
+
+    /// Отпущена ПКМ: прервать поедание, если оно шло.
+    pub fn stop_eating(&mut self) {
+        self.game.stop_eating();
     }
 
     pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
@@ -239,17 +380,8 @@ impl GpuState {
 
         // Текстура кадра добывается до любых &mut self-вызовов: заимствование
         // `self.surface` не должно жить дольше `get_current_texture`.
-        let output = match &self.surface {
-            None => return PauseAction::None,
-            Some(surface) => match surface.get_current_texture() {
-                wgpu::CurrentSurfaceTexture::Success(frame)
-                | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-                wgpu::CurrentSurfaceTexture::Lost | wgpu::CurrentSurfaceTexture::Outdated => {
-                    surface.configure(&self.device, &self.config);
-                    return PauseAction::None;
-                }
-                _ => return PauseAction::None,
-            },
+        let Some(output) = self.acquire_frame() else {
+            return PauseAction::None;
         };
 
         let view = output
@@ -272,19 +404,7 @@ impl GpuState {
             self.draw_hud(&mut encoder, window, &view, touch)
         };
 
-        self.queue.submit(std::iter::once(encoder.finish()));
-        self.queue.present(output);
-
-        // configure() теперь безопасен: output из get_current_texture уже
-        // отправлен в present().
-        if let Some(surface) = &self.surface {
-            let target_present =
-                Self::pick_present_mode(&self.present_modes, self.game.settings.vsync);
-            if self.config.present_mode != target_present {
-                self.config.present_mode = target_present;
-                surface.configure(&self.device, &self.config);
-            }
-        }
+        self.finish_frame(encoder, output);
 
         action
     }
@@ -367,6 +487,7 @@ impl GpuState {
         let game_mode = self.game.game_mode;
         let mut furnace_ref = furnace_coord.and_then(|coord| self.game.furnaces.get_mut(&coord));
         let mut portrait_info: Option<(egui::Rect, f32, f32)> = None;
+        let mut tooltip_rect: Option<egui::Rect> = None;
         let mut close_requested = false;
         let crafts_before = hotbar.crafts_total;
 
@@ -391,6 +512,7 @@ impl GpuState {
                     icons,
                 );
                 portrait_info = result.portrait;
+                tooltip_rect = result.tooltip_rect;
                 close_requested = result.close_clicked;
             },
         );
@@ -419,6 +541,14 @@ impl GpuState {
                 .min(self.config.height as f32 - vy)
                 .max(0.0);
 
+            let exclude = tooltip_rect.map(|r| {
+                [
+                    r.min.x * ppp,
+                    r.min.y * ppp,
+                    r.width() * ppp,
+                    r.height() * ppp,
+                ]
+            });
             self.renderer.render_steve_preview(
                 &self.queue,
                 encoder,
@@ -427,6 +557,7 @@ impl GpuState {
                 crate::renderer::StevePreview {
                     viewport: [vx, vy, vw, vh],
                     look: [look_x, look_y],
+                    exclude,
                 },
             );
         }
@@ -451,6 +582,15 @@ impl GpuState {
         // смерти: в обычном режиме курсор захвачен и менять его нельзя.
         let is_dead = self.game.player.is_dead(game_mode);
         let hotbar = &self.game.hotbar;
+        let chat_open = self.game.chat.open;
+        let chat_input = self.game.chat.input.clone();
+        let chat_messages: Vec<(String, f32)> = self
+            .game
+            .chat
+            .messages
+            .iter()
+            .map(|m| (m.text.clone(), m.ttl))
+            .collect();
 
         let mut action = PauseAction::None;
         self.ui.render(
@@ -481,6 +621,8 @@ impl GpuState {
                     if let Some(touch) = touch {
                         draw_touch_hud(ctx, touch, game_mode);
                     }
+
+                    crate::hud::draw_chat(ctx, chat_open, &chat_input, &chat_messages);
                 }
             },
         );

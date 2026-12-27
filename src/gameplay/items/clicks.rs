@@ -188,4 +188,37 @@ impl Inventory {
             (None, None) => {}
         }
     }
+
+    /// Клики ЛКМ и ПКМ по слоту фонаря: туда кладётся только фонарь.
+    pub fn handle_lantern_slot_click(&mut self, shift: bool) {
+        if shift {
+            let Some(equipped) = self.lantern_slot else {
+                return;
+            };
+            if self.add_item_with_durability(equipped.block, equipped.count, equipped.durability) {
+                self.lantern_slot = None;
+            }
+            return;
+        }
+
+        match (self.cursor_item, self.lantern_slot) {
+            (None, Some(equipped)) => {
+                self.cursor_item = Some(equipped);
+                self.lantern_slot = None;
+            }
+            (Some(cursor_stack), None) => {
+                if Self::can_store_lantern(cursor_stack.block) {
+                    self.lantern_slot = Some(cursor_stack);
+                    self.cursor_item = None;
+                }
+            }
+            (Some(cursor_stack), Some(equipped)) => {
+                if Self::can_store_lantern(cursor_stack.block) {
+                    self.lantern_slot = Some(cursor_stack);
+                    self.cursor_item = Some(equipped);
+                }
+            }
+            (None, None) => {}
+        }
+    }
 }

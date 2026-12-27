@@ -24,3 +24,14 @@ pub fn append_torch_local(vertices: &mut Vec<Vertex>, transform: Mat4) {
     let model = transform * Mat4::from_translation(Vec3::new(0.0, half.y, 0.0));
     MeshBuilder::push_box_faces(vertices, model, half, faces);
 }
+
+/// Локальная 3D-модель фонаря: коробка 9×13×9 пикселей с текстурой фонаря.
+/// Центр по X/Z в нуле, низ на y = 0.
+pub fn append_lantern_local(vertices: &mut Vec<Vertex>, transform: Mat4) {
+    let layer = TextureId::Lantern.layer();
+    let uv = [0.0, 0.0, 1.0, 1.0];
+    let half = Vec3::new(4.5 / 16.0, 6.5 / 16.0, 4.5 / 16.0);
+    let faces = [(layer, uv); 6];
+    let model = transform * Mat4::from_translation(Vec3::new(0.0, half.y, 0.0));
+    MeshBuilder::push_box_faces(vertices, model, half, faces);
+}

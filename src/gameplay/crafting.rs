@@ -27,7 +27,8 @@ const SHAPELESS_RECIPES: &[ShapelessRecipe] = &[
     },
 ];
 
-/// Доски любой породы взаимозаменяемы в рецептах (как тег `#planks` в Minecraft).
+/// Доски любой породы и оба вида угля взаимозаменяемы в рецептах
+/// (как теги `#planks` и `#coals` в Minecraft).
 #[inline]
 fn same_ingredient(a: BlockType, b: BlockType) -> bool {
     let is_planks = |b: BlockType| {
@@ -36,7 +37,8 @@ fn same_ingredient(a: BlockType, b: BlockType) -> bool {
             BlockType::OakPlanks | BlockType::BirchPlanks | BlockType::SprucePlanks
         )
     };
-    a == b || (is_planks(a) && is_planks(b))
+    let is_coal = |b: BlockType| matches!(b, BlockType::Coal | BlockType::Charcoal);
+    a == b || (is_planks(a) && is_planks(b)) || (is_coal(a) && is_coal(b))
 }
 
 const SHAPED_RECIPES: &[ShapedRecipe] = &[
@@ -493,6 +495,16 @@ mod tests {
                 "уголь на {coal_idx}"
             );
         }
+    }
+
+    #[test]
+    fn crafts_torch_from_charcoal_and_stick() {
+        // Тег `#coals`: древесный уголь заменяет каменный, как в Minecraft.
+        let result = find_recipe_output(&grid(&[(4, BlockType::Charcoal), (7, BlockType::Stick)]));
+        assert_eq!(
+            result.map(|s| (s.block, s.count)),
+            Some((BlockType::Torch, 4))
+        );
     }
 
     #[test]

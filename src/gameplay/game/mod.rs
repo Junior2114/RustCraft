@@ -6,6 +6,8 @@ mod loop_update;
 use crate::{
     assets::Assets,
     audio::AudioEngine,
+    block::BlockType,
+    chat::ChatState,
     chest::ChestState,
     chunk::Chunk,
     dropped_items::DroppedItemSystem,
@@ -65,6 +67,12 @@ pub struct GameState {
     /// Звуковой движок (синтез кодом, см. `audio`). Живёт здесь, чтобы
     /// устройство вывода не закрывалось раньше игры.
     pub audio: AudioEngine,
+    /// Командная строка (клавиша T) и история сообщений.
+    pub chat: ChatState,
+    /// Какой предмет игрок сейчас ест (для звука, крошек и завершения).
+    pub eating_block: Option<BlockType>,
+    pub(super) eat_sound_timer: f32,
+    pub(super) eat_crumb_timer: f32,
     /// Шаг игрока: последняя фаза ходьбы, при которой был звук.
     pub(super) last_step_phase: f32,
 }
@@ -77,6 +85,8 @@ impl GameState {
         height: u32,
         audio_disabled: bool,
     ) -> Self {
+        // Тип генерации активного мира (обычный или плоский).
+        crate::chunk::set_world_type(save::active_world_type());
         let settings = save::load_settings();
         let mut hotbar = Hotbar::default();
 
@@ -95,6 +105,7 @@ impl GameState {
             hotbar.selected = saved.selected_slot;
             hotbar.slots = saved.slots;
             hotbar.armor_slots = saved.armor_slots;
+            hotbar.lantern_slot = saved.lantern_slot;
             (
                 saved.modified_blocks,
                 saved.furnaces,
@@ -109,6 +120,8 @@ impl GameState {
             )
         } else {
             let (spawn_x, spawn_y, spawn_z) = Chunk::spawn_point();
+            // Новый мир из меню стартует в выбранном при создании режиме.
+            let start_mode = save::active_world_mode().unwrap_or(GameMode::Survival);
             (
                 HashMap::new(),
                 HashMap::new(),
@@ -121,7 +134,7 @@ impl GameState {
                 -45.0_f32.to_radians(),
                 -20.0_f32.to_radians(),
                 0.32,
-                GameMode::Survival,
+                start_mode,
                 crate::player::DEFAULT_MAX_HEALTH,
                 crate::player::DEFAULT_MAX_HUNGER,
             )
@@ -131,7 +144,9 @@ impl GameState {
         world.update(device, player_pos, settings.render_distance);
 
         let mut player = Player::new(player_pos, width, height);
-        player.health = health.clamp(1, player.max_health);
+        // Ноль HP сохраняется: игрок, вышедший с экрана смерти, вернётся
+        // на экран смерти, а не с одним сердцем.
+        player.health = health.min(player.max_health);
         player.hunger = hunger.min(player.max_hunger);
         player.camera.yaw = yaw;
         player.camera.pitch = pitch;
@@ -185,6 +200,10 @@ impl GameState {
             torch_glow_timer: 0.0,
             torch_glow_seed: 0x1234_5678,
             audio,
+            chat: ChatState::default(),
+            eating_block: None,
+            eat_sound_timer: 0.0,
+            eat_crumb_timer: 0.0,
             last_step_phase: 0.0,
         }
     }

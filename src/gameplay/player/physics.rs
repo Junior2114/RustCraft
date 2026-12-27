@@ -105,6 +105,9 @@ impl Player {
         if self.eat_timer > 0.0 {
             self.eat_timer = (self.eat_timer - dt).max(0.0);
         }
+        if self.eating && self.health == 0 {
+            self.stop_eating();
+        }
         self.fall_impact = None;
         self.update_hurt_camera(game_mode);
 
@@ -121,7 +124,8 @@ impl Player {
                 self.starvation_timer += dt;
                 if self.starvation_timer >= super::STARVATION_DAMAGE_SECONDS {
                     self.starvation_timer = 0.0;
-                    self.damage(1, game_mode);
+                    // Голод в Minecraft не снижается бронёй.
+                    self.damage_ignoring_armor(1, game_mode);
                 }
             }
 
@@ -261,10 +265,11 @@ impl Player {
         };
 
         let mut target_speed = if self.is_flying {
+            // Скорости полёта в креативе как в Minecraft: 10.92 и 21.78 блока/с.
             if self.is_sprinting {
-                18.5
+                21.78
             } else {
-                10.8
+                10.92
             }
         } else if self.is_sneaking {
             SNEAK_SPEED * path_speed_mult
@@ -423,8 +428,10 @@ impl Player {
                     self.fall_impact = Some(fall);
                 }
                 if !was_on_ground && !self.is_flying && !in_water && fall > 3.0 {
-                    let dmg = (fall - 3.0).floor() as u8;
-                    if self.damage(dmg, game_mode) {
+                    // В Minecraft урон от падения — ceil(расстояние - 3),
+                    // и броня его не уменьшает.
+                    let dmg = (fall - 3.0).ceil() as u8;
+                    if self.damage_ignoring_armor(dmg, game_mode) {
                         self.update_hurt_camera(game_mode);
                     }
                 }

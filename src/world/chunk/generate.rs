@@ -1,6 +1,9 @@
 pub(super) use super::super::biome::grass_tint_at;
 use super::super::biome::{biome_of, surface_block, Biome, WORLD_NOISE};
-use super::{Chunk, CHUNK_HEIGHT, CHUNK_SIZE};
+use super::{
+    world_type, y_in_range, Chunk, WorldType, BEDROCK_TOP_Y, CHUNK_HEIGHT, CHUNK_MAX_Y,
+    CHUNK_MIN_Y, CHUNK_SIZE, FLAT_DIRT_MIN_Y, FLAT_GRASS_Y, FLAT_STONE_MIN_Y, MIN_SURFACE_Y,
+};
 use crate::{
     block::BlockType,
     noise::{TerrainColumn, SEA_LEVEL},
@@ -61,6 +64,21 @@ fn underwater_bed_block(wx: i32, wz: i32, water: WaterColumn) -> BlockType {
     }
 }
 
+/// Блок плоского мира на высоте `wy`: трава, земля, камень и бедрок.
+fn flat_block(wy: i32) -> BlockType {
+    if wy > FLAT_GRASS_Y {
+        BlockType::Air
+    } else if wy == FLAT_GRASS_Y {
+        BlockType::Grass
+    } else if wy >= FLAT_DIRT_MIN_Y {
+        BlockType::Dirt
+    } else if wy >= FLAT_STONE_MIN_Y {
+        BlockType::Stone
+    } else {
+        BlockType::Bedrock
+    }
+}
+
 impl Chunk {
     pub(super) fn water_column(wx: i32, wz: i32) -> Option<WaterColumn> {
         let col = WORLD_NOISE.column_info(wx, wz);
@@ -75,21 +93,31 @@ impl Chunk {
 
     /// Настоящая опорная высота рельефа (верх твёрдого блока), без воды.
     pub fn terrain_height(wx: i32, wz: i32) -> i32 {
+        Self::terrain_height_kind(wx, wz, world_type())
+    }
+
+    pub fn terrain_height_kind(wx: i32, wz: i32, kind: WorldType) -> i32 {
+        if kind == WorldType::Flat {
+            return FLAT_GRASS_Y;
+        }
         let col = WORLD_NOISE.column_info(wx, wz);
         if let Some(water) = water_column_from_column(&col) {
             return water.bed_y;
         }
-        let max_y = (CHUNK_HEIGHT as i32 - 2).min((col.target_height as i32) + 18);
-        for y in (1..=max_y).rev() {
+        let max_y = (CHUNK_MAX_Y - 2).min((col.target_height as i32) + 18);
+        for y in (MIN_SURFACE_Y..=max_y).rev() {
             if WORLD_NOISE.is_solid_3d(wx, y, wz, col.target_height, col.squash) {
                 return y;
             }
         }
-        1
+        MIN_SURFACE_Y
     }
 
     /// Точка спавна на траве на суше рядом с началом координат.
     pub fn spawn_point() -> (i32, i32, i32) {
+        if world_type() == WorldType::Flat {
+            return (0, FLAT_GRASS_Y + 1, 0);
+        }
         for radius in 0..128i32 {
             for dz in -radius..=radius {
                 for dx in -radius..=radius {
@@ -119,8 +147,15 @@ impl Chunk {
     }
 
     pub fn is_solid_world(wx: i32, wy: i32, wz: i32) -> bool {
-        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        Self::is_solid_world_kind(wx, wy, wz, world_type())
+    }
+
+    pub fn is_solid_world_kind(wx: i32, wy: i32, wz: i32, kind: WorldType) -> bool {
+        if !y_in_range(wy) {
             return false;
+        }
+        if kind == WorldType::Flat {
+            return wy <= FLAT_GRASS_Y;
         }
         let col = WORLD_NOISE.column_info(wx, wz);
         if let Some(water) = water_column_from_column(&col) {
@@ -137,7 +172,7 @@ impl Chunk {
     }
 
     pub fn is_water_world(wx: i32, wy: i32, wz: i32) -> bool {
-        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        if !y_in_range(wy) || world_type() == WorldType::Flat {
             return false;
         }
         let col = WORLD_NOISE.column_info(wx, wz);
@@ -147,8 +182,18 @@ impl Chunk {
 
     /// Блок сгенерированного мира для ещё не загруженного чанка.
     pub fn generated_block(wx: i32, wy: i32, wz: i32) -> BlockType {
-        if wy < 0 || wy >= CHUNK_HEIGHT as i32 {
+        Self::generated_block_kind(wx, wy, wz, world_type())
+    }
+
+    pub fn generated_block_kind(wx: i32, wy: i32, wz: i32, kind: WorldType) -> BlockType {
+        if !y_in_range(wy) {
             return BlockType::Air;
+        }
+        if kind == WorldType::Flat {
+            return flat_block(wy);
+        }
+        if wy <= BEDROCK_TOP_Y {
+            return BlockType::Bedrock;
         }
         let col = WORLD_NOISE.column_info(wx, wz);
 
@@ -187,7 +232,7 @@ impl Chunk {
         // если над первой воздушной прослойкой снова есть твёрдый блок, то
         // `wy` — потолок пещеры, а не поверхность.
         let biome = biome_of(&col);
-        let max_y = (surface_guess + 18).min(CHUNK_HEIGHT as i32 - 2);
+        let max_y = (surface_guess + 18).min(CHUNK_MAX_Y - 2);
         let mut depth = 0u32;
         let mut saw_air = false;
         for y in (wy + 1)..=max_y {
@@ -346,12 +391,11 @@ impl Chunk {
                         let ty = by + dy;
                         let tz = bz + dz;
                         if (tx as u32) < CHUNK_SIZE as u32
-                            && (ty as u32) < CHUNK_HEIGHT as u32
                             && (tz as u32) < CHUNK_SIZE as u32
-                            && self.get_block(tx as usize, ty as usize, tz as usize)
-                                == BlockType::Stone
+                            && y_in_range(ty)
+                            && self.get_block(tx as usize, ty, tz as usize) == BlockType::Stone
                         {
-                            self.set_block(tx as usize, ty as usize, tz as usize, ore);
+                            self.set_block(tx as usize, ty, tz as usize, ore);
                         }
                     }
                 }
@@ -364,6 +408,34 @@ impl Chunk {
     }
 
     pub fn generate(cx: i32, cz: i32) -> Self {
+        Self::generate_kind(cx, cz, world_type())
+    }
+
+    /// Плоский мир: 1 слой травы, 4 слоя земли (2..5), камень (6..89)
+    /// и слой бедрока под ним.
+    fn generate_flat(cx: i32, cz: i32) -> Self {
+        let _ = (cx, cz);
+        let mut chunk = Self {
+            blocks: vec![BlockType::Air; CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE],
+            solid_count: 0,
+            min_surface_y: CHUNK_HEIGHT,
+            max_surface_y: 0,
+        };
+        for z in 0..CHUNK_SIZE {
+            for x in 0..CHUNK_SIZE {
+                for wy in CHUNK_MIN_Y..=FLAT_GRASS_Y {
+                    let block = flat_block(wy);
+                    chunk.set_block(x, wy, z, block);
+                }
+            }
+        }
+        chunk
+    }
+
+    pub fn generate_kind(cx: i32, cz: i32, kind: WorldType) -> Self {
+        if kind == WorldType::Flat {
+            return Self::generate_flat(cx, cz);
+        }
         let mut chunk = Self {
             blocks: vec![BlockType::Air; CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE],
             solid_count: 0,
@@ -383,43 +455,48 @@ impl Chunk {
 
                 if let Some(water) = water_column_from_column(&col) {
                     // Дно водоёма: у берега/озёр песок, в глубине — камень.
-                    let bed_y = water.bed_y.clamp(1, CHUNK_HEIGHT as i32 - 2);
-                    let surface_y = water.surface_y.clamp(2, CHUNK_HEIGHT as i32 - 2);
+                    let bed_y = water.bed_y.clamp(MIN_SURFACE_Y, CHUNK_MAX_Y - 2);
+                    let surface_y = water.surface_y.clamp(MIN_SURFACE_Y + 2, CHUNK_MAX_Y - 2);
                     let bed_material = underwater_bed_block(wx, wz, water);
-                    for y in 0..=bed_y {
-                        if y == bed_y {
-                            chunk.set_block(x, y as usize, z, bed_material);
-                        } else if WORLD_NOISE.is_solid_3d(wx, y, wz, col.target_height, col.squash)
+                    for wy in CHUNK_MIN_Y..=bed_y {
+                        if wy <= BEDROCK_TOP_Y {
+                            chunk.set_block(x, wy, z, BlockType::Bedrock);
+                        } else if wy == bed_y {
+                            chunk.set_block(x, wy, z, bed_material);
+                        } else if WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash)
                         {
-                            let block = if y + 2 >= bed_y && bed_material == BlockType::Sand {
+                            let block = if wy + 2 >= bed_y && bed_material == BlockType::Sand {
                                 BlockType::Sand
                             } else {
                                 BlockType::Stone
                             };
-                            chunk.set_block(x, y as usize, z, block);
+                            chunk.set_block(x, wy, z, block);
                         }
                     }
-                    for y in (bed_y + 1)..=surface_y {
-                        chunk.set_block(x, y as usize, z, BlockType::Water);
+                    for wy in (bed_y + 1)..=surface_y {
+                        chunk.set_block(x, wy, z, BlockType::Water);
                     }
                     continue;
                 }
 
                 let biome = biome_of(&col);
                 // Выше этой границы шум гарантированно даёт воздух.
-                let max_y = (col.target_height as i32 + 18).min(CHUNK_HEIGHT as i32 - 2);
+                let max_y = (col.target_height as i32 + 18).min(CHUNK_MAX_Y - 2);
                 let mut top_solid_y: Option<i32> = None;
                 // Глубина от верхнего твёрдого блока; u32::MAX означает, что
                 // между текущим блоком и поверхностью есть воздух (пещера).
                 let mut depth = u32::MAX;
-                for y in (0..=max_y).rev() {
-                    let wy = y;
+                for wy in (CHUNK_MIN_Y..=max_y).rev() {
+                    if wy <= BEDROCK_TOP_Y {
+                        chunk.set_block(x, wy, z, BlockType::Bedrock);
+                        continue;
+                    }
                     if !WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
                         depth = u32::MAX;
                         continue;
                     }
 
-                    let block = if top_solid_y.is_none() {
+                    let block = if top_solid_y.is_none() && wy > MIN_SURFACE_Y {
                         top_solid_y = Some(wy);
                         depth = 0;
                         surface_block(wy, 0, biome)
@@ -428,7 +505,7 @@ impl Chunk {
                         surface_block(top_solid_y.unwrap_or(wy), depth, biome)
                     };
 
-                    chunk.set_block(x, y as usize, z, block);
+                    chunk.set_block(x, wy, z, block);
                 }
             }
         }
@@ -451,34 +528,34 @@ impl Chunk {
             lo + ((a + b) / 2) as i32
         };
 
-        // Уголь: 10 жил, Y 5..100.
+        // Уголь: 10 жил, Y -56..100.
         for _ in 0..10 {
             let sx = (next_u32() % 14) as i32;
-            let sy = triangular_y(5, 100, &mut next_u32);
+            let sy = triangular_y(-56, 100, &mut next_u32);
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
             chunk.generate_ore_vein(s, sx, sy, sz, 5, BlockType::CoalOre);
         }
-        // Железо: 8 жил, Y 3..64.
+        // Железо: 8 жил, Y -58..64.
         for _ in 0..8 {
             let sx = (next_u32() % 14) as i32;
-            let sy = triangular_y(3, 64, &mut next_u32);
+            let sy = triangular_y(-58, 64, &mut next_u32);
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
             chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::IronOre);
         }
-        // Золото: 3 жилы, Y 2..32.
+        // Золото: 3 жилы, Y -58..32.
         for _ in 0..3 {
             let sx = (next_u32() % 14) as i32;
-            let sy = triangular_y(2, 32, &mut next_u32);
+            let sy = triangular_y(-58, 32, &mut next_u32);
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
             chunk.generate_ore_vein(s, sx, sy, sz, 3, BlockType::GoldOre);
         }
-        // Алмаз: 2 жилы, Y 2..16.
+        // Алмаз: 2 жилы, Y -58..16.
         for _ in 0..2 {
             let sx = (next_u32() % 14) as i32;
-            let sy = triangular_y(2, 16, &mut next_u32);
+            let sy = triangular_y(-58, 16, &mut next_u32);
             let sz = (next_u32() % 14) as i32;
             let s = next_u32();
             chunk.generate_ore_vein(s, sx, sy, sz, 2, BlockType::DiamondOre);
@@ -499,69 +576,124 @@ impl Chunk {
                 let hash = Self::tree_hash(wx, wz);
                 let is_spruce = biome == Biome::Taiga;
                 let is_birch = biome == Biome::BirchForest;
-                let (log, leaf, trunk_h) = if is_spruce {
-                    (
-                        BlockType::SpruceLog,
-                        BlockType::SpruceLeaves,
-                        6 + (hash % 4) as i32,
-                    )
-                } else if is_birch {
-                    (
-                        BlockType::BirchLog,
-                        BlockType::BirchLeaves,
-                        5 + (hash % 3) as i32,
-                    )
-                } else {
-                    (BlockType::OakLog, BlockType::Leaves, 4 + (hash % 3) as i32)
+
+                let place_log = |chunk: &mut Chunk, lx: i32, ly: i32, lz: i32, log: BlockType| {
+                    if (lx as u32) < CHUNK_SIZE as u32
+                        && (lz as u32) < CHUNK_SIZE as u32
+                        && y_in_range(ly)
+                    {
+                        chunk.set_block(lx as usize, ly, lz as usize, log);
+                    }
+                };
+                // Кладёт лист только в воздух. В естественных кронах бывают
+                // редкие яблоки: у дуба и берёзы свои варианты, шанс ~1/36
+                // и ~1/40 на лист.
+                let place_leaf = |chunk: &mut Chunk,
+                                  lx: i32,
+                                  ly: i32,
+                                  lz: i32,
+                                  dx: i32,
+                                  dy: i32,
+                                  dz: i32,
+                                  base: BlockType| {
+                    if (lx as u32) >= CHUNK_SIZE as u32
+                        || (lz as u32) >= CHUNK_SIZE as u32
+                        || !y_in_range(ly)
+                    {
+                        return;
+                    }
+                    if chunk.get_block(lx as usize, ly, lz as usize) != BlockType::Air {
+                        return;
+                    }
+                    let h = Self::leaf_apple_hash(wx, wz, dx, dy, dz);
+                    let leaf = if is_spruce {
+                        base
+                    } else if is_birch {
+                        if h.is_multiple_of(40) {
+                            BlockType::birch_apple_leaves_variant(h >> 8)
+                        } else {
+                            base
+                        }
+                    } else if h.is_multiple_of(36) {
+                        BlockType::apple_leaves_variant(h >> 8)
+                    } else {
+                        base
+                    };
+                    chunk.set_block(lx as usize, ly, lz as usize, leaf);
                 };
 
                 let ground_y = Self::terrain_height(wx, wz);
-                let top_y = ground_y + trunk_h;
-
-                for dy in 1..=trunk_h {
-                    let ly = ground_y + dy;
-                    if (tx as u32) < CHUNK_SIZE as u32
-                        && (tz as u32) < CHUNK_SIZE as u32
-                        && (ly as u32) < CHUNK_HEIGHT as u32
-                    {
-                        chunk.set_block(tx as usize, ly as usize, tz as usize, log);
-                    }
-                }
 
                 if is_spruce {
-                    // Ель: конусная крона вдоль верхней части ствола.
-                    // Чем ниже ярус, тем шире он, но не больше 2 блоков.
-                    let ground_leaf_y = ground_y + 3;
-                    for ly in (ground_leaf_y.max(ground_y + 1))..=top_y + 1 {
-                        if ly < 0 || ly >= CHUNK_HEIGHT as i32 {
-                            continue;
-                        }
-                        let from_top = top_y + 1 - ly;
-                        let radius: i32 = match from_top {
-                            0 => 0,
-                            1 | 2 => 1,
-                            _ => 2,
-                        };
+                    // Ель как в жизни: высокий прямой ствол с голым низом,
+                    // крона ярусами — широкие «лапы» чередуются с узкими,
+                    // верхушка острая, концы лап слегка свисают вниз.
+                    let shape = hash >> 8;
+                    let trunk_h = 7 + (hash % 6) as i32;
+                    let bare = 2 + ((shape >> 2) % 2) as i32;
+                    let top_y = ground_y + trunk_h;
+                    for dy in 1..=trunk_h {
+                        place_log(&mut chunk, tx, ground_y + dy, tz, BlockType::SpruceLog);
+                    }
+                    let leaf_bottom = ground_y + bare;
+                    let leaf_top = top_y + 1;
+                    for ly in leaf_bottom..=leaf_top {
+                        let from_top = leaf_top - ly;
+                        // Сверху три узких слоя, ниже — широкие ярусы (радиус
+                        // 2) через один узкий (радиус 1).
+                        let wide = from_top >= 3 && from_top % 2 == 1;
+                        let radius: i32 = if wide { 2 } else { 1 };
                         for dz in -radius..=radius {
                             for dx in -radius..=radius {
-                                if radius == 2 && dx.abs() == 2 && dz.abs() == 2 {
+                                let ax = dx.abs();
+                                let az = dz.abs();
+                                let edge = ax == radius || az == radius;
+                                // У широких ярусов углы срезаны — крона
+                                // округлая, а не квадратная.
+                                if radius == 2 && ax == 2 && az == 2 {
                                     continue;
                                 }
-                                let lx = tx + dx;
-                                let lz = tz + dz;
-                                if (lx as u32) < CHUNK_SIZE as u32
-                                    && (lz as u32) < CHUNK_SIZE as u32
-                                {
-                                    let cur =
-                                        chunk.get_block(lx as usize, ly as usize, lz as usize);
-                                    if cur == BlockType::Air {
-                                        chunk.set_block(
-                                            lx as usize,
-                                            ly as usize,
-                                            lz as usize,
-                                            leaf,
-                                        );
+                                // Узкий ярус — «плюс» из 5 клеток. В нижних
+                                // ярусах иногда оставляем уголки для густоты.
+                                if radius == 1 && ax == 1 && az == 1 {
+                                    let keep_corner = from_top >= 4
+                                        && Self::leaf_apple_hash(wx, wz, dx, ly, dz) % 4 == 0;
+                                    if !keep_corner {
+                                        continue;
                                     }
+                                }
+                                if edge
+                                    && radius == 2
+                                    && Self::leaf_apple_hash(wx, wz, dz, ly, dx) % 7 == 0
+                                {
+                                    continue;
+                                }
+                                place_leaf(
+                                    &mut chunk,
+                                    tx + dx,
+                                    ly,
+                                    tz + dz,
+                                    dx,
+                                    ly - ground_y,
+                                    dz,
+                                    BlockType::SpruceLeaves,
+                                );
+                                // Свисающие кончики лап у широких ярусов.
+                                if wide
+                                    && ly > leaf_bottom
+                                    && edge
+                                    && Self::leaf_apple_hash(wx, wz, dx + 7, ly, dz + 7) % 2 == 0
+                                {
+                                    place_leaf(
+                                        &mut chunk,
+                                        tx + dx,
+                                        ly - 1,
+                                        tz + dz,
+                                        dx,
+                                        ly - 1 - ground_y,
+                                        dz,
+                                        BlockType::SpruceLeaves,
+                                    );
                                 }
                             }
                         }
@@ -569,40 +701,174 @@ impl Chunk {
                     continue;
                 }
 
-                for dy in -2..=1 {
-                    let ly = top_y + dy;
-                    if ly < 0 || ly >= CHUNK_HEIGHT as i32 {
-                        continue;
+                let shape = hash >> 8;
+                let log_block = if is_birch {
+                    BlockType::BirchLog
+                } else {
+                    BlockType::OakLog
+                };
+                let leaf_block = if is_birch {
+                    BlockType::BirchLeaves
+                } else {
+                    BlockType::Leaves
+                };
+                // Обычный дуб: ствол 4–6 блоков. Крона как в ванильном
+                // Minecraft: два широких слоя 5×5 со срезанными углами,
+                // выше 3×3 и «плюс» на макушке.
+                let mut trunk_h = 4 + ((hash >> 4) % 3) as i32;
+                let mut big_oak = false;
+                if !is_birch && biome == Biome::Forest && (hash >> 20).is_multiple_of(8) {
+                    // Редкий большой дуб: толстый ствол 2×2 и пышная крона,
+                    // как у больших дубов в Minecraft. Нужна ровная площадка.
+                    let flat = (0..=1).all(|dx| {
+                        (0..=1).all(|dz| {
+                            let col = WORLD_NOISE.column_info(wx + dx, wz + dz);
+                            biome_of(&col) == Biome::Forest
+                                && water_column_from_column(&col).is_none()
+                                && (Self::terrain_height(wx + dx, wz + dz) - ground_y).abs() <= 1
+                        })
+                    });
+                    if flat {
+                        big_oak = true;
+                        trunk_h = 7 + ((hash >> 22) % 4) as i32;
                     }
-                    let radius: i32 = if dy >= 0 { 1 } else { 2 };
+                }
+                let top_y = ground_y + trunk_h;
+
+                if big_oak {
+                    for dy in 1..=trunk_h {
+                        for dz in 0..=1 {
+                            for dx in 0..=1 {
+                                place_log(
+                                    &mut chunk,
+                                    tx + dx,
+                                    ground_y + dy,
+                                    tz + dz,
+                                    BlockType::OakLog,
+                                );
+                            }
+                        }
+                    }
+                    // Один отросток-ветвь в кроне.
+                    let branch_dirs: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                    let (bdx, bdz) = branch_dirs[((shape >> 6) % 4) as usize];
+                    let band = ((shape >> 8) & 1) as i32;
+                    let by = top_y - 2;
+                    let (mut lx, mut lz) = if bdx != 0 {
+                        (tx + i32::from(bdx > 0), tz + band)
+                    } else {
+                        (tx + band, tz + i32::from(bdz > 0))
+                    };
+                    for _ in 0..2 {
+                        lx += bdx;
+                        lz += bdz;
+                        place_log(&mut chunk, lx, by, lz, BlockType::OakLog);
+                    }
+                    // Листва вокруг конца ветви.
+                    for dy in -1..=1i32 {
+                        for dz in -1..=1i32 {
+                            for dx in -1..=1i32 {
+                                if dx.abs() == 1
+                                    && dz.abs() == 1
+                                    && (dy != 0
+                                        || Self::leaf_apple_hash(wx, wz, dx, dy, dz) % 2 == 0)
+                                {
+                                    continue;
+                                }
+                                place_leaf(
+                                    &mut chunk,
+                                    lx + dx,
+                                    by + dy,
+                                    lz + dz,
+                                    lx - wx + dx,
+                                    by - ground_y + dy,
+                                    lz - wz + dz,
+                                    BlockType::Leaves,
+                                );
+                            }
+                        }
+                    }
+                    // Пышная крона 6×6 вокруг ствола 2×2.
+                    for dy in -3..=1i32 {
+                        let ly = top_y + dy;
+                        for dz in -2..=3i32 {
+                            for dx in -2..=3i32 {
+                                let ax = (2 * dx - 1).abs();
+                                let az = (2 * dz - 1).abs();
+                                let h = Self::leaf_apple_hash(wx, wz, dx, dy, dz);
+                                let keep = match dy {
+                                    1 => ax <= 3 && az <= 3 && !(ax == 3 && az == 3),
+                                    0 => ax <= 3 && az <= 3 && !(ax == 3 && az == 3 && h % 2 == 0),
+                                    -1 => {
+                                        ax <= 5
+                                            && az <= 5
+                                            && !(ax == 5 && az == 5)
+                                            && !((ax == 5 || az == 5) && h % 6 == 0)
+                                    }
+                                    -2 => {
+                                        ax <= 5
+                                            && az <= 5
+                                            && !(ax == 5 && az == 5)
+                                            && !((ax == 5 || az == 5) && h % 4 == 0)
+                                    }
+                                    _ => {
+                                        ax <= 5
+                                            && az <= 5
+                                            && !(ax == 5 && az == 5 && h % 3 != 0)
+                                            && !((ax >= 5 || az >= 5) && h % 3 == 0)
+                                    }
+                                };
+                                if keep {
+                                    place_leaf(
+                                        &mut chunk,
+                                        tx + dx,
+                                        ly,
+                                        tz + dz,
+                                        dx,
+                                        dy,
+                                        dz,
+                                        BlockType::Leaves,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                for dy in 1..=trunk_h {
+                    place_log(&mut chunk, tx, ground_y + dy, tz, log_block);
+                }
+                for dy in -2..=1i32 {
+                    let ly = top_y + dy;
+                    let radius: i32 = if dy <= -1 { 2 } else { 1 };
                     for dz in -radius..=radius {
                         for dx in -radius..=radius {
-                            if dx.abs() == radius && dz.abs() == radius && dy >= 0 {
-                                continue;
-                            }
-                            let lx = tx + dx;
-                            let lz = tz + dz;
-                            if (lx as u32) < CHUNK_SIZE as u32 && (lz as u32) < CHUNK_SIZE as u32 {
-                                let cur = chunk.get_block(lx as usize, ly as usize, lz as usize);
-                                if cur == BlockType::Air {
-                                    // Редкие яблоки в естественных кронах: у дуба и
-                                    // берёзы свои визуальные варианты, шанс ~1/36 и
-                                    // ~1/40 на лист, без гарантированного яблока
-                                    // на каждое дерево.
-                                    let h = Self::leaf_apple_hash(wx, wz, dx, dy, dz);
-                                    let leaf = if is_birch {
-                                        if h % 40 == 0 {
-                                            BlockType::birch_apple_leaves_variant(h >> 8)
-                                        } else {
-                                            leaf
-                                        }
-                                    } else if h % 36 == 0 {
-                                        BlockType::apple_leaves_variant(h >> 8)
-                                    } else {
-                                        leaf
-                                    };
-                                    chunk.set_block(lx as usize, ly as usize, lz as usize, leaf);
+                            let ax = dx.abs();
+                            let az = dz.abs();
+                            let edge = ax == radius || az == radius;
+                            let h = Self::leaf_apple_hash(wx, wz, dx, dy, dz);
+                            let keep = if !edge {
+                                true
+                            } else {
+                                match dy {
+                                    -2 => !(ax == 2 && az == 2) && h % 8 != 0,
+                                    -1 => !((ax == 2 && az == 2) && h % 2 == 0) && h % 6 != 0,
+                                    0 => !((ax == 1 && az == 1) && h % 2 == 1) && h % 12 != 0,
+                                    _ => !(ax == 1 && az == 1) && h % 7 != 0,
                                 }
+                            };
+                            if keep {
+                                place_leaf(
+                                    &mut chunk,
+                                    tx + dx,
+                                    ly,
+                                    tz + dz,
+                                    dx,
+                                    dy,
+                                    dz,
+                                    leaf_block,
+                                );
                             }
                         }
                     }
@@ -613,13 +879,13 @@ impl Chunk {
         // 4. Короткая трава на траве в подходящих биомах.
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
-                let Some(top_y) = (0..CHUNK_HEIGHT)
+                let Some(top_y) = (CHUNK_MIN_Y..CHUNK_MAX_Y)
                     .rev()
                     .find(|&y| chunk.get_block(x, y, z) != BlockType::Air)
                 else {
                     continue;
                 };
-                if top_y + 1 >= CHUNK_HEIGHT || chunk.get_block(x, top_y, z) != BlockType::Grass {
+                if top_y + 1 >= CHUNK_MAX_Y || chunk.get_block(x, top_y, z) != BlockType::Grass {
                     continue;
                 }
                 let wx = base_wx + x as i32;
@@ -679,7 +945,7 @@ mod tests {
                 for x in 0..CHUNK_SIZE {
                     for z in 0..CHUNK_SIZE {
                         // Верхняя непустая ячейка.
-                        let top_y = (0..CHUNK_HEIGHT)
+                        let top_y = (CHUNK_MIN_Y..CHUNK_MAX_Y)
                             .rev()
                             .find(|&y| chunk.get_block(x, y, z) != BlockType::Air);
                         if let Some(top_y) = top_y {
@@ -712,17 +978,17 @@ mod tests {
         let get = |wx: i32, y: i32, wz: i32| -> BlockType {
             let (cx, cz) = chunk_coord_xz(wx, wz);
             let (lx, lz) = local_coord_xz(wx, wz);
-            if (y as u32) >= CHUNK_HEIGHT as u32 {
+            if !y_in_range(y) {
                 return BlockType::Air;
             }
-            chunks[&(cx, cz)].get_block(lx as usize, y as usize, lz as usize)
+            chunks[&(cx, cz)].get_block(lx as usize, y, lz as usize)
         };
 
         let mut apple_leaves = 0usize;
         for cx in -2..=2 {
             for cz in -2..=2 {
                 let chunk = &chunks[&(cx, cz)];
-                for y in 0..CHUNK_HEIGHT {
+                for y in CHUNK_MIN_Y..CHUNK_MAX_Y {
                     for z in 0..CHUNK_SIZE {
                         for x in 0..CHUNK_SIZE {
                             let block = chunk.get_block(x, y, z);
@@ -743,7 +1009,7 @@ mod tests {
                             'search: for oy in -2..=2i32 {
                                 for oz in -2..=2i32 {
                                     for ox in -2..=2i32 {
-                                        if get(wx + ox, y as i32 + oy, wz + oz) == log {
+                                        if get(wx + ox, y + oy, wz + oz) == log {
                                             found_log = true;
                                             break 'search;
                                         }
@@ -796,7 +1062,7 @@ mod tests {
                 for z in 0..CHUNK_SIZE {
                     for x in 0..CHUNK_SIZE {
                         let mut has_water = false;
-                        for y in 0..CHUNK_HEIGHT {
+                        for y in CHUNK_MIN_Y..CHUNK_MAX_Y {
                             match chunk.get_block(x, y, z) {
                                 BlockType::Water => {
                                     water += 1;
@@ -821,7 +1087,7 @@ mod tests {
         let water_chunk = Chunk::generate(0, 0);
         for z in 0..CHUNK_SIZE {
             for x in 0..CHUNK_SIZE {
-                for y in 1..CHUNK_HEIGHT {
+                for y in CHUNK_MIN_Y..CHUNK_MAX_Y {
                     if water_chunk.get_block(x, y, z) == BlockType::Water
                         && water_chunk.get_block(x, y - 1, z) != BlockType::Water
                     {
@@ -893,30 +1159,44 @@ mod tests {
                 for z in 0..CHUNK_SIZE {
                     for x in 0..CHUNK_SIZE {
                         // Верхний блок берёзового ствола в колонке.
-                        let Some(mut y) = (1..CHUNK_HEIGHT as i32)
+                        let Some(mut y) = (CHUNK_MIN_Y..CHUNK_MAX_Y)
                             .rev()
-                            .find(|&y| chunk.get_block(x, y as usize, z) == BlockType::BirchLog)
+                            .find(|&y| chunk.get_block(x, y, z) == BlockType::BirchLog)
                         else {
                             continue;
                         };
                         birch_logs += 1;
+                        // Верхушка ствола — до обхода вниз.
+                        let top = y;
                         // Убеждаемся, что это ствол берёзы: листва над ним —
                         // именно берёзовая, а не дубовая и не с яблоками.
-                        while y > 0 && chunk.get_block(x, y as usize, z) == BlockType::BirchLog {
+                        while y > CHUNK_MIN_Y && chunk.get_block(x, y, z) == BlockType::BirchLog {
                             y -= 1;
                         }
-                        // Над стволом и в кроне должны быть берёзовые листья.
+                        // В кроне вокруг верхушки ствола должны быть
+                        // берёзовые листья. Крона соседнего дуба может
+                        // заходить в этот же столбец, поэтому смотрим
+                        // область 5×5 вокруг ствола.
                         let mut has_birch_leaves = false;
-                        for ly in (y as usize + 1)..CHUNK_HEIGHT {
-                            let b = chunk.get_block(x, ly, z);
-                            if b == BlockType::BirchLeaves || b.is_birch_apple_leaves() {
-                                has_birch_leaves = true;
-                            }
-                            if b == BlockType::Leaves || b.is_oak_apple_leaves() {
-                                assert!(!has_birch_leaves, "дубовые листья в кроне берёзы");
-                            }
-                            if b.is_birch_apple_leaves() {
-                                birch_apples += 1;
+                        for ly in (top - 2).max(CHUNK_MIN_Y)..=(top + 2).min(CHUNK_MAX_Y - 1) {
+                            for dz in -2i32..=2 {
+                                for dx in -2i32..=2 {
+                                    let (lx, lz) = (x as i32 + dx, z as i32 + dz);
+                                    if lx < 0
+                                        || lz < 0
+                                        || lx >= CHUNK_SIZE as i32
+                                        || lz >= CHUNK_SIZE as i32
+                                    {
+                                        continue;
+                                    }
+                                    let b = chunk.get_block(lx as usize, ly, lz as usize);
+                                    if b == BlockType::BirchLeaves || b.is_birch_apple_leaves() {
+                                        has_birch_leaves = true;
+                                    }
+                                    if b.is_birch_apple_leaves() {
+                                        birch_apples += 1;
+                                    }
+                                }
                             }
                         }
                         assert!(has_birch_leaves, "у берёзы нет берёзовых листьев");
@@ -946,7 +1226,7 @@ mod tests {
                         if biome_of(&col) != Biome::BirchForest {
                             continue;
                         }
-                        for y in 1..CHUNK_HEIGHT {
+                        for y in CHUNK_MIN_Y..CHUNK_MAX_Y {
                             if chunk.get_block(x, y, z) == BlockType::OakLog {
                                 cold_has_oak = true;
                             }
@@ -971,7 +1251,7 @@ mod tests {
                         let wx = cx * CHUNK_SIZE as i32 + x as i32;
                         let wz = cz * CHUNK_SIZE as i32 + z as i32;
                         let biome = biome_of(&WORLD_NOISE.column_info(wx, wz));
-                        for y in 1..CHUNK_HEIGHT {
+                        for y in CHUNK_MIN_Y..CHUNK_MAX_Y {
                             match chunk.get_block(x, y, z) {
                                 BlockType::SpruceLog => {
                                     spruce_logs += 1;
@@ -1028,17 +1308,21 @@ mod tests {
             non_birch_weight < 0.1,
             "вне берёзового биома оттенок должен вернуться к обычному"
         );
-        // Соседние клетки не должны резко прыгать по цвету.
+        // Соседние клетки не должны резко прыгать по цвету. Сравниваем в
+        // sRGB-пространстве (как цвет на экране): оттенок хранится в
+        // линейном виде и возводится в степень 2.2.
         let mut max_step = 0.0f32;
         for wz in -64..=64 {
             for wx in -64..=64 {
-                let a = grass_tint_at(wx as f32, wz as f32);
-                let b = grass_tint_at(wx as f32 + 1.0, wz as f32);
+                let a = grass_tint_at(wx as f32, wz as f32).map(|c| c.powf(1.0 / 2.2));
+                let b = grass_tint_at(wx as f32 + 1.0, wz as f32).map(|c| c.powf(1.0 / 2.2));
                 let step = (a[0] - b[0]).abs() + (a[1] - b[1]).abs() + (a[2] - b[2]).abs();
                 max_step = max_step.max(step);
             }
         }
-        assert!(max_step < 0.06, "цвет травы меняется рывком: {max_step}");
+        // Переход плавный: около 5–7% на канал на блок (сумма по трём
+        // каналам до 0.22), без резкой границы по клеткам.
+        assert!(max_step < 0.22, "цвет травы меняется рывком: {max_step}");
     }
 
     #[test]
@@ -1052,5 +1336,66 @@ mod tests {
             assert!(Chunk::is_solid_world(wx, bed, wz));
             assert!(!Chunk::is_solid_world(wx, surface, wz));
         }
+    }
+
+    #[test]
+    fn flat_world_has_grass_dirt_stone_and_bedrock_layers() {
+        let chunk = Chunk::generate_kind(0, 0, WorldType::Flat);
+        for x in [0usize, 7, 15] {
+            for z in [0usize, 9, 15] {
+                assert_eq!(chunk.get_block(x, FLAT_GRASS_Y, z), BlockType::Grass);
+                assert_eq!(chunk.get_block(x, FLAT_GRASS_Y + 1, z), BlockType::Air);
+                for wy in FLAT_DIRT_MIN_Y..FLAT_GRASS_Y {
+                    assert_eq!(chunk.get_block(x, wy, z), BlockType::Dirt, "земля на {wy}");
+                }
+                for wy in [FLAT_STONE_MIN_Y, -30, 0, FLAT_DIRT_MIN_Y - 1] {
+                    assert_eq!(
+                        chunk.get_block(x, wy, z),
+                        BlockType::Stone,
+                        "камень на {wy}"
+                    );
+                }
+                assert_eq!(chunk.get_block(x, BEDROCK_TOP_Y, z), BlockType::Bedrock);
+                assert_eq!(chunk.get_block(x, CHUNK_MIN_Y, z), BlockType::Bedrock);
+            }
+        }
+        assert_eq!(
+            Chunk::generated_block_kind(5, FLAT_GRASS_Y, 5, WorldType::Flat),
+            BlockType::Grass
+        );
+        assert_eq!(
+            Chunk::terrain_height_kind(5, 5, WorldType::Flat),
+            FLAT_GRASS_Y
+        );
+        assert!(Chunk::is_solid_world_kind(
+            0,
+            FLAT_GRASS_Y,
+            0,
+            WorldType::Flat
+        ));
+        assert!(!Chunk::is_solid_world_kind(
+            0,
+            FLAT_GRASS_Y + 1,
+            0,
+            WorldType::Flat
+        ));
+    }
+
+    #[test]
+    fn natural_world_bedrock_lies_below_minus_60() {
+        let chunk = Chunk::generate_kind(0, 0, WorldType::Natural);
+        for x in 0..CHUNK_SIZE {
+            for z in 0..CHUNK_SIZE {
+                assert_eq!(chunk.get_block(x, BEDROCK_TOP_Y, z), BlockType::Bedrock);
+                assert_eq!(chunk.get_block(x, CHUNK_MIN_Y, z), BlockType::Bedrock);
+                // Самый низкий блок перед бедроком — ровно -60.
+                assert_ne!(chunk.get_block(x, MIN_SURFACE_Y, z), BlockType::Air);
+                assert_ne!(chunk.get_block(x, MIN_SURFACE_Y, z), BlockType::Bedrock);
+            }
+        }
+        assert_eq!(
+            Chunk::generated_block_kind(0, BEDROCK_TOP_Y, 0, WorldType::Natural),
+            BlockType::Bedrock
+        );
     }
 }

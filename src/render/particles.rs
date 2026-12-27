@@ -227,6 +227,48 @@ impl ParticleSystem {
         });
     }
 
+    /// Крошки еды у рта во время поедания (как в Minecraft): 5 мелких
+    /// частиц из текстуры еды летят немного вперёд и вниз.
+    pub fn spawn_eat_crumbs(&mut self, block: BlockType, pos: Vec3, forward: Vec3, seed: u32) {
+        if block == BlockType::Air {
+            return;
+        }
+        let mut rng = seed | 1;
+        let dir = forward.normalize_or_zero();
+        for _ in 0..5 {
+            if self.particles.len() >= MAX_PARTICLES {
+                self.particles.swap_remove(0);
+            }
+            let (tex_layer, uv_rect) = Self::sample_particle_uv(block, &mut rng);
+            let vel = Vec3::new(
+                dir.x * 1.1 + (Self::next_rand(&mut rng) - 0.5) * 0.6,
+                0.35 + Self::next_rand(&mut rng) * 0.7,
+                dir.z * 1.1 + (Self::next_rand(&mut rng) - 0.5) * 0.6,
+            );
+            let off = Vec3::new(
+                (Self::next_rand(&mut rng) - 0.5) * 0.12,
+                (Self::next_rand(&mut rng) - 0.5) * 0.10,
+                (Self::next_rand(&mut rng) - 0.5) * 0.12,
+            );
+            self.particles.push(BlockParticle {
+                pos: pos + off,
+                vel,
+                size: 0.028 + Self::next_rand(&mut rng) * 0.022,
+                age: 0.0,
+                lifetime: 0.30 + Self::next_rand(&mut rng) * 0.25,
+                tex_layer,
+                uv_rect,
+                glow: false,
+            });
+        }
+    }
+
+    /// Убирает все частицы (например, когда частицы выключены в настройках).
+    pub fn clear(&mut self) {
+        self.particles.clear();
+        self.num_indices = 0;
+    }
+
     pub fn update(&mut self, queue: &wgpu::Queue, dt: f32, world: &World) {
         if self.particles.is_empty() {
             self.num_indices = 0;

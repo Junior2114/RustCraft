@@ -23,6 +23,9 @@ pub struct InventoryUiResult {
     pub portrait: Option<(egui::Rect, f32, f32)>,
     /// Игрок нажал кнопку «X».
     pub close_clicked: bool,
+    /// Прямоугольник всплывающей подсказки с названием предмета:
+    /// 3D-портрет Стива не должен рисоваться поверх неё.
+    pub tooltip_rect: Option<egui::Rect>,
 }
 
 pub fn draw_inventory(
@@ -30,8 +33,8 @@ pub fn draw_inventory(
     inventory: &mut Inventory,
     mode: GameMode,
     is_crafting_table: bool,
-    open_furnace: Option<&mut FurnaceState>,
-    open_chest: Option<&mut ChestView>,
+    mut open_furnace: Option<&mut FurnaceState>,
+    mut open_chest: Option<&mut ChestView>,
     icons: &BlockIcons,
 ) -> InventoryUiResult {
     let screen_rect = ui.ctx().content_rect();
@@ -56,6 +59,7 @@ pub fn draw_inventory(
                 SlotTarget::Inv(idx) => inv.handle_right_click(idx),
                 SlotTarget::Craft(idx) => inv.handle_craft_slot_click(idx, true),
                 SlotTarget::Armor(idx) => inv.handle_armor_slot_click(idx, false),
+                SlotTarget::Lantern => inv.handle_lantern_slot_click(false),
             }
             return;
         }
@@ -64,11 +68,16 @@ pub fn draw_inventory(
                 inv.handle_armor_slot_click(idx, input.shift_held);
                 return;
             }
+            if let SlotTarget::Lantern = target {
+                inv.handle_lantern_slot_click(input.shift_held);
+                return;
+            }
             if input.shift_held || inv.cursor_item.is_none() {
                 match target {
                     SlotTarget::Inv(idx) => inv.handle_left_click(idx, input.shift_held),
                     SlotTarget::Craft(idx) => inv.handle_craft_slot_click(idx, false),
                     SlotTarget::Armor(idx) => inv.handle_armor_slot_click(idx, input.shift_held),
+                    SlotTarget::Lantern => inv.handle_lantern_slot_click(input.shift_held),
                 }
                 return;
             }
@@ -77,6 +86,7 @@ pub fn draw_inventory(
                     SlotTarget::Inv(i) => inv.slots[i],
                     SlotTarget::Craft(i) => inv.craft_grid[i],
                     SlotTarget::Armor(i) => inv.armor_slots[i],
+                    SlotTarget::Lantern => inv.lantern_slot,
                 };
                 if existing
                     .map(|s| s.block == c.block && s.count < c.block.max_stack_size())
@@ -88,6 +98,7 @@ pub fn draw_inventory(
                         SlotTarget::Inv(idx) => inv.handle_left_click(idx, false),
                         SlotTarget::Craft(idx) => inv.handle_craft_slot_click(idx, false),
                         SlotTarget::Armor(idx) => inv.handle_armor_slot_click(idx, false),
+                        SlotTarget::Lantern => inv.handle_lantern_slot_click(false),
                     }
                 }
             }
@@ -108,6 +119,7 @@ pub fn draw_inventory(
     let mut hovered_stack: Option<ItemStack> = None;
     let mut portrait_out: Option<(egui::Rect, f32, f32)> = None;
     let mut close_clicked = false;
+    let mut tooltip_rect_out: Option<egui::Rect> = None;
     let is_creative_menu = mode == GameMode::Creative
         && !is_crafting_table
         && open_furnace.is_none()
@@ -119,13 +131,12 @@ pub fn draw_inventory(
         .show(ui.ctx(), |ui| {
             let slot_size = 52.0;
             let pad = 18.0;
-            // Слоты брони показываем в обычном инвентаре выживания.
-            let show_armor = mode == GameMode::Survival
-                && !is_crafting_table
-                && open_furnace.is_none()
-                && open_chest.is_none();
-            let (mut win_w, win_h) = if is_creative_menu {
-                (slot_size * 9.0 + pad * 2.0 + 16.0 + 136.0, 428.0)
+            let (win_w, win_h) = if is_creative_menu {
+                // Справа от сетки — колонка слотов брони, затем портрет Стива.
+                (
+                    slot_size * 9.0 + pad * 2.0 + 8.0 + slot_size + 10.0 + 136.0 + 8.0,
+                    428.0,
+                )
             } else if open_furnace.is_some() {
                 (slot_size * 9.0 + pad * 2.0, 526.0)
             } else if let Some(chest) = open_chest.as_ref() {
@@ -134,12 +145,8 @@ pub fn draw_inventory(
                 let extra_rows = chest.rows.saturating_sub(3) as f32;
                 (slot_size * 9.0 + pad * 2.0, 486.0 + extra_rows * slot_size)
             } else {
-                (slot_size * 9.0 + pad * 2.0, 494.0)
+                (slot_size * 9.0 + pad * 2.0, 540.0)
             };
-            if show_armor {
-                // Справа от инвентаря — колонка из четырёх слотов брони.
-                win_w += slot_size + 12.0;
-            }
 
             let (win_rect, _) =
                 ui.allocate_exact_size(egui::vec2(win_w, win_h), egui::Sense::click_and_drag());
@@ -173,7 +180,7 @@ pub fn draw_inventory(
             // Кнопка закрытия живёт в том же слое, что и панель: так она
             // надёжно получает касания и на телефоне, и мышью.
             let close_rect = egui::Rect::from_min_size(
-                egui::pos2(win_rect.right() - 40.0, win_rect.top() + 8.0),
+                egui::pos2(win_rect.right() - pad - 30.0, win_rect.top() + 16.0),
                 egui::vec2(30.0, 30.0),
             );
             let close_hovered = input
@@ -224,7 +231,7 @@ pub fn draw_inventory(
             let left_pad = win_rect.left() + pad;
             let top_pad = win_rect.top() + pad;
 
-            let inv_top = if let Some(chest) = open_chest {
+            let inv_top = if let Some(chest) = open_chest.as_deref_mut() {
                 draw_chest_panel(
                     ui,
                     inventory,
@@ -236,7 +243,7 @@ pub fn draw_inventory(
                     slot_size,
                     &mut hovered_stack,
                 )
-            } else if let Some(furnace) = open_furnace {
+            } else if let Some(furnace) = open_furnace.as_deref_mut() {
                 draw_furnace_panel(
                     ui,
                     inventory,
@@ -277,7 +284,7 @@ pub fn draw_inventory(
             };
 
             ui.painter().text(
-                egui::pos2(left_pad, inv_top - 22.0),
+                egui::pos2(left_pad, inv_top - 24.0),
                 egui::Align2::LEFT_TOP,
                 "Инвентарь",
                 egui::FontId::proportional(17.0),
@@ -299,29 +306,22 @@ pub fn draw_inventory(
                     if hov {
                         hovered_stack = stack;
                     }
-                    handle_slot(inventory, SlotTarget::Inv(slot_idx), hov);
-                }
-            }
-
-            if show_armor {
-                let armor_x = left_pad + slot_size * 9.0 + 12.0;
-                ui.painter().text(
-                    egui::pos2(armor_x, inv_top - 22.0),
-                    egui::Align2::LEFT_TOP,
-                    "Броня",
-                    egui::FontId::proportional(15.0),
-                    egui::Color32::from_rgb(64, 64, 64),
-                );
-                for armor_idx in 0..4 {
-                    let s_min = egui::pos2(armor_x, inv_top + armor_idx as f32 * slot_size);
-                    let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
-                    let stack = inventory.armor_slots[armor_idx];
-                    let hov =
-                        draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
-                    if hov {
-                        hovered_stack = stack;
+                    // Shift+ЛКМ по слоту инвентаря переносит стак в открытый
+                    // сундук или печь, как в Minecraft.
+                    let shift_to_container = hov
+                        && input.primary_pressed
+                        && input.shift_held
+                        && inventory.cursor_item.is_none()
+                        && (open_chest.is_some() || open_furnace.is_some());
+                    if shift_to_container {
+                        if let Some(chest) = open_chest.as_deref_mut() {
+                            chest.insert_from_inventory(inventory, slot_idx);
+                        } else if let Some(furnace) = open_furnace.as_deref_mut() {
+                            furnace.insert_from_inventory(inventory, slot_idx);
+                        }
+                    } else {
+                        handle_slot(inventory, SlotTarget::Inv(slot_idx), hov);
                     }
-                    handle_slot(inventory, SlotTarget::Armor(armor_idx), hov);
                 }
             }
 
@@ -350,7 +350,7 @@ pub fn draw_inventory(
     if let (Some(cursor_stack), Some(pos)) = (inventory.cursor_item, input.pointer_pos) {
         draw_cursor_item(ui, cursor_stack, pos, icons);
     } else if let (Some(stack), Some(pos)) = (hovered_stack, input.pointer_pos) {
-        egui::Area::new(egui::Id::unique("item_tooltip"))
+        let tooltip_response = egui::Area::new(egui::Id::unique("item_tooltip"))
             .fixed_pos(pos + egui::vec2(16.0, -20.0))
             .order(egui::Order::Tooltip)
             .interactable(false)
@@ -384,10 +384,12 @@ pub fn draw_inventory(
                         }
                     });
             });
+        tooltip_rect_out = Some(tooltip_response.response.rect);
     }
 
     InventoryUiResult {
         portrait: portrait_out,
         close_clicked,
+        tooltip_rect: tooltip_rect_out,
     }
 }

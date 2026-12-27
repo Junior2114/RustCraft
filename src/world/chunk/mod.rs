@@ -2,10 +2,99 @@ mod generate;
 mod mesher;
 
 use crate::{block::BlockType, cube::Vertex};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const CHUNK_SIZE: usize = 16;
-pub const CHUNK_HEIGHT: usize = 128;
+/// Нижняя граница мира по Y (включительно).
+pub const CHUNK_MIN_Y: i32 = -64;
+/// Верхняя граница мира по Y (не включительно).
+pub const CHUNK_MAX_Y: i32 = 128;
+/// Высота колонки чанка: блоки от -64 до 127.
+pub const CHUNK_HEIGHT: usize = (CHUNK_MAX_Y - CHUNK_MIN_Y) as usize;
 pub const CHUNK_VOLUME: usize = CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE;
+/// Самая низкая высота перед бедроком: -60. Ниже лежит бедрок.
+pub const MIN_SURFACE_Y: i32 = -60;
+/// Верхний слой бедрока: -61 (и ниже до дна мира — тоже бедрок).
+pub const BEDROCK_TOP_Y: i32 = -61;
+/// Верхний слой плоского мира (блоки травы).
+pub const FLAT_GRASS_Y: i32 = 28;
+/// Слои земли плоского мира.
+pub const FLAT_DIRT_MIN_Y: i32 = 24;
+/// Нижний слой камня плоского мира (вплотную над бедроком).
+pub const FLAT_STONE_MIN_Y: i32 = MIN_SURFACE_Y;
+
+/// Попадает ли мировая высота в пределы мира.
+#[inline]
+pub const fn y_in_range(wy: i32) -> bool {
+    wy >= CHUNK_MIN_Y && wy < CHUNK_MAX_Y
+}
+
+/// Мировая высота → индекс в массиве блоков чанка (0..CHUNK_HEIGHT).
+#[inline]
+pub(crate) const fn y_index(wy: i32) -> usize {
+    (wy - CHUNK_MIN_Y) as usize
+}
+
+/// Мировой Y по индексу в массиве блоков чанка.
+#[inline]
+pub(crate) const fn y_from_index(sy: usize) -> i32 {
+    sy as i32 + CHUNK_MIN_Y
+}
+
+/// Тип генерации мира: обычный или плоский.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum WorldType {
+    #[default]
+    Natural,
+    Flat,
+}
+
+impl WorldType {
+    /// Ключ для файла меты мира.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Natural => "natural",
+            Self::Flat => "flat",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Option<Self> {
+        match s.trim() {
+            "natural" => Some(Self::Natural),
+            "flat" => Some(Self::Flat),
+            _ => None,
+        }
+    }
+
+    /// Название типа мира для меню.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Natural => "Обычный",
+            Self::Flat => "Плоский",
+        }
+    }
+}
+
+static WORLD_TYPE: AtomicU8 = AtomicU8::new(0);
+
+/// Тип активного мира. Используется генератором для новых чанков.
+pub fn set_world_type(kind: WorldType) {
+    WORLD_TYPE.store(
+        match kind {
+            WorldType::Natural => 0,
+            WorldType::Flat => 1,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+pub fn world_type() -> WorldType {
+    if WORLD_TYPE.load(Ordering::Relaxed) == 1 {
+        WorldType::Flat
+    } else {
+        WorldType::Natural
+    }
+}
 
 /// Мировые координаты XZ → координаты чанка, в котором они лежат.
 ///
@@ -44,52 +133,54 @@ pub struct ChunkMeshes {
 #[derive(Clone)]
 pub struct Chunk {
     pub(super) blocks: Vec<BlockType>,
+    /// Минимальная высота занятого блока (индекс в массиве блоков).
     pub(super) min_surface_y: usize,
+    /// Верхняя граница занятых блоков: индекс + 1 в массиве блоков.
     pub(super) max_surface_y: usize,
     pub solid_count: u32,
 }
 
 impl Chunk {
+    /// Индекс блока в массиве по локальным X/Z и индексу высоты `sy`.
     #[inline(always)]
-    pub(super) const fn index(x: usize, y: usize, z: usize) -> usize {
-        (y << 8) | (z << 4) | x
+    pub(super) const fn index(x: usize, sy: usize, z: usize) -> usize {
+        (sy << 8) | (z << 4) | x
     }
 
+    /// Твёрдый ли блок для коллизии. `y` — мировая высота.
     #[inline(always)]
     pub fn is_solid_local(&self, x: i32, y: i32, z: i32) -> bool {
-        if (x as u32) >= CHUNK_SIZE as u32
-            || (y as u32) >= CHUNK_HEIGHT as u32
-            || (z as u32) >= CHUNK_SIZE as u32
-        {
+        if (x as u32) >= CHUNK_SIZE as u32 || !y_in_range(y) || (z as u32) >= CHUNK_SIZE as u32 {
             return false;
         }
-        self.blocks[Self::index(x as usize, y as usize, z as usize)].is_collision_solid()
+        self.blocks[Self::index(x as usize, y_index(y), z as usize)].is_collision_solid()
     }
 
+    /// Непрозрачный ли блок (скрывает соседние грани). `y` — мировая высота.
     #[inline(always)]
     pub fn is_opaque_local(&self, x: i32, y: i32, z: i32) -> bool {
-        if (x as u32) >= CHUNK_SIZE as u32
-            || (y as u32) >= CHUNK_HEIGHT as u32
-            || (z as u32) >= CHUNK_SIZE as u32
-        {
+        if (x as u32) >= CHUNK_SIZE as u32 || !y_in_range(y) || (z as u32) >= CHUNK_SIZE as u32 {
             return false;
         }
-        self.blocks[Self::index(x as usize, y as usize, z as usize)].is_opaque()
+        self.blocks[Self::index(x as usize, y_index(y), z as usize)].is_opaque()
     }
 
+    /// Блок по локальным X/Z и мировой высоте `y`.
     #[inline(always)]
-    pub fn get_block(&self, x: usize, y: usize, z: usize) -> BlockType {
-        if x >= CHUNK_SIZE || y >= CHUNK_HEIGHT || z >= CHUNK_SIZE {
+    pub fn get_block(&self, x: usize, y: i32, z: usize) -> BlockType {
+        if x >= CHUNK_SIZE || z >= CHUNK_SIZE || !y_in_range(y) {
             return BlockType::Air;
         }
-        self.blocks[Self::index(x, y, z)]
+        self.blocks[Self::index(x, y_index(y), z)]
     }
 
-    pub fn set_block(&mut self, x: usize, y: usize, z: usize, block: BlockType) -> bool {
-        if x >= CHUNK_SIZE || y >= CHUNK_HEIGHT || z >= CHUNK_SIZE {
+    /// Ставит блок по локальным X/Z и мировой высоте `y`.
+    pub fn set_block(&mut self, x: usize, y: i32, z: usize, block: BlockType) -> bool {
+        if x >= CHUNK_SIZE || z >= CHUNK_SIZE || !y_in_range(y) {
             return false;
         }
-        let idx = Self::index(x, y, z);
+        let sy = y_index(y);
+        let idx = Self::index(x, sy, z);
         let old = self.blocks[idx];
         if old == block {
             return false;
@@ -99,13 +190,13 @@ impl Chunk {
 
         if old == BlockType::Air && block != BlockType::Air {
             self.solid_count += 1;
-            if y + 1 > self.max_surface_y {
-                self.max_surface_y = y + 1;
+            if sy + 1 > self.max_surface_y {
+                self.max_surface_y = sy + 1;
             }
         } else if old != BlockType::Air && block == BlockType::Air {
             self.solid_count = self.solid_count.saturating_sub(1);
-            if y < self.min_surface_y {
-                self.min_surface_y = y;
+            if sy < self.min_surface_y {
+                self.min_surface_y = sy;
             }
         }
 

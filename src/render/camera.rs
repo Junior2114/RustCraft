@@ -288,10 +288,12 @@ mod tests {
     fn camera_uniform_matches_wgsl_alignment() {
         assert_eq!(std::mem::size_of::<CameraUniform>() % 16, 0);
         let (layers, count) = *emissive_uniform_data();
-        assert_eq!(count as usize, 3);
+        assert_eq!(count as usize, 4);
         assert_eq!(layers[0][0] as u32, TextureId::FurnaceFrontOn.layer());
         assert_eq!(layers[1][0] as u32, TextureId::Torch.layer());
         assert_eq!(layers[1][2], 1.0);
         assert_eq!(layers[2][0] as u32, TextureId::TorchFlame.layer());
+        assert_eq!(layers[3][0] as u32, TextureId::Lantern.layer());
+        assert_eq!(layers[3][2], 1.0);
     }
 }

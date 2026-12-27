@@ -1,6 +1,7 @@
 use super::GameState;
 use crate::{
     audio::{Material, SoundEvent},
+    block::BlockType,
     first_person_hand::HandUpdateParams,
     player::{CameraPerspective, GameMode, FALL_BIG_SOUND_DISTANCE, FALL_SOUND_MIN_DISTANCE},
 };
@@ -39,6 +40,61 @@ fn collect_ticks(accumulator: &mut f32, dt: f32) -> u32 {
 }
 
 impl GameState {
+    /// Прервать поедание (отпущена ПКМ, открыт экран, сменён предмет).
+    pub fn stop_eating(&mut self) {
+        self.player.stop_eating();
+        self.eating_block = None;
+        self.eat_sound_timer = 0.0;
+        self.eat_crumb_timer = 0.0;
+    }
+
+    /// Удержание ПКМ на еде: анимация, звук, крошки и применение еды
+    /// через `EAT_USE_SECONDS`, как в Minecraft.
+    fn update_eating(&mut self, dt: f32) {
+        if !self.player.eating {
+            self.eating_block = None;
+            return;
+        }
+        let Some(block) = self.eating_block else {
+            self.stop_eating();
+            return;
+        };
+        let Some(food) = block.food_info() else {
+            self.stop_eating();
+            return;
+        };
+        if self.game_mode != GameMode::Survival
+            || self.hotbar.active_block(self.game_mode) != Some(block)
+            || !self.player.can_eat(food)
+        {
+            self.stop_eating();
+            return;
+        }
+
+        self.eat_sound_timer -= dt;
+        if self.eat_sound_timer <= 0.0 {
+            self.eat_sound_timer += 0.2;
+            self.audio.play(SoundEvent::Eat);
+        }
+        self.eat_crumb_timer -= dt;
+        if self.eat_crumb_timer <= 0.0 {
+            self.eat_crumb_timer += 0.2;
+            let fwd = self.player.camera.forward();
+            let right = fwd.cross(Vec3::Y).normalize_or_zero();
+            let mouth = self.player.eye_position() + fwd * 0.32 - Vec3::Y * 0.12 + right * 0.04;
+            let seed = (self.elapsed_time * 7919.0) as u32 ^ self.tick_counter;
+            self.particles.spawn_eat_crumbs(block, mouth, fwd, seed);
+        }
+
+        if self.player.advance_eating(dt) {
+            if self.player.eat(food) {
+                self.audio.play(SoundEvent::Eat);
+                self.hotbar.consume_selected(self.game_mode);
+            }
+            self.stop_eating();
+        }
+    }
+
     /// Один тик мира: вода/песок каждые 5 тиков, трава каждые 8.
     fn world_tick(&mut self) {
         self.tick_counter = self.tick_counter.wrapping_add(1);
@@ -66,7 +122,9 @@ impl GameState {
         let simulated_dt = ticks as f32 * TICK_SECONDS;
         // Время суток и анимационные таймеры остаются плавными по кадровому dt.
         self.elapsed_time += dt;
-        self.time_of_day = (self.time_of_day + dt / DAY_LENGTH_SECONDS) % 1.0;
+        if self.settings.day_night_cycle {
+            self.time_of_day = (self.time_of_day + dt / DAY_LENGTH_SECONDS) % 1.0;
+        }
 
         // Крышка открытого сундука плавно поднимается/опускается.
         let chest_target = if self.open_chest.is_some() { 1.0 } else { 0.0 };
@@ -80,6 +138,7 @@ impl GameState {
         }
 
         self.hotbar.update_timer(dt);
+        self.chat.tick(dt);
         self.player.armor_points = self.hotbar.total_armor_points();
         let health_before = self.player.health;
         self.player.update(
@@ -102,6 +161,7 @@ impl GameState {
         if self.player.health < health_before {
             self.audio.play(SoundEvent::Hurt);
         }
+        self.update_eating(dt);
         self.world
             .update(device, self.player.position, self.settings.render_distance);
 
@@ -175,14 +235,29 @@ impl GameState {
             }
         }
         self.spawn_torch_embers(dt);
-        self.particles.update(queue, dt, &self.world);
+        if self.settings.particles_enabled {
+            self.particles.update(queue, dt, &self.world);
+        } else {
+            self.particles.clear();
+        }
 
         if self.player.perspective != CameraPerspective::FirstPerson {
-            self.steve_model.update(queue, &self.player);
+            self.steve_model.update(
+                queue,
+                &self.player,
+                self.hotbar.armor_mask(),
+                self.player.eat_pose_weight(),
+                self.hotbar.has_lantern(),
+            );
         }
 
         if self.player.perspective == CameraPerspective::FirstPerson {
-            let held_block = self.hotbar.active_block(self.game_mode);
+            // Фонарь в слоте фонаря занимает правую руку и светит.
+            let held_block = if self.hotbar.has_lantern() {
+                Some(BlockType::Lantern)
+            } else {
+                self.hotbar.active_block(self.game_mode)
+            };
             self.hand_model.update(
                 queue,
                 &self.assets,
@@ -192,7 +267,8 @@ impl GameState {
                     walk_phase: self.player.walk_phase,
                     limb_swing: self.player.limb_swing,
                     punch_progress: self.player.punch_timer,
-                    eat_timer: self.player.eat_timer,
+                    eating: self.player.eating,
+                    eat_elapsed: self.player.eat_elapsed,
                     hand_sway: self.player.hand_away,
                     held_block,
                 },

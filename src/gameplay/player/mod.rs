@@ -14,8 +14,11 @@ pub(super) const WALK_SPEED: f32 = 4.317;
 pub(super) const SPRINT_SPEED: f32 = 5.612;
 pub(super) const SNEAK_SPEED: f32 = 1.31;
 
-pub(super) const GRAVITY: f32 = 28.0;
-pub(super) const JUMP_SPEED: f32 = 8.4;
+/// Гравитация в блоках/с², как в Minecraft (0.08 блока за тик² × 400).
+pub(super) const GRAVITY: f32 = 32.0;
+/// Начальная скорость прыжка: с гравитацией 32 даёт ванильную высоту
+/// прыжка около 1.25 блока (sqrt(2 * 32 * 1.25) ≈ 8.94).
+pub(super) const JUMP_SPEED: f32 = 8.95;
 
 pub const DEFAULT_MAX_HEALTH: u8 = 20;
 pub const DEFAULT_MAX_HUNGER: u8 = 20;
@@ -27,6 +30,9 @@ const STARVATION_DAMAGE_SECONDS: f32 = 4.0;
 const REGEN_SECONDS: f32 = 4.0;
 const REGEN_MIN_HUNGER: u8 = 18;
 const EAT_ANIMATION_SECONDS: f32 = 0.65;
+/// Сколько секунд нужно удерживать ПКМ, чтобы съесть предмет (32 тика,
+/// как в Minecraft).
+pub const EAT_USE_SECONDS: f32 = 1.6;
 const HURT_INVULNERABILITY_SECONDS: f32 = 0.5;
 /// Минимальное падение, при котором слышен звук приземления.
 pub const FALL_SOUND_MIN_DISTANCE: f32 = 1.5;
@@ -75,6 +81,12 @@ pub struct Player {
     pub starvation_timer: f32,
     /// Остаток анимации поедания; рука в кадре использует это значение.
     pub eat_timer: f32,
+    /// Игрок сейчас ест (удерживает ПКМ на еде).
+    pub eating: bool,
+    /// Сколько секунд длится текущее поедание.
+    pub eat_elapsed: f32,
+    /// Прогресс поедания 0..1.
+    pub eat_progress: f32,
     pub camera: Camera,
     pub perspective: CameraPerspective,
     pub body_yaw: f32,
@@ -128,6 +140,9 @@ impl Player {
             hunger_timer: 0.0,
             starvation_timer: 0.0,
             eat_timer: 0.0,
+            eating: false,
+            eat_elapsed: 0.0,
+            eat_progress: 0.0,
             camera,
             perspective: CameraPerspective::FirstPerson,
             body_yaw: -45.0_f32.to_radians(),
@@ -173,20 +188,42 @@ impl Player {
         game_mode == GameMode::Survival && self.health == 0
     }
 
+    /// Урон, который проходит через броню (в Minecraft это падение
+    /// и голод).
+    pub fn damage_ignoring_armor(&mut self, amount: u8, game_mode: GameMode) -> bool {
+        // Падение и голод не делят окно неуязвимости с обычными ударами.
+        self.apply_damage(amount, game_mode, false, true)
+    }
+
     /// Наносит урон в режиме Выживания с учётом окна неуязвимости (0.5 сек)
-    /// и брони (каждое очко брони поглощает 1 урон, минимум 1 урон проходит).
-    /// Возвращает `true`, если урон был фактически нанесён.
+    /// и брони. Возвращает `true`, если урон был фактически нанесён.
     pub fn damage(&mut self, amount: u8, game_mode: GameMode) -> bool {
+        self.apply_damage(amount, game_mode, true, false)
+    }
+
+    fn apply_damage(
+        &mut self,
+        amount: u8,
+        game_mode: GameMode,
+        use_armor: bool,
+        bypass_cooldown: bool,
+    ) -> bool {
         if game_mode != GameMode::Survival
             || amount == 0
             || self.health == 0
-            || self.hurt_timer > 0.0
+            || (!bypass_cooldown && self.hurt_timer > 0.0)
         {
             return false;
         }
-        // Броня поглощает часть урона, но минимум 1 всегда проходит.
-        let absorbed = amount.min(self.armor_points);
-        let actual = amount.saturating_sub(absorbed).max(1);
+        // Формула Minecraft: каждое очко брони снижает урон на 4%
+        // (20 очков — это максимум 80%), но урон не меньше 1.
+        let actual = if use_armor {
+            let points = self.armor_points.min(20) as f32;
+            let reduced = ((amount as f32) * (1.0 - points / 25.0)).round();
+            (reduced as u8).max(1)
+        } else {
+            amount
+        };
         self.health = self.health.saturating_sub(actual);
         self.hurt_timer = HURT_INVULNERABILITY_SECONDS;
         // Крен камеры чередуется влево/вправо, как при разных ударах.
@@ -244,6 +281,48 @@ impl Player {
         true
     }
 
+    /// Начать есть предмет (ПКМ по еде). Еда применится только после
+    /// `EAT_USE_SECONDS` удержания. Возвращает `false`, если есть нечего.
+    pub fn start_eating(&mut self, food: FoodInfo) -> bool {
+        if !self.can_eat(food) {
+            return false;
+        }
+        if !self.eating {
+            self.eating = true;
+            self.eat_elapsed = 0.0;
+            self.eat_progress = 0.0;
+        }
+        true
+    }
+
+    /// Прервать поедание (отпущена ПКМ, сменился предмет и т.п.).
+    pub fn stop_eating(&mut self) {
+        self.eating = false;
+        self.eat_elapsed = 0.0;
+        self.eat_progress = 0.0;
+    }
+
+    /// Продвинуть поедание на `dt`. Возвращает `true`, когда предмет съеден
+    /// (прогресс дошёл до 1). Само восстановление голода делает вызывающий.
+    pub fn advance_eating(&mut self, dt: f32) -> bool {
+        if !self.eating {
+            return false;
+        }
+        self.eat_elapsed += dt.max(0.0);
+        self.eat_progress = (self.eat_elapsed / EAT_USE_SECONDS).min(1.0);
+        self.eat_progress >= 1.0
+    }
+
+    /// Вес позы поедания для модели (0..1): рука и предмет плавно
+    /// поднимаются к лицу за 0,18 с.
+    pub fn eat_pose_weight(&self) -> f32 {
+        if self.eating {
+            (self.eat_elapsed / 0.18).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
     pub fn respawn(&mut self, spawn_pos: Vec3) {
         self.position = spawn_pos;
         self.velocity = Vec3::ZERO;
@@ -255,6 +334,9 @@ impl Player {
         self.hunger_timer = 0.0;
         self.starvation_timer = 0.0;
         self.eat_timer = 0.0;
+        self.eating = false;
+        self.eat_elapsed = 0.0;
+        self.eat_progress = 0.0;
         self.fall_distance = 0.0;
         self.fall_impact = None;
         self.hurt_roll_dir = 1.0;
@@ -323,6 +405,50 @@ mod tests {
         assert!(!player.damage(1, GameMode::Survival));
         player.heal(5);
         assert_eq!(player.health, 0, "мёртвого нельзя вылечить");
+    }
+
+    #[test]
+    fn fall_and_starvation_ignore_hurt_invulnerability() {
+        let mut player = Player::new(Vec3::ZERO, 800, 600);
+        assert!(player.damage(2, GameMode::Survival));
+        assert!(
+            !player.damage(2, GameMode::Survival),
+            "обычный удар блокируется окном неуязвимости"
+        );
+        assert!(
+            player.damage_ignoring_armor(3, GameMode::Survival),
+            "падение и голод проходят сквозь окно неуязвимости"
+        );
+        assert_eq!(player.health, DEFAULT_MAX_HEALTH - 5);
+    }
+
+    #[test]
+    fn armor_reduces_damage_and_fall_damage_ignores_armor() {
+        use crate::furnace::FurnaceState;
+
+        // Полный железный комплект: 2 + 6 + 5 + 2 = 15 очков брони.
+        assert_eq!(
+            BlockType::IronHelmet.armor_points()
+                + BlockType::IronChestplate.armor_points()
+                + BlockType::IronLeggings.armor_points()
+                + BlockType::IronBoots.armor_points(),
+            15
+        );
+        // Урон 10 при 15 брони: 10 * (1 - 15/25) = 4.
+        let mut player = Player::new(Vec3::ZERO, 800, 600);
+        player.armor_points = 15;
+        assert!(player.damage(10, GameMode::Survival));
+        assert_eq!(player.health, 16);
+        // Урон от падения броня не уменьшает.
+        player.hurt_timer = 0.0;
+        assert!(player.damage_ignoring_armor(6, GameMode::Survival));
+        assert_eq!(player.health, 10);
+        // Брёвна плавятся в древесный уголь, а не в каменный.
+        assert_eq!(
+            FurnaceState::smelting_result(BlockType::OakLog),
+            Some(BlockType::Charcoal)
+        );
+        assert_eq!(FurnaceState::fuel_duration(BlockType::Charcoal), Some(80.0));
     }
 
     #[test]

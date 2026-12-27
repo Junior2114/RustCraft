@@ -1,4 +1,4 @@
-use super::slots::{draw_inventory_slot, draw_steve_portrait_frame};
+use super::slots::{draw_armor_slot, draw_inventory_slot, draw_steve_portrait_frame};
 use crate::{
     block::{BlockType, CreativeCategory},
     items::{Inventory, ItemStack, SlotTarget},
@@ -123,7 +123,7 @@ where
             rect.center(),
             egui::Align2::CENTER_CENTER,
             category.short_name(),
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(11.0),
             text_color,
         );
 
@@ -152,38 +152,64 @@ where
         egui::StrokeKind::Inside,
     );
 
-    let creative_items: Vec<BlockType> = BlockType::ALL
-        .iter()
-        .copied()
-        .filter(|b| b.in_creative() && b.creative_category() == Some(category))
-        .collect();
+    let storage_tab = category == CreativeCategory::Storage;
+    let creative_items: Vec<BlockType> = if storage_tab {
+        Vec::new()
+    } else {
+        BlockType::ALL
+            .iter()
+            .copied()
+            .filter(|b| b.in_creative() && b.creative_category() == Some(category))
+            .collect()
+    };
 
-    for r in 0..rows {
-        for c in 0..cols {
-            let idx = r * cols + c;
-            let s_min = egui::pos2(
-                left_pad + c as f32 * slot_size,
-                grid_top + r as f32 * slot_size,
-            );
-            let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
-            let stack = creative_items.get(idx).map(|&b| ItemStack::new(b, 1));
-            let hov = draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
+    if storage_tab {
+        // Вкладка «Хранилище»: 27 слотов рюкзака (9..36), которых не видно
+        // на хотбаре. С предметами работают обычные клики инвентаря.
+        for r in 0..3 {
+            for c in 0..cols {
+                let slot_idx = 9 + r * cols + c;
+                let s_min = egui::pos2(
+                    left_pad + c as f32 * slot_size,
+                    grid_top + r as f32 * slot_size,
+                );
+                let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+                let stack = inventory.slots[slot_idx];
+                let hov = draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
+                if hov {
+                    *hovered_stack = stack;
+                }
+                handle_slot(inventory, SlotTarget::Inv(slot_idx), hov);
+            }
+        }
+    } else {
+        for r in 0..rows {
+            for c in 0..cols {
+                let idx = r * cols + c;
+                let s_min = egui::pos2(
+                    left_pad + c as f32 * slot_size,
+                    grid_top + r as f32 * slot_size,
+                );
+                let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+                let stack = creative_items.get(idx).map(|&b| ItemStack::new(b, 1));
+                let hov = draw_inventory_slot(ui, s_rect, stack, false, icons, input.pointer_pos);
 
-            if hov {
-                *hovered_stack = stack;
-                if input.primary_pressed {
-                    if let Some(st) = stack {
-                        let amount = if input.shift_held {
-                            st.block.max_stack_size()
+                if hov {
+                    *hovered_stack = stack;
+                    if input.primary_pressed {
+                        if let Some(st) = stack {
+                            let amount = if input.shift_held {
+                                st.block.max_stack_size()
+                            } else {
+                                1
+                            };
+                            inventory.cursor_item = Some(ItemStack::new(st.block, amount));
                         } else {
-                            1
-                        };
-                        inventory.cursor_item = Some(ItemStack::new(st.block, amount));
-                    } else {
+                            inventory.cursor_item = None;
+                        }
+                    } else if input.secondary_pressed {
                         inventory.cursor_item = None;
                     }
-                } else if input.secondary_pressed {
-                    inventory.cursor_item = None;
                 }
             }
         }
@@ -217,13 +243,94 @@ where
         handle_slot(inventory, SlotTarget::Inv(col), hov);
     }
 
-    // 4. Справа — 3D-превью Стива и карточка выбранного раздела.
-    let skin_x = left_pad + cols as f32 * slot_size + 16.0;
+    // 4. Справа — слоты брони, 3D-превью Стива и карточка раздела.
+    // Слоты брони стоят слева от Стива, с подсказками в пустых ячейках.
+    let armor_x = left_pad + cols as f32 * slot_size + 8.0;
+    let skin_x = armor_x + slot_size + 10.0;
     let portrait_rect = egui::Rect::from_min_size(
         egui::pos2(skin_x, grid_top),
         egui::vec2(136.0, rows as f32 * slot_size),
     );
     draw_steve_portrait_frame(ui.painter(), portrait_rect);
+
+    ui.painter().text(
+        egui::pos2(armor_x, tabs_top),
+        egui::Align2::LEFT_TOP,
+        "Броня",
+        egui::FontId::proportional(12.0),
+        muted_ink,
+    );
+    // Лёгкая подложка под столбцом слотов брони.
+    let armor_tray = egui::Rect::from_min_size(
+        egui::pos2(armor_x - 4.0, grid_top - 4.0),
+        egui::vec2(slot_size + 8.0, 4.0 * slot_size + 8.0),
+    );
+    ui.painter()
+        .rect_filled(armor_tray, 3.0, egui::Color32::from_rgb(176, 176, 176));
+    ui.painter().rect_stroke(
+        armor_tray,
+        3.0,
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(120, 120, 120)),
+        egui::StrokeKind::Inside,
+    );
+    for armor_idx in 0..4 {
+        let s_min = egui::pos2(armor_x, grid_top + armor_idx as f32 * slot_size);
+        let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+        let stack = inventory.armor_slots[armor_idx];
+        let hov = draw_armor_slot(
+            ui,
+            s_rect,
+            stack,
+            icons,
+            input.pointer_pos,
+            icons.armor_hints[armor_idx].id(),
+        );
+        if hov {
+            *hovered_stack = stack;
+        }
+        handle_slot(inventory, SlotTarget::Armor(armor_idx), hov);
+    }
+
+    // Слот фонаря: под слотами брони, с подсказкой-иконкой фонаря.
+    let lantern_y = grid_top + 4.0 * slot_size + 12.0;
+    ui.painter().text(
+        egui::pos2(armor_x, lantern_y - 14.0),
+        egui::Align2::LEFT_TOP,
+        "Фонарь",
+        egui::FontId::proportional(11.0),
+        muted_ink,
+    );
+    let lantern_tray = egui::Rect::from_min_size(
+        egui::pos2(armor_x - 4.0, lantern_y - 4.0),
+        egui::vec2(slot_size + 8.0, slot_size + 8.0),
+    );
+    ui.painter()
+        .rect_filled(lantern_tray, 3.0, egui::Color32::from_rgb(176, 176, 176));
+    ui.painter().rect_stroke(
+        lantern_tray,
+        3.0,
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(120, 120, 120)),
+        egui::StrokeKind::Inside,
+    );
+    let lantern_rect = egui::Rect::from_min_size(
+        egui::pos2(armor_x, lantern_y),
+        egui::vec2(slot_size, slot_size),
+    );
+    let lantern_stack = inventory.lantern_slot;
+    let lantern_hov = draw_armor_slot(
+        ui,
+        lantern_rect,
+        lantern_stack,
+        icons,
+        input.pointer_pos,
+        icons
+            .get(BlockType::Lantern)
+            .unwrap_or_else(|| icons.armor_hints[0].id()),
+    );
+    if lantern_hov {
+        *hovered_stack = lantern_stack;
+    }
+    handle_slot(inventory, SlotTarget::Lantern, lantern_hov);
 
     let info_rect = egui::Rect::from_min_size(
         egui::pos2(skin_x, portrait_rect.bottom() + 8.0),
@@ -255,20 +362,41 @@ where
         egui::FontId::proportional(15.0),
         ink,
     );
-    p.text(
-        egui::pos2(info_rect.left() + 11.0, info_rect.top() + 26.0),
-        egui::Align2::LEFT_TOP,
-        format!("{} из {} ячеек", creative_items.len(), rows * cols),
-        egui::FontId::proportional(11.0),
-        muted_ink,
-    );
-    p.text(
-        egui::pos2(info_rect.left() + 11.0, info_rect.top() + 41.0),
-        egui::Align2::LEFT_TOP,
-        "ЛКМ — 1 · Shift — стак",
-        egui::FontId::proportional(10.5),
-        muted_ink,
-    );
+    if storage_tab {
+        let used = inventory.slots[9..36]
+            .iter()
+            .filter(|s| s.is_some())
+            .count();
+        p.text(
+            egui::pos2(info_rect.left() + 11.0, info_rect.top() + 26.0),
+            egui::Align2::LEFT_TOP,
+            format!("Занято: {used} из 27"),
+            egui::FontId::proportional(11.0),
+            muted_ink,
+        );
+        p.text(
+            egui::pos2(info_rect.left() + 11.0, info_rect.top() + 41.0),
+            egui::Align2::LEFT_TOP,
+            "ЛКМ — взять · ПКМ — 1",
+            egui::FontId::proportional(10.5),
+            muted_ink,
+        );
+    } else {
+        p.text(
+            egui::pos2(info_rect.left() + 11.0, info_rect.top() + 26.0),
+            egui::Align2::LEFT_TOP,
+            format!("{} из {} ячеек", creative_items.len(), rows * cols),
+            egui::FontId::proportional(11.0),
+            muted_ink,
+        );
+        p.text(
+            egui::pos2(info_rect.left() + 11.0, info_rect.top() + 41.0),
+            egui::Align2::LEFT_TOP,
+            "ЛКМ — 1 · Shift — стак",
+            egui::FontId::proportional(10.5),
+            muted_ink,
+        );
+    }
 
     let (look_x, look_y) = if let Some(cp) = input.pointer_pos {
         (
@@ -351,6 +479,17 @@ where
     craft_y + slot_size * 3.0 + 30.0
 }
 
+/// Подложка группы слотов: серая плитка с тонкой тёмной рамкой.
+fn draw_slot_tray(painter: &egui::Painter, rect: egui::Rect) {
+    painter.rect_filled(rect, 3.0, egui::Color32::from_rgb(166, 166, 166));
+    painter.rect_stroke(
+        rect,
+        3.0,
+        egui::Stroke::new(1.5, egui::Color32::from_rgb(112, 112, 112)),
+        egui::StrokeKind::Inside,
+    );
+}
+
 #[allow(clippy::too_many_arguments)] // параметры отрисовки egui
 pub(super) fn draw_survival_top_panel<F>(
     ui: &mut egui::Ui,
@@ -366,10 +505,56 @@ pub(super) fn draw_survival_top_panel<F>(
 where
     F: FnMut(&mut Inventory, SlotTarget, bool),
 {
-    // 1. Портрет Стива у левого края окна
+    // Верхняя часть окна — ровный прямоугольный блок: колонка брони,
+    // портрет Стива и колонка справа (создание + слот второй руки).
+    // У всех трёх колонок общие верх и низ, заголовки стоят на одной
+    // высоте, а все подложки слотов имеют одинаковую рамку и отступ 4 px.
+    let ink = egui::Color32::from_rgb(64, 64, 64);
+    let label_y = top_pad + 4.0;
+    let tray_top = top_pad + 30.0;
+    let tray_h = 4.0 * slot_size + 8.0;
+    let slot_inset = 4.0;
+
+    // 1. Слева — четыре слота брони с подсказками, какие предметы
+    //    надеваются в каждый слот.
+    let armor_x = left_pad + slot_inset;
+    ui.painter().text(
+        egui::pos2(armor_x, label_y),
+        egui::Align2::LEFT_TOP,
+        "Броня",
+        egui::FontId::proportional(15.0),
+        ink,
+    );
+    let armor_tray = egui::Rect::from_min_size(
+        egui::pos2(left_pad, tray_top),
+        egui::vec2(slot_size + slot_inset * 2.0, tray_h),
+    );
+    draw_slot_tray(ui.painter(), armor_tray);
+    for armor_idx in 0..4 {
+        let s_min = egui::pos2(
+            armor_x,
+            tray_top + slot_inset + armor_idx as f32 * slot_size,
+        );
+        let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
+        let stack = inventory.armor_slots[armor_idx];
+        let hov = draw_armor_slot(
+            ui,
+            s_rect,
+            stack,
+            icons,
+            input.pointer_pos,
+            icons.armor_hints[armor_idx].id(),
+        );
+        if hov {
+            *hovered_stack = stack;
+        }
+        handle_slot(inventory, SlotTarget::Armor(armor_idx), hov);
+    }
+
+    // 2. Рядом со слотами брони — портрет Стива во всю высоту блока.
     let portrait_rect = egui::Rect::from_min_size(
-        egui::pos2(left_pad + 6.0, top_pad),
-        egui::vec2(124.0, 156.0),
+        egui::pos2(armor_tray.right() + 12.0, tray_top),
+        egui::vec2(128.0, tray_h),
     );
     draw_steve_portrait_frame(ui.painter(), portrait_rect);
 
@@ -383,22 +568,31 @@ where
     };
     let portrait_out = Some((portrait_rect.shrink(2.5), look_x, look_y));
 
-    // 2. Справа от портрета — сетка создания 2x2
-    let right_x = portrait_rect.right() + 36.0;
+    // 3. Справа от портрета — сетка создания 2x2.
+    let right_x = portrait_rect.right() + 18.0;
     ui.painter().text(
-        egui::pos2(right_x, top_pad + 4.0),
+        egui::pos2(right_x, label_y),
         egui::Align2::LEFT_TOP,
         "Создание",
         egui::FontId::proportional(18.0),
-        egui::Color32::from_rgb(64, 64, 64),
+        ink,
     );
+    let grid_top = tray_top + slot_inset;
+    let craft_tray = egui::Rect::from_min_size(
+        egui::pos2(right_x - slot_inset, tray_top),
+        egui::vec2(
+            slot_size * 2.0 + slot_inset * 2.0,
+            slot_size * 2.0 + slot_inset * 2.0,
+        ),
+    );
+    draw_slot_tray(ui.painter(), craft_tray);
 
     for r in 0..2 {
         for c in 0..2 {
             let craft_idx = r * 3 + c;
             let s_min = egui::pos2(
                 right_x + c as f32 * slot_size,
-                top_pad + 34.0 + r as f32 * slot_size,
+                grid_top + r as f32 * slot_size,
             );
             let s_rect = egui::Rect::from_min_size(s_min, egui::vec2(slot_size, slot_size));
             let stack = inventory.craft_grid[craft_idx];
@@ -409,17 +603,17 @@ where
             handle_slot(inventory, SlotTarget::Craft(craft_idx), hov);
         }
     }
-    let arrow_x = right_x + slot_size * 2.0 + 16.0;
-    let arrow_y = top_pad + 34.0 + slot_size;
+    let arrow_x = craft_tray.right() + 10.0;
+    let center_y = grid_top + slot_size;
     ui.painter().text(
-        egui::pos2(arrow_x, arrow_y),
+        egui::pos2(arrow_x, center_y),
         egui::Align2::LEFT_CENTER,
         "➡",
         egui::FontId::proportional(26.0),
         egui::Color32::from_rgb(85, 85, 85),
     );
-    let res_rect = egui::Rect::from_min_size(
-        egui::pos2(arrow_x + 40.0, top_pad + 34.0 + slot_size * 0.5),
+    let res_rect = egui::Rect::from_center_size(
+        egui::pos2(arrow_x + 16.0 + 10.0 + slot_size * 0.5, center_y),
         egui::vec2(slot_size, slot_size),
     );
     let result_stack = inventory.crafting_output();
@@ -431,5 +625,42 @@ where
         }
     }
 
-    (portrait_rect.bottom() + 28.0, portrait_out)
+    // 4. Слот второй руки (фонарь) — справа от портрета, под сеткой
+    //    создания; нижним краем выровнен с портретом и бронёй.
+    let lantern_tray = egui::Rect::from_min_size(
+        egui::pos2(
+            right_x - slot_inset,
+            portrait_rect.bottom() - slot_size - 8.0,
+        ),
+        egui::vec2(slot_size + slot_inset * 2.0, slot_size + slot_inset * 2.0),
+    );
+    ui.painter().text(
+        egui::pos2(right_x, lantern_tray.top() - 22.0),
+        egui::Align2::LEFT_TOP,
+        "Фонарь",
+        egui::FontId::proportional(15.0),
+        ink,
+    );
+    draw_slot_tray(ui.painter(), lantern_tray);
+    let lantern_rect = egui::Rect::from_min_size(
+        lantern_tray.min + egui::vec2(slot_inset, slot_inset),
+        egui::vec2(slot_size, slot_size),
+    );
+    let lantern_stack = inventory.lantern_slot;
+    let lantern_hov = draw_armor_slot(
+        ui,
+        lantern_rect,
+        lantern_stack,
+        icons,
+        input.pointer_pos,
+        icons
+            .get(BlockType::Lantern)
+            .unwrap_or_else(|| icons.armor_hints[0].id()),
+    );
+    if lantern_hov {
+        *hovered_stack = lantern_stack;
+    }
+    handle_slot(inventory, SlotTarget::Lantern, lantern_hov);
+
+    (portrait_rect.bottom() + 34.0, portrait_out)
 }

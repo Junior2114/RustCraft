@@ -94,6 +94,26 @@ impl MobKind {
             _ => -40.0,
         }
     }
+
+    /// Здоровье моба, как в Minecraft: овца 8, корова 10, курица 4.
+    #[inline]
+    const fn max_health(self) -> u8 {
+        match self {
+            Self::Sheep => 8,
+            Self::Cow => 10,
+            Self::Chicken => 4,
+        }
+    }
+
+    /// Что выпадает при убийстве моба.
+    #[inline]
+    pub(crate) const fn drop_item(self) -> BlockType {
+        match self {
+            Self::Sheep => BlockType::Mutton,
+            Self::Cow => BlockType::Beef,
+            Self::Chicken => BlockType::RawChicken,
+        }
+    }
 }
 
 struct Mob {
@@ -109,6 +129,70 @@ struct Mob {
     sheared: bool,
     wool_timer: f32,
     anim_time: f32,
+    /// Здоровье моба; при нуле моб погибает.
+    health: u8,
+    /// Сколько секунд моб ещё убегает после удара.
+    flee_timer: f32,
+    /// Сколько секунд моб остаётся красным после удара (как в Minecraft).
+    hurt_timer: f32,
+    /// Время с начала предсмертной анимации; 0 — моб жив (или ещё не ранен насмерть).
+    death_timer: f32,
+}
+
+/// Множитель скорости, пока моб убегает после удара.
+const FLEE_SPEED_MULT: f32 = 2.5;
+/// Длительность красной вспышки урона, секунд.
+const HURT_FLASH_TIME: f32 = 0.5;
+/// Цветовой множитель вспышки урона: гасим зелёный и синий, красный остаётся.
+const HURT_TINT: [f32; 4] = [1.0, 0.25, 0.25, 1.0];
+/// Сколько секунд длится предсмертная анимация (как 20 тиков в Minecraft).
+const DEATH_TIME: f32 = 1.0;
+/// Умирающий моб красный, как при вспышке урона в Minecraft.
+const DEATH_TINT: [f32; 4] = [1.0, 0.12, 0.12, 1.0];
+
+/// Угол заваливания моба на бок при смерти (радианы).
+///
+/// Как в Minecraft: тело поворачивается на 90° за первые ~0.6 с и
+/// остаётся лежать, пока не исчезнет.
+pub(super) fn death_roll_angle(death_timer: f32) -> f32 {
+    if death_timer <= 0.0 {
+        return 0.0;
+    }
+    let f = ((death_timer * 20.0 - 1.0) / 20.0 * 1.6).clamp(0.0, 1.0);
+    f * std::f32::consts::FRAC_PI_2
+}
+
+/// Вертикальное движение моба (гравитация и приземление на твёрдый блок).
+fn step_vertical(
+    kind: MobKind,
+    pos: &mut Vec3,
+    vel: &mut Vec3,
+    on_ground: &mut bool,
+    dt: f32,
+    world: &World,
+) {
+    vel.y = (vel.y - kind.gravity() * dt).max(kind.terminal_fall());
+    let next_y = pos.y + vel.y * dt;
+    if !MobSystem::collides(kind, Vec3::new(pos.x, next_y, pos.z), world) {
+        pos.y = next_y;
+        *on_ground = false;
+    } else {
+        if vel.y < 0.0 {
+            let mut y = next_y;
+            let old_y = pos.y;
+            let mut tries = 0;
+            while tries < 8
+                && y < old_y
+                && MobSystem::collides(kind, Vec3::new(pos.x, y, pos.z), world)
+            {
+                y = y.floor() + 1.0;
+                tries += 1;
+            }
+            pos.y = y.min(old_y);
+            *on_ground = true;
+        }
+        vel.y = 0.0;
+    }
 }
 
 /// Стадо мобов: простая физика, блуждание, стрижка овец и спавн яйцами.
@@ -234,6 +318,10 @@ impl MobSystem {
             sheared: false,
             wool_timer: 0.0,
             anim_time: yaw,
+            health: kind.max_health(),
+            flee_timer: 0.0,
+            hurt_timer: 0.0,
+            death_timer: 0.0,
         };
         if self.mobs.len() >= MAX_MOBS {
             // Заменяем самого дальнего моба: новые рядом с игроком важнее.
@@ -270,8 +358,8 @@ impl MobSystem {
         let dist = 8.0 + ((seed >> 16) & 0x7FFF) as f32 / 32768.0 * 28.0;
         let x = (center.x + angle.cos() * dist).floor() as i32;
         let z = (center.z + angle.sin() * dist).floor() as i32;
-        let top = (center.y as i32 + 10).min(crate::chunk::CHUNK_HEIGHT as i32 - 3);
-        let bottom = (center.y as i32 - 18).max(1);
+        let top = (center.y as i32 + 10).min(crate::chunk::CHUNK_MAX_Y - 3);
+        let bottom = (center.y as i32 - 18).max(crate::chunk::CHUNK_MIN_Y);
         for y in (bottom..=top).rev() {
             if world.get_block(x, y, z) == BlockType::Grass
                 && world.get_block(x, y + 1, z) == BlockType::Air
@@ -314,6 +402,9 @@ impl MobSystem {
         let mut best = None;
         let mut best_t = max_dist;
         for (i, mob) in self.mobs.iter().enumerate() {
+            if mob.death_timer > 0.0 {
+                continue;
+            }
             let hw = mob.kind.half_width();
             let h = mob.kind.height();
             let min = mob.pos - Vec3::new(hw, 0.0, hw);
@@ -326,6 +417,41 @@ impl MobSystem {
             }
         }
         best
+    }
+
+    /// Наносит мобу удар: урон, отбрасывание и временная паника (моб
+    /// убегает от игрока). Возвращает позицию и вид моба, если он погиб.
+    pub fn attack(&mut self, index: usize, from_pos: Vec3, damage: u8) -> Option<(Vec3, MobKind)> {
+        if index >= self.mobs.len() || self.mobs[index].death_timer > 0.0 {
+            return None;
+        }
+        {
+            let mob = &mut self.mobs[index];
+            mob.health = mob.health.saturating_sub(damage);
+            // Отбрасывание от игрока.
+            let dx = mob.pos.x - from_pos.x;
+            let dz = mob.pos.z - from_pos.z;
+            let len = (dx * dx + dz * dz).sqrt();
+            if len > 0.001 {
+                mob.vel.x = dx / len * 5.0;
+                mob.vel.z = dz / len * 5.0;
+            }
+            if mob.on_ground {
+                mob.vel.y = 3.2;
+                mob.on_ground = false;
+            }
+            mob.flee_timer = 6.0;
+            mob.hurt_timer = HURT_FLASH_TIME;
+            mob.wander_timer = 0.0;
+            mob.walking = true;
+            if mob.health == 0 {
+                // Моб не исчезает сразу: он краснеет, заваливается на бок и
+                // лежит на земле, как в Minecraft, а через секунду пропадает.
+                mob.death_timer = 0.0001;
+                mob.flee_timer = 0.0;
+            }
+            (mob.health == 0).then_some((mob.pos, mob.kind))
+        }
     }
 
     /// Стрижёт овцу: снимает шерсть и возвращает её позицию для дропа.
@@ -394,10 +520,16 @@ impl MobSystem {
         let mut deltas = vec![Vec3::ZERO; n];
         for i in 0..n {
             let a = &mobs[i];
+            if a.death_timer > 0.0 {
+                continue;
+            }
             let ahw = a.kind.half_width();
             let ah = a.kind.height();
             for j in (i + 1)..n {
                 let b = &mobs[j];
+                if b.death_timer > 0.0 {
+                    continue;
+                }
                 let bhw = b.kind.half_width();
                 let bh = b.kind.height();
                 if a.pos.y >= b.pos.y + bh || b.pos.y >= a.pos.y + ah {
@@ -428,6 +560,9 @@ impl MobSystem {
         let mut player_push = Vec3::ZERO;
         for i in 0..n {
             let mob = &mobs[i];
+            if mob.death_timer > 0.0 {
+                continue;
+            }
             let mhw = mob.kind.half_width();
             let mh = mob.kind.height();
             if mob.pos.y >= player_pos.y + PLAYER_H || player_pos.y >= mob.pos.y + mh {
@@ -487,6 +622,24 @@ impl MobSystem {
         }
 
         for mob in &mut self.mobs {
+            if mob.death_timer > 0.0 {
+                // Предсмертная анимация: моб не ходит и не убегает, только
+                // падает на землю; через DEATH_TIME его уберём из мира.
+                mob.death_timer += dt;
+                mob.vel.x *= (1.0 - 6.0 * dt).clamp(0.0, 1.0);
+                mob.vel.z *= (1.0 - 6.0 * dt).clamp(0.0, 1.0);
+                step_vertical(
+                    mob.kind,
+                    &mut mob.pos,
+                    &mut mob.vel,
+                    &mut mob.on_ground,
+                    dt,
+                    world,
+                );
+                mob.anim_time += dt;
+                continue;
+            }
+
             if mob.sheared {
                 mob.wool_timer -= dt;
                 if mob.wool_timer <= 0.0 {
@@ -496,9 +649,27 @@ impl MobSystem {
 
             let to_player = player_pos - mob.pos;
             let player_dist = Vec3::new(to_player.x, 0.0, to_player.z).length();
+            let fleeing = mob.flee_timer > 0.0;
+            if fleeing {
+                mob.flee_timer = (mob.flee_timer - dt).max(0.0);
+            }
+            if mob.hurt_timer > 0.0 {
+                mob.hurt_timer = (mob.hurt_timer - dt).max(0.0);
+            }
 
             mob.wander_timer -= dt;
-            if mob.wander_timer <= 0.0 {
+            if fleeing {
+                // Раненый моб временно убегает от игрока, как пассивные
+                // животные в Minecraft. Направление чуть меняется, чтобы
+                // он не бежал по одной прямой.
+                mob.walking = true;
+                if mob.wander_timer <= 0.0 && player_dist > 0.01 {
+                    mob.wander_timer = 0.45;
+                    let away_yaw = to_player.x.atan2(to_player.z);
+                    let jitter = (rand_f32(&mut seed) - 0.5) * 0.9;
+                    mob.target_yaw = away_yaw + jitter;
+                }
+            } else if mob.wander_timer <= 0.0 {
                 mob.wander_timer = 1.5 + rand_f32(&mut seed) * 3.5;
                 mob.walking = rand_f32(&mut seed) < 0.65;
                 if mob.walking {
@@ -506,8 +677,8 @@ impl MobSystem {
                 }
             }
             // Спокойный моб рядом с игроком поворачивается к нему, как в Minecraft.
-            if !mob.walking && player_dist < 8.0 && player_dist > 0.01 {
-                mob.target_yaw = to_player.x.atan2(to_player.z);
+            if !fleeing && !mob.walking && player_dist < 8.0 && player_dist > 0.01 {
+                mob.target_yaw = (mob.pos.x - player_pos.x).atan2(mob.pos.z - player_pos.z);
             }
 
             let mut dyaw = mob.target_yaw - mob.yaw;
@@ -520,10 +691,11 @@ impl MobSystem {
             mob.yaw += dyaw * (6.0 * dt).min(1.0);
 
             let dir = Vec3::new(-mob.yaw.sin(), 0.0, -mob.yaw.cos());
-            let speed = mob.kind.walk_speed();
+            let speed = mob.kind.walk_speed() * if fleeing { FLEE_SPEED_MULT } else { 1.0 };
             let mut wish = if mob.walking { dir * speed } else { Vec3::ZERO };
 
-            // Не идём в обрыв или воду: разворачиваемся.
+            // Не идём в обрыв или воду: разворачиваемся. В панике моб
+            // оббегает препятствие вбок, не останавливаясь.
             if mob.walking && mob.on_ground {
                 let ahead = Vec3::new(
                     mob.pos.x + dir.x * 0.65,
@@ -531,9 +703,20 @@ impl MobSystem {
                     mob.pos.z + dir.z * 0.65,
                 );
                 if Self::cliff_ahead(ahead, world) {
-                    mob.target_yaw += std::f32::consts::PI;
-                    mob.walking = false;
-                    mob.wander_timer = 0.3;
+                    if fleeing {
+                        let side = if rand_f32(&mut seed) < 0.5 {
+                            std::f32::consts::FRAC_PI_2
+                        } else {
+                            -std::f32::consts::FRAC_PI_2
+                        };
+                        mob.target_yaw += side;
+                        mob.yaw = mob.target_yaw;
+                        mob.wander_timer = 0.35;
+                    } else {
+                        mob.target_yaw += std::f32::consts::PI;
+                        mob.walking = false;
+                        mob.wander_timer = 0.3;
+                    }
                     wish = Vec3::ZERO;
                 }
             }
@@ -541,8 +724,6 @@ impl MobSystem {
             let blend = (if mob.on_ground { 8.0 } else { 2.5 } * dt).min(1.0);
             mob.vel.x += (wish.x - mob.vel.x) * blend;
             mob.vel.z += (wish.z - mob.vel.z) * blend;
-
-            mob.vel.y = (mob.vel.y - mob.kind.gravity() * dt).max(mob.kind.terminal_fall());
 
             let blocked_x = Self::move_axis(
                 mob.kind,
@@ -591,34 +772,23 @@ impl MobSystem {
                 }
             }
 
-            let next_y = mob.pos.y + mob.vel.y * dt;
-            if !Self::collides(mob.kind, Vec3::new(mob.pos.x, next_y, mob.pos.z), world) {
-                mob.pos.y = next_y;
-                mob.on_ground = false;
-            } else {
-                if mob.vel.y < 0.0 {
-                    // Приземляемся на верхний твёрдый блок под ногами.
-                    let mut y = next_y;
-                    let old_y = mob.pos.y;
-                    let mut tries = 0;
-                    while tries < 8
-                        && y < old_y
-                        && Self::collides(mob.kind, Vec3::new(mob.pos.x, y, mob.pos.z), world)
-                    {
-                        y = y.floor() + 1.0;
-                        tries += 1;
-                    }
-                    mob.pos.y = y.min(old_y);
-                    mob.on_ground = true;
-                }
-                mob.vel.y = 0.0;
-            }
+            step_vertical(
+                mob.kind,
+                &mut mob.pos,
+                &mut mob.vel,
+                &mut mob.on_ground,
+                dt,
+                world,
+            );
 
             let horiz = (mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt();
             mob.walk_phase += horiz * dt * 4.0;
             mob.anim_time += dt;
         }
         self.rng_state = seed;
+
+        // Убираем мобов, чья предсмертная анимация закончилась.
+        self.mobs.retain(|mob| mob.death_timer < DEATH_TIME);
 
         let player_push = Self::separate(&mut self.mobs, player_pos, world);
 
@@ -630,9 +800,19 @@ impl MobSystem {
         let mut vertices = std::mem::take(&mut self.scratch_vertices);
         vertices.clear();
         for mob in &self.mobs {
-            let moving = ((mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt()
-                / mob.kind.walk_speed())
-            .clamp(0.0, 1.0);
+            let dying = mob.death_timer > 0.0;
+            let death_roll = if dying {
+                death_roll_angle(mob.death_timer)
+            } else {
+                0.0
+            };
+            let moving = if dying {
+                0.0
+            } else {
+                ((mob.vel.x * mob.vel.x + mob.vel.z * mob.vel.z).sqrt() / mob.kind.walk_speed())
+                    .clamp(0.0, 1.0)
+            };
+            let first_vertex = vertices.len();
             match mob.kind {
                 MobKind::Sheep => append_sheep(
                     &mut vertices,
@@ -641,8 +821,16 @@ impl MobSystem {
                     mob.walk_phase,
                     moving,
                     mob.sheared,
+                    death_roll,
                 ),
-                MobKind::Cow => append_cow(&mut vertices, mob.pos, mob.yaw, mob.walk_phase, moving),
+                MobKind::Cow => append_cow(
+                    &mut vertices,
+                    mob.pos,
+                    mob.yaw,
+                    mob.walk_phase,
+                    moving,
+                    death_roll,
+                ),
                 MobKind::Chicken => append_chicken(
                     &mut vertices,
                     mob.pos,
@@ -651,7 +839,17 @@ impl MobSystem {
                     moving,
                     mob.anim_time,
                     mob.on_ground,
+                    death_roll,
                 ),
+            }
+            if dying {
+                for vertex in &mut vertices[first_vertex..] {
+                    vertex.tint = DEATH_TINT;
+                }
+            } else if mob.hurt_timer > 0.0 {
+                for vertex in &mut vertices[first_vertex..] {
+                    vertex.tint = HURT_TINT;
+                }
             }
         }
 
@@ -684,6 +882,18 @@ mod tests {
             ray_aabb(Vec3::new(0.0, 0.7, 0.0), Vec3::Z, min, max),
             Some(0.0)
         );
+    }
+
+    #[test]
+    fn death_animation_tips_mob_to_its_side() {
+        use std::f32::consts::FRAC_PI_2;
+        assert_eq!(death_roll_angle(0.0), 0.0);
+        // Сразу после смерти моб ещё почти стоит.
+        assert!(death_roll_angle(0.05) < 0.25);
+        // К концу анимации моб лежит на боку (90°).
+        assert!((death_roll_angle(DEATH_TIME) - FRAC_PI_2).abs() < 1e-4);
+        // Дальше угол не растёт.
+        assert!((death_roll_angle(DEATH_TIME + 0.5) - FRAC_PI_2).abs() < 1e-4);
     }
 
     #[test]

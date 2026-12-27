@@ -1,6 +1,6 @@
 use super::{
-    Chunk, ChunkMeshes, CHUNK_HEIGHT, CHUNK_SIZE, CROSS_PLANT_MAX, CROSS_PLANT_MIN,
-    LADDER_WALL_OFFSET,
+    y_from_index, y_in_range, Chunk, ChunkMeshes, CHUNK_HEIGHT, CHUNK_MIN_Y, CHUNK_SIZE,
+    CROSS_PLANT_MAX, CROSS_PLANT_MIN, LADDER_WALL_OFFSET,
 };
 use crate::{assets::TextureId, block::BlockType, cube::Vertex, mesh_builder::MeshBuilder};
 
@@ -28,21 +28,31 @@ impl Chunk {
         };
 
         let positions = [p0, p1, p2, p3];
-        let grass_tint = block == BlockType::Grass || block == BlockType::ShortGrass;
+        // Цвет травы берётся в центре квада. Квады травы не сливаются
+        // (см. build_meshes), поэтому центр квада — центр блока, и каждая
+        // клетка получает ровно цвет своего биома.
+        let center_x = (p0[0] + p1[0] + p2[0] + p3[0]) * 0.25;
+        let center_z = (p0[2] + p1[2] + p2[2] + p3[2]) * 0.25;
+        // У блока травы тонируются только верхняя грань и зелёный оверлей
+        // на боках; земля на боках и на низу остаётся своего цвета.
+        let grass_color = if block == BlockType::Grass || block == BlockType::ShortGrass {
+            Some(super::generate::grass_tint_at(center_x, center_z))
+        } else {
+            None
+        };
+        let tinted = block == BlockType::ShortGrass || (block == BlockType::Grass && face_idx == 0);
+        let quad_tint = match grass_color {
+            Some(c) if tinted => [c[0], c[1], c[2], 1.0],
+            _ => [1.0, 1.0, 1.0, 1.0],
+        };
         for i in 0..4 {
-            let tint = if grass_tint {
-                let c = super::generate::grass_tint_at(positions[i][0], positions[i][2]);
-                [c[0], c[1], c[2], 1.0]
-            } else {
-                [1.0, 1.0, 1.0, 1.0]
-            };
             vertices.push(Vertex {
                 position: positions[i],
                 tex_coords: uvs[i],
                 face_id: face_idx as u32,
                 tex_layer,
                 uv_rect,
-                tint,
+                tint: quad_tint,
             });
         }
 
@@ -54,6 +64,44 @@ impl Chunk {
             base_vertex + 3,
             base_vertex,
         ]);
+
+        // Боковые грани блока травы: зелёная полоса — отдельный слой
+        // `grass_block_side_overlay.png`, окрашенный в цвет биома. Земля
+        // под ним не тонируется.
+        if block == BlockType::Grass && (2..=5).contains(&face_idx) {
+            if let Some(c) = grass_color {
+                let normal = match face_idx {
+                    2 => [0.0, 0.0, 1.0],
+                    3 => [0.0, 0.0, -1.0],
+                    4 => [1.0, 0.0, 0.0],
+                    _ => [-1.0, 0.0, 0.0],
+                };
+                let overlay_base = vertices.len() as u32;
+                let overlay_layer = TextureId::GrassOverlay.layer();
+                for i in 0..4 {
+                    vertices.push(Vertex {
+                        position: [
+                            positions[i][0] + normal[0] * 0.002,
+                            positions[i][1] + normal[1] * 0.002,
+                            positions[i][2] + normal[2] * 0.002,
+                        ],
+                        tex_coords: uvs[i],
+                        face_id: face_idx as u32,
+                        tex_layer: overlay_layer,
+                        uv_rect,
+                        tint: [c[0], c[1], c[2], 1.0],
+                    });
+                }
+                indices.extend_from_slice(&[
+                    overlay_base,
+                    overlay_base + 1,
+                    overlay_base + 2,
+                    overlay_base + 2,
+                    overlay_base + 3,
+                    overlay_base,
+                ]);
+            }
+        }
     }
 
     /// Квад воды: текстура берётся из анимационной полосы по `tex_layer`
@@ -143,32 +191,27 @@ impl Chunk {
         let mut cauldron_blocks: Vec<(i32, i32, i32)> = Vec::new();
         let mut water_blocks: Vec<(i32, i32, i32)> = Vec::new();
 
-        let check_neighbor = |lx: i32, ly: i32, lz: i32| -> bool {
-            if (lx as u32) < CHUNK_SIZE as u32
-                && (ly as u32) < CHUNK_HEIGHT as u32
-                && (lz as u32) < CHUNK_SIZE as u32
-            {
-                self.is_opaque_local(lx, ly, lz)
-            } else if ly < 0 {
+        // `y` здесь и ниже — мировая высота блока.
+        let check_neighbor = |lx: i32, y: i32, lz: i32| -> bool {
+            if (lx as u32) < CHUNK_SIZE as u32 && (lz as u32) < CHUNK_SIZE as u32 && y_in_range(y) {
+                self.is_opaque_local(lx, y, lz)
+            } else if y < CHUNK_MIN_Y {
                 true
-            } else if ly >= CHUNK_HEIGHT as i32 {
+            } else if !y_in_range(y) {
                 false
             } else {
-                is_world_opaque(base_wx + lx, ly, base_wz + lz)
+                is_world_opaque(base_wx + lx, y, base_wz + lz)
             }
         };
         // Точный тип блока-соседа (уровень воды, направление течения), в том
         // числе за границей чанка — через переданный `world_block`.
-        let neighbor_block = |lx: i32, ly: i32, lz: i32| -> BlockType {
-            if (lx as u32) < CHUNK_SIZE as u32
-                && (ly as u32) < CHUNK_HEIGHT as u32
-                && (lz as u32) < CHUNK_SIZE as u32
-            {
-                self.get_block(lx as usize, ly as usize, lz as usize)
-            } else if ly < 0 || ly >= CHUNK_HEIGHT as i32 {
+        let neighbor_block = |lx: i32, y: i32, lz: i32| -> BlockType {
+            if (lx as u32) < CHUNK_SIZE as u32 && (lz as u32) < CHUNK_SIZE as u32 && y_in_range(y) {
+                self.get_block(lx as usize, y, lz as usize)
+            } else if !y_in_range(y) {
                 BlockType::Air
             } else {
-                world_block(base_wx + lx, ly, base_wz + lz)
+                world_block(base_wx + lx, y, base_wz + lz)
             }
         };
 
@@ -176,22 +219,23 @@ impl Chunk {
         for face_idx in 0..=1 {
             let dy = if face_idx == 0 { 1 } else { -1 };
 
-            for y in 0..max_y {
+            for sy in 0..max_y {
+                let wy = y_from_index(sy);
                 let mut has_any = false;
                 for z in 0..CHUNK_SIZE {
                     for x in 0..CHUNK_SIZE {
-                        let block = self.get_block(x, y, z);
+                        let block = self.get_block(x, wy, z);
                         if face_idx == 0 {
                             if block.is_cross_plant() {
-                                cross_blocks.push((x as i32, y as i32, z as i32));
+                                cross_blocks.push((x as i32, wy, z as i32));
                             } else if block == BlockType::Torch {
-                                torch_blocks.push((x as i32, y as i32, z as i32));
+                                torch_blocks.push((x as i32, wy, z as i32));
                             } else if block.is_ladder() {
-                                ladder_blocks.push((x as i32, y as i32, z as i32));
+                                ladder_blocks.push((x as i32, wy, z as i32));
                             } else if block.is_cauldron() {
-                                cauldron_blocks.push((x as i32, y as i32, z as i32));
+                                cauldron_blocks.push((x as i32, wy, z as i32));
                             } else if block.is_water() {
-                                water_blocks.push((x as i32, y as i32, z as i32));
+                                water_blocks.push((x as i32, wy, z as i32));
                             }
                         }
                         if block != BlockType::Air
@@ -201,7 +245,7 @@ impl Chunk {
                             && !block.is_ladder()
                             && !block.is_cauldron()
                             && !block.is_water()
-                            && !check_neighbor(x as i32, y as i32 + dy, z as i32)
+                            && !check_neighbor(x as i32, wy + dy, z as i32)
                         {
                             mask[z * CHUNK_SIZE + x] = block;
                             has_any = true;
@@ -224,12 +268,15 @@ impl Chunk {
                         }
 
                         let mut w = 1;
-                        while x + w < CHUNK_SIZE && mask[z * CHUNK_SIZE + x + w] == block {
+                        while block != BlockType::Grass
+                            && x + w < CHUNK_SIZE
+                            && mask[z * CHUNK_SIZE + x + w] == block
+                        {
                             w += 1;
                         }
 
                         let mut h = 1;
-                        'outer_y: while z + h < CHUNK_SIZE {
+                        'outer_y: while block != BlockType::Grass && z + h < CHUNK_SIZE {
                             for k in 0..w {
                                 if mask[(z + h) * CHUNK_SIZE + x + k] != block {
                                     break 'outer_y;
@@ -250,7 +297,7 @@ impl Chunk {
                         let z1 = z0 + h as f32;
 
                         if face_idx == 0 {
-                            let yf = (y + 1) as f32;
+                            let yf = (wy + 1) as f32;
                             Self::emit_greedy_quad(
                                 &mut vertices,
                                 &mut indices,
@@ -264,7 +311,7 @@ impl Chunk {
                                 block,
                             );
                         } else {
-                            let yf = y as f32;
+                            let yf = wy as f32;
                             Self::emit_greedy_quad(
                                 &mut vertices,
                                 &mut indices,
@@ -291,8 +338,9 @@ impl Chunk {
             for z in 0..CHUNK_SIZE {
                 let mut has_any = false;
                 for y in 0..max_y {
+                    let wy = y_from_index(y);
                     for x in 0..CHUNK_SIZE {
-                        let block = self.get_block(x, y, z);
+                        let block = self.get_block(x, wy, z);
                         if block != BlockType::Air
                             && !block.is_torch()
                             && !block.is_cross_plant()
@@ -300,7 +348,7 @@ impl Chunk {
                             && !block.is_ladder()
                             && !block.is_cauldron()
                             && !block.is_water()
-                            && !check_neighbor(x as i32, y as i32, z as i32 + dz)
+                            && !check_neighbor(x as i32, wy, z as i32 + dz)
                         {
                             mask[y * CHUNK_SIZE + x] = block;
                             has_any = true;
@@ -323,12 +371,15 @@ impl Chunk {
                         }
 
                         let mut w = 1;
-                        while x + w < CHUNK_SIZE && mask[y * CHUNK_SIZE + x + w] == block {
+                        while block != BlockType::Grass
+                            && x + w < CHUNK_SIZE
+                            && mask[y * CHUNK_SIZE + x + w] == block
+                        {
                             w += 1;
                         }
 
                         let mut h = 1;
-                        'outer_z: while y + h < max_y {
+                        'outer_z: while block != BlockType::Grass && y + h < max_y {
                             for k in 0..w {
                                 if mask[(y + h) * CHUNK_SIZE + x + k] != block {
                                     break 'outer_z;
@@ -345,7 +396,7 @@ impl Chunk {
 
                         let x0 = (base_wx + x as i32) as f32;
                         let x1 = x0 + w as f32;
-                        let y0 = y as f32;
+                        let y0 = y_from_index(y) as f32;
                         let y1 = y0 + h as f32;
 
                         if face_idx == 2 {
@@ -391,8 +442,9 @@ impl Chunk {
             for x in 0..CHUNK_SIZE {
                 let mut has_any = false;
                 for y in 0..max_y {
+                    let wy = y_from_index(y);
                     for z in 0..CHUNK_SIZE {
-                        let block = self.get_block(x, y, z);
+                        let block = self.get_block(x, wy, z);
                         if block != BlockType::Air
                             && !block.is_torch()
                             && !block.is_cross_plant()
@@ -400,7 +452,7 @@ impl Chunk {
                             && !block.is_ladder()
                             && !block.is_cauldron()
                             && !block.is_water()
-                            && !check_neighbor(x as i32 + dx, y as i32, z as i32)
+                            && !check_neighbor(x as i32 + dx, wy, z as i32)
                         {
                             mask[y * CHUNK_SIZE + z] = block;
                             has_any = true;
@@ -423,12 +475,15 @@ impl Chunk {
                         }
 
                         let mut w = 1;
-                        while z + w < CHUNK_SIZE && mask[y * CHUNK_SIZE + z + w] == block {
+                        while block != BlockType::Grass
+                            && z + w < CHUNK_SIZE
+                            && mask[y * CHUNK_SIZE + z + w] == block
+                        {
                             w += 1;
                         }
 
                         let mut h = 1;
-                        'outer_x: while y + h < max_y {
+                        'outer_x: while block != BlockType::Grass && y + h < max_y {
                             for k in 0..w {
                                 if mask[(y + h) * CHUNK_SIZE + z + k] != block {
                                     break 'outer_x;
@@ -445,7 +500,7 @@ impl Chunk {
 
                         let z0 = (base_wz + z as i32) as f32;
                         let z1 = z0 + w as f32;
-                        let y0 = y as f32;
+                        let y0 = y_from_index(y) as f32;
                         let y1 = y0 + h as f32;
 
                         if face_idx == 4 {
@@ -497,7 +552,7 @@ impl Chunk {
 
         // 6. ЛЕСТНИЦЫ: плоская панель у стены, видимая с обеих сторон.
         for (x, y, z) in ladder_blocks {
-            let block = self.get_block(x as usize, y as usize, z as usize);
+            let block = self.get_block(x as usize, y, z as usize);
             Self::emit_ladder(
                 &mut vertices,
                 &mut indices,
@@ -534,7 +589,7 @@ impl Chunk {
             }
         };
         for (x, y, z) in water_blocks {
-            let block = self.get_block(x as usize, y as usize, z as usize);
+            let block = self.get_block(x as usize, y, z as usize);
             let is_still = block == BlockType::Water;
             let tex_layer = if is_still {
                 TextureId::Water.layer()
@@ -554,8 +609,8 @@ impl Chunk {
             // Высоты четырёх углов верхней поверхности: среднее по всем
             // клеткам воды, которые сходятся в этом углу.
             let mut corners = [[0.0f32; 2]; 2];
-            for ix in 0..2 {
-                for iz in 0..2 {
+            for (ix, row) in corners.iter_mut().enumerate() {
+                for (iz, corner) in row.iter_mut().enumerate() {
                     let dx = if ix == 0 { -1 } else { 1 };
                     let dz = if iz == 0 { -1 } else { 1 };
                     let mut sum = 0.0f32;
@@ -566,7 +621,7 @@ impl Chunk {
                             cnt += 1;
                         }
                     }
-                    corners[ix][iz] = if cnt > 0 { sum / cnt as f32 } else { height };
+                    *corner = if cnt > 0 { sum / cnt as f32 } else { height };
                 }
             }
             let c00 = corners[0][0];
@@ -1115,8 +1170,8 @@ mod tests {
         use crate::world::chunk::{CHUNK_SIZE, CHUNK_VOLUME};
         let mut chunk = Chunk {
             blocks: vec![BlockType::Air; CHUNK_VOLUME],
-            min_surface_y: 9,
-            max_surface_y: 11,
+            min_surface_y: CHUNK_HEIGHT,
+            max_surface_y: 0,
             solid_count: 0,
         };
         for x in 0..CHUNK_SIZE {
@@ -1135,7 +1190,9 @@ mod tests {
         // центру квада, чтобы соседние клетки не смешивались.
         let top_quad = |cell_x: i32, layer: u32| -> Vec<&Vertex> {
             water
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .find(|q| {
                     q.iter().all(|v| v.face_id == 0)
                         && q.iter().all(|v| v.tex_layer == layer)
@@ -1205,6 +1262,121 @@ mod tests {
                 && v.position[1] > 10.0
                 && v.position[1] < 11.0)
         }));
+    }
+
+    /// Гарантия: после меширования верхние грани травы в тайге темнее,
+    /// чем в обычном лесу. Тест проверяет реальные вершины чанка, а не
+    /// только функцию оттенка: именно здесь раньше терялся цвет из-за
+    /// склейки больших квадов (tint считался только в углах квада).
+    #[test]
+    fn taiga_grass_is_cooler_green_after_meshing() {
+        use crate::world::biome::{biome_of, Biome, WORLD_NOISE};
+
+        fn column_biome(wx: i32, wz: i32) -> Biome {
+            biome_of(&WORLD_NOISE.column_info(wx, wz))
+        }
+
+        fn grass_top_tint_avg(cx: i32, cz: i32) -> Option<[f32; 3]> {
+            let chunk = Chunk::generate(cx, cz);
+            let mut is_grass_surface = false;
+            for z in 0..16 {
+                for x in 0..16 {
+                    for y in crate::world::chunk::CHUNK_MIN_Y..crate::world::chunk::CHUNK_MAX_Y {
+                        if chunk.get_block(x, y, z) == BlockType::Grass
+                            && chunk.get_block(x, y + 1, z) == BlockType::Air
+                        {
+                            is_grass_surface = true;
+                        }
+                    }
+                }
+            }
+            if !is_grass_surface {
+                return None;
+            }
+            let meshes = chunk.build_meshes(cx, cz, |_, _, _| false, |_, _, _| BlockType::Air);
+            let layer = TextureId::GrassTop.layer();
+            let mut sum = [0.0f32; 3];
+            let mut count = 0.0f32;
+            for v in &meshes.vertices {
+                if v.face_id == 0 && v.tex_layer == layer && v.position[1] > 40.0 {
+                    for (sum, value) in sum.iter_mut().zip(v.tint) {
+                        *sum += value;
+                    }
+                    count += 1.0;
+                }
+            }
+            (count > 0.0).then(|| [sum[0] / count, sum[1] / count, sum[2] / count])
+        }
+
+        let mut taiga: Option<(i32, i32, [f32; 3])> = None;
+        let mut forest: Option<(i32, i32, [f32; 3])> = None;
+        for cz in (-16..=16).rev() {
+            for cx in (-16..=16).rev() {
+                if taiga.is_some() && forest.is_some() {
+                    break;
+                }
+                let wx = cx * 16 + 8;
+                let wz = cz * 16 + 8;
+                let b = column_biome(wx, wz);
+                if b != Biome::Taiga && b != Biome::Forest {
+                    continue;
+                }
+                // Чанк должен целиком лежать в одном биоме.
+                let corners = [
+                    column_biome(cx * 16, cz * 16),
+                    column_biome(cx * 16 + 15, cz * 16),
+                    column_biome(cx * 16, cz * 16 + 15),
+                    column_biome(cx * 16 + 15, cz * 16 + 15),
+                ];
+                if corners.iter().any(|&c| c != b) {
+                    continue;
+                }
+                if let Some(t) = grass_top_tint_avg(cx, cz) {
+                    if b == Biome::Taiga && taiga.is_none() {
+                        taiga = Some((cx, cz, t));
+                    } else if b == Biome::Forest && forest.is_none() {
+                        forest = Some((cx, cz, t));
+                    }
+                }
+            }
+        }
+        let (tx, tz, taiga_tint) = taiga.expect("не найден чанк тайги");
+        let (fx, fz, forest_tint) = forest.expect("не найден чанк леса");
+        // Тайга холоднее и зеленее: доля синего к зелёному заметно выше,
+        // а зелёный канал не ниже, чем в обычном лесу.
+        assert!(
+            taiga_tint[2] / taiga_tint[1] > (forest_tint[2] / forest_tint[1]) * 1.2,
+            "трава тайги ({tx},{tz}) = {taiga_tint:?} не зеленее леса ({fx},{fz}) = {forest_tint:?}"
+        );
+        assert!(taiga_tint[1] >= forest_tint[1] * 0.98);
+        // Каждая верхняя грань травы в тайге получает холодный оттенок, а
+        // на боках есть тонированный оверлей травы.
+        let chunk = Chunk::generate(tx, tz);
+        let meshes = chunk.build_meshes(tx, tz, |_, _, _| false, |_, _, _| BlockType::Air);
+        let layer = TextureId::GrassTop.layer();
+        let overlay = TextureId::GrassOverlay.layer();
+        let mut checked = 0;
+        let mut overlay_checked = 0;
+        for v in &meshes.vertices {
+            if v.face_id == 0 && v.tex_layer == layer && v.position[1] > 40.0 {
+                assert!(
+                    v.tint[2] > v.tint[0] + 0.2,
+                    "верх травы тайги без холодного оттенка: {:?}",
+                    v.tint
+                );
+                checked += 1;
+            }
+            if v.tex_layer == overlay && (2..=5).contains(&v.face_id) {
+                assert!(
+                    v.tint[2] > v.tint[0] + 0.2,
+                    "оверлей на боку травы тайги без оттенка: {:?}",
+                    v.tint
+                );
+                overlay_checked += 1;
+            }
+        }
+        assert!(checked > 16, "проверено слишком мало граней: {checked}");
+        assert!(overlay_checked > 0, "на боках травы нет оверлея");
     }
 
     #[test]

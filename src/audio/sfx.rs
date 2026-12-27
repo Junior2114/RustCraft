@@ -5,10 +5,12 @@ use std::io::Cursor;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Material {
     Dirt,
+    Sand,
     Stone,
     Wood,
     Leaf,
     Metal,
+    Cloth,
     Water,
 }
 
@@ -22,8 +24,9 @@ impl Material {
             BlockType::Grass
             | BlockType::Dirt
             | BlockType::CompactedDirt
-            | BlockType::Sand
             | BlockType::ShortGrass => Self::Dirt,
+            BlockType::Sand => Self::Sand,
+            BlockType::WhiteWool => Self::Cloth,
             BlockType::Leaves | BlockType::BirchLeaves | BlockType::SpruceLeaves => Self::Leaf,
             BlockType::OakLog
             | BlockType::BirchLog
@@ -72,6 +75,9 @@ pub enum SoundEvent {
     ContainerOpen,
     /// Закрыт сундук.
     ContainerClose,
+    /// Открыта/закрыта деревянная дверца (верстак, печь).
+    DoorOpen,
+    DoorClose,
     /// Крафт завершён.
     Craft,
     /// Клик интерфейса.
@@ -89,7 +95,7 @@ pub enum SoundEvent {
 }
 
 /// Количество независимых слотов кулдауна (по одному на вариант события).
-pub(crate) const SOUND_EVENT_SLOTS: usize = 16;
+pub(crate) const SOUND_EVENT_SLOTS: usize = 18;
 
 impl SoundEvent {
     /// Индекс для кулдауна (антиспам одинаковых звуков).
@@ -111,11 +117,13 @@ impl SoundEvent {
             Self::Hurt => 13,
             Self::FallBig => 14,
             Self::FallSmall => 15,
+            Self::DoorOpen => 16,
+            Self::DoorClose => 17,
         }
     }
 }
 
-/// Один из скачанных звуковых файлов из каталога `sound/`.
+/// Один из звуковых файлов из каталога `sound/`.
 ///
 /// Файлы встроены в бинарник (`include_bytes!`), поэтому на Android не нужно
 /// отдельно распаковывать ресурсы. Никакого синтеза: игра использует только
@@ -126,6 +134,14 @@ pub(crate) enum SoundFile {
     GrassPlace(u8),
     StonePlace(u8),
     WoodPlace(u8),
+    WoodStep(u8),
+    ClothStep(u8),
+    SandStep(u8),
+    IronStep(u8),
+    IronBreak(u8),
+    DoorOpen,
+    DoorClose,
+    Eat(u8),
     ChestOpen,
     ChestClose(u8),
     Hit(u8),
@@ -154,10 +170,42 @@ impl SoundFile {
             Self::WoodPlace(2) => include_bytes!("../../sound/wood/wood_place2.ogg"),
             Self::WoodPlace(3) => include_bytes!("../../sound/wood/wood_place3.ogg"),
             Self::WoodPlace(_) => include_bytes!("../../sound/wood/wood_place4.ogg"),
-            Self::ChestOpen => include_bytes!("../../sound/chest/open.ogg"),
-            Self::ChestClose(1) => include_bytes!("../../sound/chest/close1.ogg"),
-            Self::ChestClose(2) => include_bytes!("../../sound/chest/close2.ogg"),
-            Self::ChestClose(_) => include_bytes!("../../sound/chest/close3.ogg"),
+            Self::WoodStep(1) => include_bytes!("../../sound/wood/wood_step1.ogg"),
+            Self::WoodStep(2) => include_bytes!("../../sound/wood/wood_step2.ogg"),
+            Self::WoodStep(3) => include_bytes!("../../sound/wood/wood_step3.ogg"),
+            Self::WoodStep(4) => include_bytes!("../../sound/wood/wood_step4.ogg"),
+            Self::WoodStep(5) => include_bytes!("../../sound/wood/wood_step5.ogg"),
+            Self::WoodStep(_) => include_bytes!("../../sound/wood/wood_step6.ogg"),
+            Self::ClothStep(1) => include_bytes!("../../sound/cloth/cloth_step1.ogg"),
+            Self::ClothStep(2) => include_bytes!("../../sound/cloth/cloth_step2.ogg"),
+            Self::ClothStep(3) => include_bytes!("../../sound/cloth/cloth_step3.ogg"),
+            Self::ClothStep(_) => include_bytes!("../../sound/cloth/cloth_step4.ogg"),
+            Self::SandStep(1) => include_bytes!("../../sound/sand/sand_step1.ogg"),
+            Self::SandStep(2) => include_bytes!("../../sound/sand/sand_step2.ogg"),
+            Self::SandStep(3) => include_bytes!("../../sound/sand/sand_step3.ogg"),
+            Self::SandStep(4) => include_bytes!("../../sound/sand/sand_step4.ogg"),
+            Self::SandStep(_) => include_bytes!("../../sound/sand/sand_step5.ogg"),
+            Self::IronStep(1) => include_bytes!("../../sound/iron/iron_step1.ogg"),
+            Self::IronStep(2) => include_bytes!("../../sound/iron/iron_step2.ogg"),
+            Self::IronStep(3) => include_bytes!("../../sound/iron/iron_step3.ogg"),
+            Self::IronStep(_) => include_bytes!("../../sound/iron/iron_step4.ogg"),
+            Self::IronBreak(1) => include_bytes!("../../sound/iron/iron_break1.ogg"),
+            Self::IronBreak(2) => include_bytes!("../../sound/iron/iron_break2.ogg"),
+            Self::IronBreak(3) => include_bytes!("../../sound/iron/iron_break3.ogg"),
+            Self::IronBreak(4) => include_bytes!("../../sound/iron/iron_break4.ogg"),
+            Self::IronBreak(5) => include_bytes!("../../sound/iron/iron_break5.ogg"),
+            Self::IronBreak(6) => include_bytes!("../../sound/iron/iron_break6.ogg"),
+            Self::IronBreak(7) => include_bytes!("../../sound/iron/iron_break7.ogg"),
+            Self::IronBreak(_) => include_bytes!("../../sound/iron/iron_break8.ogg"),
+            Self::DoorOpen => include_bytes!("../../sound/door/door_open.ogg"),
+            Self::DoorClose => include_bytes!("../../sound/door/door_close.ogg"),
+            Self::Eat(1) => include_bytes!("../../sound/eat/eat1.ogg"),
+            Self::Eat(2) => include_bytes!("../../sound/eat/eat2.ogg"),
+            Self::Eat(_) => include_bytes!("../../sound/eat/eat3.ogg"),
+            Self::ChestOpen => include_bytes!("../../sound/chest/chest_open.ogg"),
+            Self::ChestClose(1) => include_bytes!("../../sound/chest/chest_close1.ogg"),
+            Self::ChestClose(2) => include_bytes!("../../sound/chest/chest_close2.ogg"),
+            Self::ChestClose(_) => include_bytes!("../../sound/chest/chest_close3.ogg"),
             Self::Hit(1) => include_bytes!("../../sound/damage/hit1.ogg"),
             Self::Hit(2) => include_bytes!("../../sound/damage/hit2.ogg"),
             Self::Hit(_) => include_bytes!("../../sound/damage/hit3.ogg"),
@@ -167,42 +215,62 @@ impl SoundFile {
     }
 }
 
+#[derive(Clone, Copy)]
+enum SoundAction {
+    Step,
+    Place,
+    Break,
+}
+
+/// Выбирает конкретный звуковой файл для материала и действия.
+fn material_file(material: Material, variety: u32, action: SoundAction) -> SoundFile {
+    match material {
+        Material::Water | Material::Dirt | Material::Leaf => match action {
+            SoundAction::Step => SoundFile::GrassStep((variety % 6 + 1) as u8),
+            SoundAction::Place | SoundAction::Break => {
+                SoundFile::GrassPlace((variety % 4 + 1) as u8)
+            }
+        },
+        Material::Sand => SoundFile::SandStep((variety % 5 + 1) as u8),
+        Material::Cloth => SoundFile::ClothStep((variety % 4 + 1) as u8),
+        Material::Stone => SoundFile::StonePlace((variety % 4 + 1) as u8),
+        Material::Wood => match action {
+            SoundAction::Step => SoundFile::WoodStep((variety % 6 + 1) as u8),
+            SoundAction::Place | SoundAction::Break => {
+                SoundFile::WoodPlace((variety % 4 + 1) as u8)
+            }
+        },
+        Material::Metal => match action {
+            SoundAction::Step => SoundFile::IronStep((variety % 4 + 1) as u8),
+            SoundAction::Place => SoundFile::StonePlace((variety % 4 + 1) as u8),
+            SoundAction::Break => SoundFile::IronBreak((variety % 8 + 1) as u8),
+        },
+    }
+}
+
 /// Выбирает конкретный скачанный файл для игрового события.
 ///
 /// `variety` — счётчик повторов; он переключает варианты одного и того же
 /// материала, чтобы шаги и удары не звучали одинаково.
 pub(crate) fn sound_for_event(event: SoundEvent, variety: u32) -> SoundFile {
-    // В sound/ есть отдельные записи для травы, камня и дерева. Для остальных
-    // материалов и служебных событий берём ближайший по характеру файл.
-    fn material_file(material: Material, variety: u32, place: bool) -> SoundFile {
-        match material {
-            Material::Water | Material::Dirt | Material::Leaf => {
-                if place {
-                    SoundFile::GrassPlace((variety % 4 + 1) as u8)
-                } else {
-                    SoundFile::GrassStep((variety % 6 + 1) as u8)
-                }
-            }
-            Material::Stone | Material::Metal => SoundFile::StonePlace((variety % 4 + 1) as u8),
-            Material::Wood => SoundFile::WoodPlace((variety % 4 + 1) as u8),
-        }
-    }
-
     match event {
-        SoundEvent::Step(m) => material_file(m, variety, false),
-        SoundEvent::DigHit(m) => material_file(m, variety, false),
-        SoundEvent::BlockBreak(m) => material_file(m, variety, true),
-        SoundEvent::BlockPlace(m) => material_file(m, variety, true),
-        // Взмах — тихий шелест, ближайший по характеру файл.
-        SoundEvent::Swing => SoundFile::GrassStep((variety % 6 + 1) as u8),
-        SoundEvent::Pickup
-        | SoundEvent::DropThrow
-        | SoundEvent::Craft
-        | SoundEvent::UiClick
-        | SoundEvent::Eat => SoundFile::WoodPlace((variety % 4 + 1) as u8),
+        SoundEvent::Step(m) => material_file(m, variety, SoundAction::Step),
+        SoundEvent::DigHit(m) => match m {
+            Material::Metal => SoundFile::IronBreak((variety % 8 + 1) as u8),
+            other => material_file(other, variety, SoundAction::Step),
+        },
+        SoundEvent::BlockBreak(m) => material_file(m, variety, SoundAction::Break),
+        SoundEvent::BlockPlace(m) => material_file(m, variety, SoundAction::Place),
+        // Взмах — тихий шелест ткани.
+        SoundEvent::Swing => SoundFile::ClothStep((variety % 4 + 1) as u8),
+        SoundEvent::Pickup | SoundEvent::DropThrow => SoundFile::ClothStep((variety % 4 + 1) as u8),
+        SoundEvent::Craft | SoundEvent::UiClick => SoundFile::WoodPlace((variety % 4 + 1) as u8),
         SoundEvent::ContainerOpen => SoundFile::ChestOpen,
         SoundEvent::ContainerClose => SoundFile::ChestClose((variety % 3 + 1) as u8),
-        SoundEvent::ToolBreak => SoundFile::StonePlace((variety % 4 + 1) as u8),
+        SoundEvent::DoorOpen => SoundFile::DoorOpen,
+        SoundEvent::DoorClose => SoundFile::DoorClose,
+        SoundEvent::ToolBreak => SoundFile::IronBreak((variety % 8 + 1) as u8),
+        SoundEvent::Eat => SoundFile::Eat((variety % 3 + 1) as u8),
         SoundEvent::Hurt => SoundFile::Hit((variety % 3 + 1) as u8),
         SoundEvent::FallBig => SoundFile::FallBig,
         SoundEvent::FallSmall => SoundFile::FallSmall,
@@ -253,10 +321,12 @@ mod tests {
         let mut events = Vec::new();
         for material in [
             Material::Dirt,
+            Material::Sand,
             Material::Stone,
             Material::Wood,
             Material::Leaf,
             Material::Metal,
+            Material::Cloth,
         ] {
             events.push(SoundEvent::DigHit(material));
             events.push(SoundEvent::BlockBreak(material));
@@ -268,10 +338,12 @@ mod tests {
             SoundEvent::Pickup,
             SoundEvent::DropThrow,
             SoundEvent::ContainerOpen,
+            SoundEvent::ContainerClose,
+            SoundEvent::DoorOpen,
+            SoundEvent::DoorClose,
             SoundEvent::Craft,
             SoundEvent::UiClick,
             SoundEvent::ToolBreak,
-            SoundEvent::ContainerClose,
             SoundEvent::Eat,
             SoundEvent::Hurt,
             SoundEvent::FallBig,
@@ -284,17 +356,29 @@ mod tests {
         let mut files = Vec::new();
         for i in 1..=6 {
             files.push(SoundFile::GrassStep(i));
+            files.push(SoundFile::WoodStep(i));
+        }
+        for i in 1..=5 {
+            files.push(SoundFile::SandStep(i));
+        }
+        for i in 1..=8 {
+            files.push(SoundFile::IronBreak(i));
         }
         for i in 1..=4 {
             files.push(SoundFile::GrassPlace(i));
             files.push(SoundFile::StonePlace(i));
             files.push(SoundFile::WoodPlace(i));
+            files.push(SoundFile::ClothStep(i));
+            files.push(SoundFile::IronStep(i));
         }
-        files.push(SoundFile::ChestOpen);
         for i in 1..=3 {
             files.push(SoundFile::ChestClose(i));
             files.push(SoundFile::Hit(i));
+            files.push(SoundFile::Eat(i));
         }
+        files.push(SoundFile::ChestOpen);
+        files.push(SoundFile::DoorOpen);
+        files.push(SoundFile::DoorClose);
         files.push(SoundFile::FallBig);
         files.push(SoundFile::FallSmall);
         files
@@ -315,7 +399,7 @@ mod tests {
     #[test]
     fn all_events_resolve_to_a_decodable_sound() {
         for event in all_events() {
-            for variety in 0..5 {
+            for variety in 0..9 {
                 let file = sound_for_event(event, variety);
                 let decoded = decode(file).unwrap_or_else(|| {
                     panic!("{event:?} variety {variety}: {file:?} не декодируется")
@@ -329,10 +413,50 @@ mod tests {
     }
 
     #[test]
+    fn new_materials_use_their_own_recordings() {
+        assert!(matches!(
+            sound_for_event(SoundEvent::Step(Material::Wood), 0),
+            SoundFile::WoodStep(_)
+        ));
+        assert!(matches!(
+            sound_for_event(SoundEvent::Step(Material::Sand), 0),
+            SoundFile::SandStep(_)
+        ));
+        assert!(matches!(
+            sound_for_event(SoundEvent::Step(Material::Cloth), 0),
+            SoundFile::ClothStep(_)
+        ));
+        assert!(matches!(
+            sound_for_event(SoundEvent::Step(Material::Metal), 0),
+            SoundFile::IronStep(_)
+        ));
+        assert!(matches!(
+            sound_for_event(SoundEvent::BlockBreak(Material::Metal), 0),
+            SoundFile::IronBreak(_)
+        ));
+        assert!(matches!(
+            sound_for_event(SoundEvent::Eat, 0),
+            SoundFile::Eat(_)
+        ));
+        assert_eq!(
+            sound_for_event(SoundEvent::DoorOpen, 0),
+            SoundFile::DoorOpen
+        );
+        assert_eq!(
+            sound_for_event(SoundEvent::DoorClose, 0),
+            SoundFile::DoorClose
+        );
+    }
+
+    #[test]
     fn variety_changes_the_file() {
         assert_ne!(
             sound_for_event(SoundEvent::Step(Material::Wood), 0),
             sound_for_event(SoundEvent::Step(Material::Wood), 1)
+        );
+        assert_ne!(
+            sound_for_event(SoundEvent::Eat, 0),
+            sound_for_event(SoundEvent::Eat, 1)
         );
         assert_ne!(
             sound_for_event(SoundEvent::ContainerClose, 0),
@@ -354,6 +478,8 @@ mod tests {
         use crate::block::BlockType;
         assert_eq!(Material::of(BlockType::Grass), Material::Dirt);
         assert_eq!(Material::of(BlockType::Dirt), Material::Dirt);
+        assert_eq!(Material::of(BlockType::Sand), Material::Sand);
+        assert_eq!(Material::of(BlockType::WhiteWool), Material::Cloth);
         assert_eq!(Material::of(BlockType::OakLog), Material::Wood);
         assert_eq!(Material::of(BlockType::Chest), Material::Wood);
         assert_eq!(Material::of(BlockType::Leaves), Material::Leaf);

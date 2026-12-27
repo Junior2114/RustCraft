@@ -32,6 +32,7 @@ pub enum SlotTarget {
     Inv(usize),   // 0..36
     Craft(usize), // 0..9
     Armor(usize), // 0..4 (0 = Шлем, 1 = Нагрудник, 2 = Поножи, 3 = Ботинки)
+    Lantern,      // слот фонаря: светит в правой руке
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +44,8 @@ pub struct DragDistribute {
 pub struct Inventory {
     pub slots: [Option<ItemStack>; 36],
     pub armor_slots: [Option<ItemStack>; 4],
+    /// Фонарь в руке: отдельный слот, даёт свет вокруг игрока.
+    pub lantern_slot: Option<ItemStack>,
     pub selected: usize,
     pub cursor_item: Option<ItemStack>,
     pub pickup_banner_timer: f32,
@@ -79,6 +82,7 @@ impl Default for Inventory {
             craft_grid: [None; 9],
             drag_distribute: None,
             armor_slots: [None; 4],
+            lantern_slot: None,
             creative_tab: 0,
         }
     }
@@ -138,6 +142,18 @@ impl Inventory {
         )
     }
 
+    /// В слоте фонаря может лежать только фонарь.
+    #[inline]
+    pub fn can_store_lantern(block: BlockType) -> bool {
+        block == BlockType::Lantern
+    }
+
+    /// Надет ли фонарь (в слоте фонаря).
+    #[inline]
+    pub fn has_lantern(&self) -> bool {
+        matches!(self.lantern_slot, Some(s) if s.block == BlockType::Lantern)
+    }
+
     pub fn total_armor_points(&self) -> u8 {
         self.armor_slots
             .iter()
@@ -145,11 +161,46 @@ impl Inventory {
             .map(|stack| stack.block.armor_points())
             .sum()
     }
+
+    /// Какие части железной брони надеты: [шлем, нагрудник, поножи, ботинки].
+    pub fn armor_mask(&self) -> [bool; 4] {
+        let worn = |slot: usize, piece: BlockType| matches!(self.armor_slots[slot], Some(s) if s.block == piece);
+        [
+            worn(0, BlockType::IronHelmet),
+            worn(1, BlockType::IronChestplate),
+            worn(2, BlockType::IronLeggings),
+            worn(3, BlockType::IronBoots),
+        ]
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lantern_only_fits_lantern_slot() {
+        let mut inv = Inventory {
+            cursor_item: Some(ItemStack::new(BlockType::Stone, 1)),
+            ..Default::default()
+        };
+        inv.handle_lantern_slot_click(false);
+        assert!(
+            inv.lantern_slot.is_none(),
+            "камень не должен влезать в слот фонаря"
+        );
+        assert!(inv.cursor_item.is_some());
+
+        inv.cursor_item = Some(ItemStack::new(BlockType::Lantern, 1));
+        inv.handle_lantern_slot_click(false);
+        assert!(inv.has_lantern());
+        assert!(inv.cursor_item.is_none());
+
+        // Обратно на курсор.
+        inv.handle_lantern_slot_click(false);
+        assert!(!inv.has_lantern());
+        assert_eq!(inv.cursor_item.map(|s| s.block), Some(BlockType::Lantern));
+    }
 
     #[test]
     fn armor_pieces_only_fit_their_own_slot() {
@@ -170,8 +221,10 @@ mod tests {
             assert!(!Inventory::can_equip_armor(i, BlockType::Stone));
         }
 
-        let mut inv = Inventory::default();
-        inv.cursor_item = Some(ItemStack::new(BlockType::IronBoots, 1));
+        let mut inv = Inventory {
+            cursor_item: Some(ItemStack::new(BlockType::IronBoots, 1)),
+            ..Default::default()
+        };
         inv.handle_armor_slot_click(0, false);
         assert!(
             inv.armor_slots[0].is_none(),
@@ -187,6 +240,24 @@ mod tests {
             Some(BlockType::IronBoots)
         );
         assert!(inv.cursor_item.is_none());
-        assert_eq!(inv.total_armor_points(), 1);
+        assert_eq!(inv.total_armor_points(), 2, "ботинки дают 2 очка брони");
+        assert_eq!(inv.armor_mask(), [false, false, false, true]);
+
+        // Надетая броня попадает в маску ровно по своим слотам.
+        let pieces = [
+            BlockType::IronHelmet,
+            BlockType::IronChestplate,
+            BlockType::IronLeggings,
+            BlockType::IronBoots,
+        ];
+        let mut full = Inventory::default();
+        for (i, &piece) in pieces.iter().enumerate() {
+            full.armor_slots[i] = Some(ItemStack::new(piece, 1));
+            let mut expected = [false; 4];
+            for e in expected.iter_mut().take(i + 1) {
+                *e = true;
+            }
+            assert_eq!(full.armor_mask(), expected);
+        }
     }
 }

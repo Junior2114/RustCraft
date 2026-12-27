@@ -1,5 +1,6 @@
 pub mod hud;
 pub mod inventory_ui;
+pub mod main_menu;
 pub mod overlay;
 pub mod pause_menu;
 pub mod touch_controls;
@@ -29,6 +30,11 @@ pub struct BlockIcons {
     pub food_empty: egui::TextureHandle,
     pub food_full: egui::TextureHandle,
     pub food_half: egui::TextureHandle,
+    /// Подсказки пустых слотов брони: [шлем, нагрудник, поножи, ботинки].
+    pub armor_hints: [egui::TextureHandle; 4],
+    /// Панорама главного меню: 6 кадров `textures/panorama_0..5.png`,
+    /// которые медленно прокручиваются на фоне меню.
+    pub panorama: Vec<egui::TextureHandle>,
 }
 
 impl BlockIcons {
@@ -57,7 +63,7 @@ impl UiContext {
         fonts.font_data.insert(
             "custom_cyrillic".to_owned(),
             Arc::new(egui::FontData::from_static(include_bytes!(
-                "../../textures/font.ttf"
+                "../../textures/fonts/font.ttf"
             ))),
         );
         fonts
@@ -104,6 +110,38 @@ impl UiContext {
         let food_empty = load_heart("food_empty", &assets.food.container);
         let food_full = load_heart("food_full", &assets.food.full);
         let food_half = load_heart("food_half", &assets.food.half);
+        let armor_hints = [
+            load_heart("armor_hint_helmet", &assets.armor_hints.helmet),
+            load_heart("armor_hint_chestplate", &assets.armor_hints.chestplate),
+            load_heart("armor_hint_leggings", &assets.armor_hints.leggings),
+            load_heart("armor_hint_boots", &assets.armor_hints.boots),
+        ];
+        let panorama_bytes: [&[u8]; 6] = [
+            include_bytes!("../../textures/panorama_0.png"),
+            include_bytes!("../../textures/panorama_1.png"),
+            include_bytes!("../../textures/panorama_2.png"),
+            include_bytes!("../../textures/panorama_3.png"),
+            include_bytes!("../../textures/panorama_4.png"),
+            include_bytes!("../../textures/panorama_5.png"),
+        ];
+        let panorama = panorama_bytes
+            .iter()
+            .enumerate()
+            .map(|(i, bytes)| {
+                let img = image::load_from_memory(bytes)
+                    .expect("Ошибка загрузки панорамы меню")
+                    .to_rgba8();
+                let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                    [img.width() as usize, img.height() as usize],
+                    img.as_raw(),
+                );
+                ctx.load_texture(
+                    format!("panorama_{i}"),
+                    color_image,
+                    egui::TextureOptions::LINEAR,
+                )
+            })
+            .collect();
         let viewport_id = ctx.viewport_id();
         let state = egui_winit::State::new(
             ctx.clone(),
@@ -137,6 +175,8 @@ impl UiContext {
                 food_empty,
                 food_full,
                 food_half,
+                armor_hints,
+                panorama,
             },
         }
     }

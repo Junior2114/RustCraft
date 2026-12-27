@@ -24,15 +24,15 @@ impl FurnaceState {
     /// Длительность горения 1 единицы топлива в секундах (как в Minecraft)
     pub fn fuel_duration(block: BlockType) -> Option<f32> {
         match block {
-            BlockType::Coal => Some(80.0),          // 8 предметов
-            BlockType::OakPlanks => Some(15.0),     // 1.5 предмета
-            BlockType::OakLog => Some(15.0),        // 1.5 предмета
-            BlockType::BirchPlanks => Some(15.0),   // 1.5 предмета
-            BlockType::BirchLog => Some(15.0),      // 1.5 предмета
-            BlockType::SprucePlanks => Some(15.0),  // 1.5 предмета
-            BlockType::SpruceLog => Some(15.0),     // 1.5 предмета
-            BlockType::CraftingTable => Some(15.0), // 1.5 предмета
-            BlockType::Stick => Some(5.0),          // 0.5 предмета
+            BlockType::Coal | BlockType::Charcoal => Some(80.0), // 8 предметов
+            BlockType::OakPlanks => Some(15.0),                  // 1.5 предмета
+            BlockType::OakLog => Some(15.0),                     // 1.5 предмета
+            BlockType::BirchPlanks => Some(15.0),                // 1.5 предмета
+            BlockType::BirchLog => Some(15.0),                   // 1.5 предмета
+            BlockType::SprucePlanks => Some(15.0),               // 1.5 предмета
+            BlockType::SpruceLog => Some(15.0),                  // 1.5 предмета
+            BlockType::CraftingTable => Some(15.0),              // 1.5 предмета
+            BlockType::Stick => Some(5.0),                       // 0.5 предмета
             BlockType::WoodenPickaxe | BlockType::WoodenAxe | BlockType::WoodenShovel => Some(10.0), // 1 предмет
             _ => None,
         }
@@ -41,12 +41,23 @@ impl FurnaceState {
     /// Рецепт переплавки (сырьё -> готовый предмет)
     pub fn smelting_result(block: BlockType) -> Option<BlockType> {
         match block {
-            BlockType::RawIron | BlockType::IronOre => Some(BlockType::IronIngot),
-            BlockType::RawGold | BlockType::GoldOre => Some(BlockType::GoldIngot),
+            // В Minecraft рудные блоки не плавятся: сначала их добывают
+            // киркой (выпадает сырьё), затем плавят сырьё.
+            BlockType::RawIron => Some(BlockType::IronIngot),
+            BlockType::RawGold => Some(BlockType::GoldIngot),
             BlockType::Cobblestone => Some(BlockType::Stone),
-            BlockType::OakLog => Some(BlockType::Coal), // древесный уголь
-            BlockType::BirchLog => Some(BlockType::Coal), // древесный уголь
-            BlockType::SpruceLog => Some(BlockType::Coal), // древесный уголь
+            // Брёвна дают древесный уголь, а не каменный уголь.
+            BlockType::OakLog | BlockType::BirchLog | BlockType::SpruceLog => {
+                Some(BlockType::Charcoal)
+            }
+            // Еда: сырьё переплавляется в более сытный готовый продукт.
+            BlockType::Beef => Some(BlockType::CookedBeef),
+            BlockType::RawChicken => Some(BlockType::CookedChicken),
+            BlockType::Cod => Some(BlockType::CookedCod),
+            BlockType::Salmon => Some(BlockType::CookedSalmon),
+            BlockType::Mutton => Some(BlockType::CookedMutton),
+            BlockType::Porkchop => Some(BlockType::CookedPorkchop),
+            BlockType::Potato => Some(BlockType::BakedPotato),
             _ => None,
         }
     }
@@ -72,32 +83,32 @@ impl FurnaceState {
             self.burn_time = (self.burn_time - dt).max(0.0);
         }
 
-        if self.can_smelt() {
-            if self.burn_time <= 0.0 {
-                if let Some(fuel_stack) = &mut self.fuel {
-                    if let Some(dur) = Self::fuel_duration(fuel_stack.block) {
-                        self.burn_time = dur;
-                        self.max_burn_time = dur;
-                        if fuel_stack.count > 1 {
-                            fuel_stack.count -= 1;
-                        } else {
-                            self.fuel = None;
-                        }
+        if self.can_smelt() && self.burn_time <= 0.0 {
+            if let Some(fuel_stack) = &mut self.fuel {
+                if let Some(dur) = Self::fuel_duration(fuel_stack.block) {
+                    self.burn_time = dur;
+                    self.max_burn_time = dur;
+                    if fuel_stack.count > 1 {
+                        fuel_stack.count -= 1;
+                    } else {
+                        self.fuel = None;
                     }
                 }
             }
+        }
 
-            if self.burn_time > 0.0 {
-                self.cook_time += dt;
-                if self.cook_time >= SMELT_DURATION {
-                    self.cook_time = 0.0;
-                    self.smelt_one();
-                }
-            } else {
-                self.cook_time = (self.cook_time - dt * 2.0).max(0.0);
+        if self.can_smelt() && self.burn_time > 0.0 {
+            self.cook_time += dt;
+            // Не теряем остаток шага: при большом dt в одном тике может
+            // завершиться больше одной плавки.
+            while self.cook_time >= SMELT_DURATION && self.can_smelt() && self.burn_time > 0.0 {
+                self.cook_time -= SMELT_DURATION;
+                self.smelt_one();
             }
         } else {
-            self.cook_time = 0.0;
+            // Как в Minecraft: без плавки прогресс не сбрасывается мгновенно,
+            // а убывает вдвое быстрее, чем растёт (2 тика за тик).
+            self.cook_time = (self.cook_time - dt * 2.0).max(0.0);
         }
 
         was_burning != self.is_burning()
@@ -121,6 +132,40 @@ impl FurnaceState {
             Some(out) if out.block == res_block => out.count += 1,
             None => self.output = Some(ItemStack::new(res_block, 1)),
             _ => {}
+        }
+    }
+
+    /// Shift+ЛКМ по слоту инвентаря: сырьё кладётся в верхний слот, топливо —
+    /// в нижний (как в Minecraft). Возвращает `true`, если что-то перенесено.
+    pub fn insert_from_inventory(&mut self, inv: &mut Inventory, inv_slot: usize) -> bool {
+        let Some(stack) = inv.slots.get(inv_slot).copied().flatten() else {
+            return false;
+        };
+        let target = if Self::smelting_result(stack.block).is_some() {
+            &mut self.input
+        } else if Self::fuel_duration(stack.block).is_some() {
+            &mut self.fuel
+        } else {
+            return false;
+        };
+        let max_stack = stack.block.max_stack_size();
+        match target {
+            None => {
+                *target = Some(stack);
+                inv.slots[inv_slot] = None;
+                true
+            }
+            Some(slot) if slot.block == stack.block && slot.count < max_stack => {
+                let add = (max_stack - slot.count).min(stack.count);
+                slot.count += add;
+                if add == stack.count {
+                    inv.slots[inv_slot] = None;
+                } else if let Some(rest) = &mut inv.slots[inv_slot] {
+                    rest.count -= add;
+                }
+                true
+            }
+            _ => false,
         }
     }
 
@@ -193,5 +238,44 @@ impl FurnaceState {
         } else {
             crate::items::apply_left_click_pub(&mut inv.cursor_item, target);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shift_insert_puts_ore_in_input_and_coal_in_fuel() {
+        let mut furnace = FurnaceState::default();
+        let mut inv = Inventory::default();
+        inv.slots[0] = Some(ItemStack::new(BlockType::RawIron, 5));
+        inv.slots[1] = Some(ItemStack::new(BlockType::Coal, 3));
+        inv.slots[2] = Some(ItemStack::new(BlockType::Stone, 7));
+
+        assert!(furnace.insert_from_inventory(&mut inv, 0));
+        assert_eq!(furnace.input.map(|s| s.block), Some(BlockType::RawIron));
+        assert!(inv.slots[0].is_none());
+
+        assert!(furnace.insert_from_inventory(&mut inv, 1));
+        assert_eq!(furnace.fuel.map(|s| s.block), Some(BlockType::Coal));
+        assert!(inv.slots[1].is_none());
+
+        // Камень не сырьё и не топливо — остаётся в инвентаре.
+        assert!(!furnace.insert_from_inventory(&mut inv, 2));
+        assert!(inv.slots[2].is_some());
+    }
+
+    #[test]
+    fn smelting_keeps_progress_when_step_is_large() {
+        let mut furnace = FurnaceState {
+            input: Some(ItemStack::new(BlockType::RawIron, 1)),
+            fuel: Some(ItemStack::new(BlockType::Coal, 1)),
+            ..Default::default()
+        };
+        // Шаг больше половины плавки не должен терять остаток времени.
+        furnace.tick(SMELT_DURATION + 0.5);
+        assert_eq!(furnace.output.map(|s| s.block), Some(BlockType::IronIngot));
+        assert!((furnace.cook_time - 0.5).abs() < 1e-4);
     }
 }

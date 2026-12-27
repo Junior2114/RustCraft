@@ -24,6 +24,7 @@ fn furnace_center([x, y, z]: [i32; 3]) -> Vec3 {
 enum LightKind {
     Furnace([i32; 3]),
     Torch([i32; 3]),
+    Lantern,
 }
 
 /// Держит `MAX_POINT_LIGHTS` ближайших кандидатов в отсортированном массиве
@@ -84,6 +85,11 @@ impl GameState {
             }
         }
 
+        // Фонарь в слоте фонаря: свет всегда рядом с игроком (в правой руке).
+        if self.hotbar.has_lantern() {
+            consider_nearest(&mut best, &mut count, 0.0, LightKind::Lantern);
+        }
+
         let mut set = PointLightSet::EMPTY;
         for (_, kind) in best.iter().take(count) {
             let kind = *kind;
@@ -114,6 +120,14 @@ impl GameState {
                         1.35 + phase.sin() * 0.10,
                     )
                 }
+                LightKind::Lantern => {
+                    let fwd = self.player.camera.forward();
+                    let right = fwd.cross(Vec3::Y).normalize_or_zero();
+                    let pos =
+                        self.player.eye_position() + fwd * 0.55 + right * 0.28 - Vec3::Y * 0.28;
+                    let phase = self.elapsed_time * 5.1;
+                    (pos, 15.0, 1.45 + phase.sin() * 0.08)
+                }
             };
             set.push(PointLight {
                 position,
@@ -139,7 +153,7 @@ impl GameState {
         let eye = self.player.eye_position();
         let eye_y = eye.y.floor() as i32;
         let y_lo = (eye_y - 20).max(0);
-        let y_hi = (eye_y + 20).min(crate::chunk::CHUNK_HEIGHT as i32 - 1);
+        let y_hi = (eye_y + 20).min(crate::chunk::CHUNK_MAX_Y - 1);
 
         let positions = &self.world.torch_positions;
         let seed = &mut self.torch_glow_seed;

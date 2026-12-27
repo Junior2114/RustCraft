@@ -87,20 +87,23 @@ pub fn tree_blocks_with(
         _ => false,
     };
 
+    // Дубы бывают с толстым стволом 2×2 и ветвями, поэтому листву собираем
+    // в радиусе 2 вокруг каждого верхнего бревна (не выше и не ниже кроны).
     let mut leaves = Vec::new();
-    'layers: for dy in -2..=1i32 {
-        let y = top_y + dy;
-        let radius = if dy >= 0 { 1 } else { 2 };
-        for dz in -radius..=radius {
-            for dx in -radius..=radius {
-                let pos = [top[0] + dx, y, top[2] + dz];
-                if logs.contains(&pos) {
-                    continue;
-                }
-                if is_leaf(block_at(pos)) {
-                    leaves.push(pos);
-                    if leaves.len() >= MAX_TREE_LEAVES {
-                        break 'layers;
+    'layers: for log_pos in logs.iter().filter(|p| p[1] >= top_y - 2) {
+        for dy in -3..=1i32 {
+            let y = top_y + dy;
+            for dz in -2..=2i32 {
+                for dx in -2..=2i32 {
+                    let pos = [log_pos[0] + dx, y, log_pos[2] + dz];
+                    if logs.contains(&pos) || leaves.contains(&pos) {
+                        continue;
+                    }
+                    if is_leaf(block_at(pos)) {
+                        leaves.push(pos);
+                        if leaves.len() >= MAX_TREE_LEAVES {
+                            break 'layers;
+                        }
                     }
                 }
             }

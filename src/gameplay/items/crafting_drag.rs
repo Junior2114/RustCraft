@@ -46,7 +46,12 @@ impl Inventory {
         let mut remaining = stack.count;
         for slot in &self.slots {
             match slot {
-                None => return true,
+                None => {
+                    if max_stack >= remaining {
+                        return true;
+                    }
+                    remaining -= max_stack;
+                }
                 Some(s) if s.block == stack.block && s.count < max_stack => {
                     let space = max_stack - s.count;
                     if space >= remaining {
@@ -65,6 +70,7 @@ impl Inventory {
             SlotTarget::Inv(i) => self.slots[i],
             SlotTarget::Craft(i) => self.craft_grid[i],
             SlotTarget::Armor(i) => self.armor_slots[i],
+            SlotTarget::Lantern => self.lantern_slot,
         }
     }
 
@@ -73,6 +79,7 @@ impl Inventory {
             SlotTarget::Inv(i) => self.slots[i] = val,
             SlotTarget::Craft(i) => self.craft_grid[i] = val,
             SlotTarget::Armor(i) => self.armor_slots[i] = val,
+            SlotTarget::Lantern => self.lantern_slot = val,
         }
     }
 

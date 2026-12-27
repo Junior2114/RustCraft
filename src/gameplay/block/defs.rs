@@ -1,5 +1,20 @@
 use super::*;
 
+/// Еда и прочие плоские предметы: не ставятся в мир, стакаются по 64.
+const fn flat_food(name: &'static str, texture: TextureId) -> BlockDef {
+    BlockDef {
+        name,
+        hardness: 0.0,
+        preferred_tool: None,
+        min_tier: None,
+        tool_info: None,
+        visual: BlockVisual::FlatItem(texture),
+        is_opaque: false,
+        in_creative: true,
+        drop: None,
+    }
+}
+
 const fn apple_leaves(name: &'static str, texture: TextureId) -> BlockDef {
     BlockDef {
         name,
@@ -1019,6 +1034,78 @@ impl BlockType {
                 in_creative: true,
                 drop: Some(Self::SprucePlanks),
             },
+            Self::Beef => &FOOD_DEFS[0],
+            Self::CookedBeef => &FOOD_DEFS[1],
+            Self::RawChicken => &FOOD_DEFS[2],
+            Self::CookedChicken => &FOOD_DEFS[3],
+            Self::Cod => &FOOD_DEFS[4],
+            Self::CookedCod => &FOOD_DEFS[5],
+            Self::Salmon => &FOOD_DEFS[6],
+            Self::CookedSalmon => &FOOD_DEFS[7],
+            Self::Mutton => &FOOD_DEFS[8],
+            Self::CookedMutton => &FOOD_DEFS[9],
+            Self::Porkchop => &FOOD_DEFS[10],
+            Self::CookedPorkchop => &FOOD_DEFS[11],
+            Self::Potato => &FOOD_DEFS[12],
+            Self::BakedPotato => &FOOD_DEFS[13],
+            Self::Carrot => &FOOD_DEFS[14],
+            Self::Beetroot => &FOOD_DEFS[15],
+            Self::Bread => &FOOD_DEFS[16],
+            Self::Cookie => &FOOD_DEFS[17],
+            Self::Lantern => &LANTERN_DEF,
+            Self::Charcoal => &CHARCOAL_DEF,
+            Self::Bedrock => &BEDROCK_DEF,
         }
     }
 }
+
+/// Древесный уголь: получается переплавкой брёвен, как в Minecraft.
+static CHARCOAL_DEF: BlockDef = flat_food("Древесный уголь", TextureId::Charcoal);
+
+/// Бедрок: твёрдый блок дна мира, неразрушимый в выживании.
+static BEDROCK_DEF: BlockDef = BlockDef {
+    name: "Бедрок",
+    hardness: -1.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::Bedrock),
+    is_opaque: true,
+    in_creative: true,
+    drop: None,
+};
+
+/// Все виды еды в том же порядке, что и `BlockType` (100..117).
+static FOOD_DEFS: [BlockDef; 18] = [
+    flat_food("Сырая говядина", TextureId::Beef),
+    flat_food("Жареная говядина", TextureId::CookedBeef),
+    flat_food("Сырая курица", TextureId::RawChicken),
+    flat_food("Жареная курица", TextureId::CookedChicken),
+    flat_food("Сырая треска", TextureId::Cod),
+    flat_food("Жареная треска", TextureId::CookedCod),
+    flat_food("Сырой лосось", TextureId::Salmon),
+    flat_food("Жареный лосось", TextureId::CookedSalmon),
+    flat_food("Сырая баранина", TextureId::Mutton),
+    flat_food("Жареная баранина", TextureId::CookedMutton),
+    flat_food("Сырая свинина", TextureId::Porkchop),
+    flat_food("Жареная свинина", TextureId::CookedPorkchop),
+    flat_food("Картофель", TextureId::Potato),
+    flat_food("Печёный картофель", TextureId::BakedPotato),
+    flat_food("Морковь", TextureId::Carrot),
+    flat_food("Свёкла", TextureId::Beetroot),
+    flat_food("Хлеб", TextureId::Bread),
+    flat_food("Печенье", TextureId::Cookie),
+];
+
+/// Фонарь: носимый предмет, который ставится в слот фонаря и светит в руке.
+static LANTERN_DEF: BlockDef = BlockDef {
+    name: "Фонарь",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::FlatItem(TextureId::Lantern),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::Lantern),
+};

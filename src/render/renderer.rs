@@ -1,7 +1,8 @@
 use crate::{
     camera::CameraUniform,
     chunk::{
-        Chunk, CHUNK_HEIGHT, CHUNK_SIZE, CROSS_PLANT_MAX, CROSS_PLANT_MIN, LADDER_WALL_OFFSET,
+        Chunk, CHUNK_HEIGHT, CHUNK_MIN_Y, CHUNK_SIZE, CROSS_PLANT_MAX, CROSS_PLANT_MIN,
+        LADDER_WALL_OFFSET,
     },
     game::GameState,
     gameplay::game::interaction::REACH_DISTANCE,
@@ -32,6 +33,9 @@ const MAX_RENDERED_CHESTS: usize = 128;
 pub struct StevePreview {
     pub viewport: [f32; 4],
     pub look: [f32; 2],
+    /// Прямоугольник в физических пикселях, который нельзя перекрывать
+    /// (подсказка с названием предмета).
+    pub exclude: Option<[f32; 4]>,
 }
 
 /// Пирамида видимости для отсечения чанков за пределами экрана.
@@ -689,7 +693,7 @@ impl Renderer {
                 }
                 let min = Vec3::new(
                     cx as f32 * CHUNK_SIZE as f32,
-                    0.0,
+                    CHUNK_MIN_Y as f32,
                     cz as f32 * CHUNK_SIZE as f32,
                 );
                 let max =
@@ -772,7 +776,7 @@ impl Renderer {
                 }
                 let min = Vec3::new(
                     cx as f32 * CHUNK_SIZE as f32,
-                    0.0,
+                    CHUNK_MIN_Y as f32,
                     cz as f32 * CHUNK_SIZE as f32,
                 );
                 let max =
@@ -836,7 +840,7 @@ impl Renderer {
                 }
                 let min = Vec3::new(
                     cx as f32 * CHUNK_SIZE as f32,
-                    0.0,
+                    CHUNK_MIN_Y as f32,
                     cz as f32 * CHUNK_SIZE as f32,
                 );
                 let max =
@@ -954,8 +958,13 @@ impl Renderer {
             return;
         }
 
-        game.steve_model
-            .update_inventory_preview(queue, look_x, look_y);
+        game.steve_model.update_inventory_preview(
+            queue,
+            look_x,
+            look_y,
+            game.hotbar.armor_mask(),
+            game.hotbar.has_lantern(),
+        );
 
         let aspect = vw / vh;
         let half_h = 1.08;
@@ -1023,8 +1032,59 @@ impl Renderer {
             game.steve_model.index_buffer.slice(..),
             wgpu::IndexFormat::Uint32,
         );
-        preview_pass.draw_indexed(0..game.steve_model.num_indices.get(), 0, 0..1);
+        // Подсказка с названием предмета уже нарисована egui: рисуем Стива
+        // только вокруг её прямоугольника, чтобы он не перекрывал текст.
+        for [sx, sy, sw, sh] in preview_scissor_bands([vx, vy, vw, vh], preview.exclude) {
+            preview_pass.set_scissor_rect(sx, sy, sw, sh);
+            preview_pass.draw_indexed(0..game.steve_model.num_indices.get(), 0, 0..1);
+        }
     }
+}
+
+/// Прямоугольники (x, y, ширина, высота) внутри `viewport`, которые не
+/// попадают в `cut`. Если `cut` нет или он не пересекает портрет, возвращает
+/// весь портрет одним прямоугольником.
+fn preview_scissor_bands(viewport: [f32; 4], cut: Option<[f32; 4]>) -> Vec<[u32; 4]> {
+    let round_rect = |r: [f32; 4]| -> (i32, i32, i32, i32) {
+        let x0 = r[0].floor() as i32;
+        let y0 = r[1].floor() as i32;
+        let x1 = (r[0] + r[2]).ceil() as i32;
+        let y1 = (r[1] + r[3]).ceil() as i32;
+        (x0, y0, x1, y1)
+    };
+    let (vx0, vy0, vx1, vy1) = round_rect(viewport);
+    let full = || {
+        vec![[
+            vx0 as u32,
+            vy0 as u32,
+            (vx1 - vx0).max(0) as u32,
+            (vy1 - vy0).max(0) as u32,
+        ]]
+    };
+    let Some(cut) = cut else {
+        return full();
+    };
+    let (cx0, cy0, cx1, cy1) = round_rect(cut);
+    let ix0 = cx0.max(vx0);
+    let iy0 = cy0.max(vy0);
+    let ix1 = cx1.min(vx1);
+    let iy1 = cy1.min(vy1);
+    if ix0 >= ix1 || iy0 >= iy1 {
+        return full();
+    }
+    let mut bands = Vec::new();
+    let mut push = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        if x1 > x0 && y1 > y0 {
+            bands.push([x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32]);
+        }
+    };
+    // Сверху и снизу от подсказки — во всю ширину портрета.
+    push(vx0, vy0, vx1, iy0);
+    push(vx0, iy1, vx1, vy1);
+    // Слева и справа от подсказки — только по её высоте.
+    push(vx0, iy0, ix0, iy1);
+    push(ix1, iy0, vx1, iy1);
+    bands
 }
 
 /// Габариты блока под прицелом (факел — его 3D-столбик 2×10×2 пикселя).

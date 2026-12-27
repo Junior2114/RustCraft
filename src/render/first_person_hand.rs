@@ -4,7 +4,7 @@ use crate::{
     cube::Vertex,
     mesh_builder::MeshBuilder,
 };
-use glam::{Mat4, Vec2, Vec3};
+use glam::{EulerRot, Mat4, Quat, Vec2, Vec3};
 use std::cell::Cell;
 
 const MAX_HAND_VERTICES: usize = 4096;
@@ -17,7 +17,10 @@ pub struct HandUpdateParams {
     pub walk_phase: f32,
     pub limb_swing: f32,
     pub punch_progress: f32,
-    pub eat_timer: f32,
+    /// Игрок сейчас ест (удерживает ПКМ на еде).
+    pub eating: bool,
+    /// Сколько секунд длится поедание (для покачивания предмета).
+    pub eat_elapsed: f32,
     pub hand_sway: Vec2,
     pub held_block: Option<BlockType>,
 }
@@ -66,7 +69,8 @@ impl FirstPersonHand {
             walk_phase,
             limb_swing,
             punch_progress,
-            eat_timer,
+            eating,
+            eat_elapsed,
             hand_sway,
             held_block,
         } = params;
@@ -87,43 +91,115 @@ impl FirstPersonHand {
         let bob_y = (walk_phase).sin().abs() * 0.025 * limb_swing;
         let swing_t = (punch_progress * std::f32::consts::PI).sin();
 
-        let is_eating = eat_timer > 0.0;
-        let eat_bob_x = if is_eating {
-            (eat_timer * 28.0).sin() * 0.03
+        // Анимация поедания как в Minecraft: предмет плавно уезжает к центру
+        // экрана к лицу и ритмично покачивается вверх-вниз с лёгким
+        // поворотом (период 8 тиков = 0,4 с).
+        let eat_weight = if eating {
+            (eat_elapsed / 0.18).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let eat_bob_y = if is_eating {
-            (eat_timer * 28.0).cos().abs() * 0.045
-        } else {
-            0.0
-        };
+        let eat_phase = eat_elapsed * std::f32::consts::TAU / 0.4;
+        let eat_chew = if eating { eat_phase.sin() } else { 0.0 };
+        let eat_bob = if eating { eat_phase.cos().abs() } else { 0.0 };
 
         // Общие позы для предмета в руке (включая анимацию поедания) и блока в руке.
-        let item_base = if is_eating {
-            Mat4::from_translation(Vec3::new(0.18 + eat_bob_x, -0.22 - eat_bob_y, -0.54))
-                * Mat4::from_rotation_y(-0.85)
-                * Mat4::from_rotation_x(0.35 + (eat_timer * 28.0).sin() * 0.14)
-                * Mat4::from_rotation_z(0.25)
-        } else {
-            Mat4::from_translation(Vec3::new(
-                0.44 + bob_x + hand_sway.x - swing_t * 0.24,
-                -0.34 - bob_y + hand_sway.y - swing_t * 0.14,
-                -0.72 - swing_t * 0.18,
-            )) * Mat4::from_rotation_y(-0.38 - swing_t * 0.65)
-                * Mat4::from_rotation_x(0.18 - swing_t * 0.95)
-                * Mat4::from_rotation_z(0.15 + swing_t * 0.35)
-        };
+        // Предмет приподнят над ладонью и не врезается в предплечье.
+        let rest_pos = Vec3::new(
+            0.44 + bob_x + hand_sway.x - swing_t * 0.24,
+            -0.26 - bob_y + hand_sway.y - swing_t * 0.14,
+            -0.72 - swing_t * 0.18,
+        );
+        let rest_q = Quat::from_euler(
+            EulerRot::YXZ,
+            -0.38 - swing_t * 0.65,
+            0.18 - swing_t * 0.95,
+            0.15 + swing_t * 0.35,
+        );
+        let eat_pos = Vec3::new(0.03 + eat_chew * 0.012, -0.20 - eat_bob * 0.04, -0.50);
+        let eat_q = Quat::from_euler(
+            EulerRot::YXZ,
+            -0.58 + eat_chew * 0.10,
+            0.48 + eat_chew * 0.16,
+            0.32,
+        );
+        let item_base = Mat4::from_rotation_translation(
+            rest_q.slerp(eat_q, eat_weight),
+            rest_pos.lerp(eat_pos, eat_weight),
+        );
 
         let block_base = Mat4::from_translation(Vec3::new(
             0.48 + bob_x + hand_sway.x - swing_t * 0.22,
-            -0.42 - bob_y + hand_sway.y - swing_t * 0.14,
+            -0.32 - bob_y + hand_sway.y - swing_t * 0.14,
             -0.78 - swing_t * 0.16,
         )) * Mat4::from_rotation_y(0.68 - swing_t * 0.55)
             * Mat4::from_rotation_x(0.24 - swing_t * 0.75)
             * Mat4::from_rotation_z(-0.18 + swing_t * 0.25);
 
+        let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
+            let e = 0.15;
+            [
+                (x + e) / 64.0,
+                (y + e) / 64.0,
+                (x + w - e) / 64.0,
+                (y + h - e) / 64.0,
+            ]
+        };
+        // Переворачиваем V, чтобы кожа была на кончике (+Y), а рукав у края экрана (-Y)
+        let uv_flip_v = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
+            let e = 0.15;
+            [
+                (x + e) / 64.0,
+                (y + h - e) / 64.0,
+                (x + w - e) / 64.0,
+                (y + e) / 64.0,
+            ]
+        };
+
+        // Правая рука видна всегда, даже когда в ней предмет: предмет лежит
+        // в ладони, а не висит в воздухе. При поедании рука поднимается к лицу
+        // вместе с едой.
+        let arm_uvs = [
+            uv(48.0, 28.0, 4.0, 4.0),         // 0: Кончик кулака (кожа)
+            uv(44.0, 16.0, 4.0, 4.0),         // 1: Основание (рукав)
+            uv_flip_v(52.0, 20.0, 4.0, 12.0), // 2: Зад (+Z)
+            uv_flip_v(44.0, 20.0, 4.0, 12.0), // 3: Перед (-Z)
+            uv_flip_v(48.0, 20.0, 4.0, 12.0), // 4: Внутренняя (+X)
+            uv_flip_v(40.0, 20.0, 4.0, 12.0), // 5: Внешняя (-X)
+        ];
+        // Рука ближе к игроку и правее: предмет в руке не врезается в
+        // предплечье и не просвечивает сквозь него.
+        let arm_rest_pos = Vec3::new(
+            0.62 + bob_x + hand_sway.x - swing_t * 0.28,
+            -0.52 - bob_y + hand_sway.y - swing_t * 0.14,
+            -0.56 - swing_t * 0.20,
+        );
+        let arm_rest_q = Quat::from_euler(EulerRot::YXZ, -0.55, -0.78, 0.32);
+        let arm_eat_pos = Vec3::new(0.10 + eat_chew * 0.012, -0.30 - eat_bob * 0.04, -0.44);
+        let arm_eat_q = Quat::from_euler(EulerRot::YXZ, -0.35, -0.30, 0.22);
+        let arm_base = Mat4::from_rotation_translation(
+            arm_rest_q.slerp(arm_eat_q, eat_weight),
+            arm_rest_pos.lerp(arm_eat_pos, eat_weight),
+        );
+        MeshBuilder::push_box(
+            &mut vertices,
+            view_basis * arm_base,
+            Vec3::new(0.10, 0.36, 0.10),
+            arm_uvs,
+            TextureId::Steve.layer(),
+        );
+
         match held_block {
+            // Фонарь в руке — объёмная светящаяся модель.
+            Some(BlockType::Lantern) => {
+                crate::render::small_models::append_lantern_local(
+                    &mut vertices,
+                    view_basis
+                        * item_base
+                        * Mat4::from_scale(Vec3::splat(0.62))
+                        * Mat4::from_translation(Vec3::new(0.0, -5.0 / 16.0, 0.0)),
+                );
+            }
             // Сундук в руке — ванильная 3D-модель (корпус, крышка, замок)
             // с UV-развёрткой из атласа normal.png.
             Some(block) if block.is_chest() => {
@@ -137,7 +213,7 @@ impl FirstPersonHand {
             Some(block) if block.is_torch() => {
                 let torch_base = Mat4::from_translation(Vec3::new(
                     0.42 + bob_x + hand_sway.x - swing_t * 0.24,
-                    -0.34 - bob_y + hand_sway.y - swing_t * 0.14,
+                    -0.26 - bob_y + hand_sway.y - swing_t * 0.14,
                     -0.70 - swing_t * 0.18,
                 )) * Mat4::from_rotation_y(-0.45 - swing_t * 0.65)
                     * Mat4::from_rotation_x(0.30 - swing_t * 0.95)
@@ -174,52 +250,7 @@ impl FirstPersonHand {
                     faces,
                 );
             }
-            None => {
-                let uv = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
-                    let e = 0.15;
-                    [
-                        (x + e) / 64.0,
-                        (y + e) / 64.0,
-                        (x + w - e) / 64.0,
-                        (y + h - e) / 64.0,
-                    ]
-                };
-                // Переворачиваем V, чтобы кожа была на кончике (+Y), а рукав у края экрана (-Y)
-                let uv_flip_v = |x: f32, y: f32, w: f32, h: f32| -> [f32; 4] {
-                    let e = 0.15;
-                    [
-                        (x + e) / 64.0,
-                        (y + h - e) / 64.0,
-                        (x + w - e) / 64.0,
-                        (y + e) / 64.0,
-                    ]
-                };
-
-                let arm_uvs = [
-                    uv(48.0, 28.0, 4.0, 4.0),         // 0: Кончик кулака (кожа)
-                    uv(44.0, 16.0, 4.0, 4.0),         // 1: Основание (рукав)
-                    uv_flip_v(52.0, 20.0, 4.0, 12.0), // 2: Зад (+Z)
-                    uv_flip_v(44.0, 20.0, 4.0, 12.0), // 3: Перед (-Z)
-                    uv_flip_v(48.0, 20.0, 4.0, 12.0), // 4: Внутренняя (+X)
-                    uv_flip_v(40.0, 20.0, 4.0, 12.0), // 5: Внешняя (-X)
-                ];
-
-                let hand_base = Mat4::from_translation(Vec3::new(
-                    0.52 + bob_x + hand_sway.x - swing_t * 0.28,
-                    -0.44 - bob_y + hand_sway.y - swing_t * 0.14,
-                    -0.66 - swing_t * 0.22,
-                )) * Mat4::from_rotation_y(-0.55 - swing_t * 0.65)
-                    * Mat4::from_rotation_x(-0.78 - swing_t * 0.75)
-                    * Mat4::from_rotation_z(0.32 + swing_t * 0.35);
-
-                MeshBuilder::push_box(
-                    &mut vertices,
-                    view_basis * hand_base,
-                    Vec3::new(0.10, 0.36, 0.10),
-                    arm_uvs,
-                    TextureId::Steve.layer(),
-                );
-            }
+            None => {}
         }
 
         if vertices.len() > MAX_HAND_VERTICES {

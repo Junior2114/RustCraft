@@ -1,7 +1,10 @@
 use super::World;
 use crate::{
     block::BlockType,
-    chunk::{chunk_coord_xz, Chunk, CHUNK_HEIGHT, CHUNK_SIZE},
+    chunk::{
+        chunk_coord_xz, y_from_index, y_in_range, Chunk, CHUNK_HEIGHT, CHUNK_MAX_Y, CHUNK_MIN_Y,
+        CHUNK_SIZE,
+    },
 };
 use glam::Vec3;
 
@@ -56,7 +59,7 @@ impl World {
             let (cx, cz) = chunk_keys[(hash as usize) % chunk_keys.len()];
             let lx = ((hash >> 8) & 15) as usize;
             let lz = ((hash >> 12) & 15) as usize;
-            let ly = ((hash >> 16) % (CHUNK_HEIGHT as u32 - 1)) as usize;
+            let ly = y_from_index(((hash >> 16) % CHUNK_HEIGHT as u32) as usize);
 
             if let Some(loaded) = self.chunks.get(&(cx, cz)) {
                 if loaded.chunk.get_block(lx, ly, lz) == BlockType::Dirt
@@ -64,7 +67,7 @@ impl World {
                 {
                     let wx = cx * CHUNK_SIZE as i32 + lx as i32;
                     let wz = cz * CHUNK_SIZE as i32 + lz as i32;
-                    to_grow.push((wx, ly as i32, wz));
+                    to_grow.push((wx, ly, wz));
                 }
             }
         }
@@ -104,7 +107,7 @@ impl World {
     }
 
     fn enqueue_fluid(&mut self, p: [i32; 3], urgent: bool) {
-        if p[1] < 0 || p[1] >= CHUNK_HEIGHT as i32 {
+        if !y_in_range(p[1]) {
             return;
         }
         let (cx, cz) = chunk_coord_xz(p[0], p[2]);
@@ -138,7 +141,7 @@ impl World {
     where
         F: Fn(i32, i32, i32) -> BlockType,
     {
-        if y == 0
+        if y == CHUNK_MIN_Y
             || get(x, y, z) != BlockType::Sand
             || !Self::sand_can_fall_through(get(x, y - 1, z))
         {
@@ -149,7 +152,7 @@ impl World {
         loop {
             moves.push(([x, cy, z], [x, cy - 1, z]));
             cy += 1;
-            if cy >= CHUNK_HEIGHT as i32 || get(x, cy, z) != BlockType::Sand {
+            if cy >= CHUNK_MAX_Y || get(x, cy, z) != BlockType::Sand {
                 break;
             }
         }
@@ -171,9 +174,9 @@ impl World {
         let local = |lx: i32, ly: i32, lz: i32| -> BlockType {
             if (0..CHUNK_SIZE as i32).contains(&lx)
                 && (0..CHUNK_SIZE as i32).contains(&lz)
-                && (0..CHUNK_HEIGHT as i32).contains(&ly)
+                && y_in_range(ly)
             {
-                chunk.get_block(lx as usize, ly as usize, lz as usize)
+                chunk.get_block(lx as usize, ly, lz as usize)
             } else {
                 global(origin_x + lx, ly, origin_z + lz)
             }
@@ -182,17 +185,17 @@ impl World {
         let mut cells = Vec::new();
         for lx in 0..CHUNK_SIZE as i32 {
             for lz in 0..CHUNK_SIZE as i32 {
-                for ly in 0..CHUNK_HEIGHT as i32 {
-                    let block = chunk.get_block(lx as usize, ly as usize, lz as usize);
+                for ly in CHUNK_MIN_Y..CHUNK_MAX_Y {
+                    let block = chunk.get_block(lx as usize, ly, lz as usize);
                     let needed = match block {
                         // Песок без опоры должен упасть.
                         BlockType::Sand => {
-                            ly > 0 && Self::sand_can_fall_through(local(lx, ly - 1, lz))
+                            ly > CHUNK_MIN_Y && Self::sand_can_fall_through(local(lx, ly - 1, lz))
                         }
                         // Источник вечен, но он растекается: тик нужен, если
                         // рядом есть пустая или травяная клетка (сверху/сбоку/снизу).
                         BlockType::Water => {
-                            (ly > 0 && is_water_replaceable(local(lx, ly - 1, lz)))
+                            (ly > CHUNK_MIN_Y && is_water_replaceable(local(lx, ly - 1, lz)))
                                 || HORIZONTAL_DIRS.iter().any(|&(dx, dz)| {
                                     is_water_replaceable(local(lx + dx, ly, lz + dz))
                                 })
@@ -492,7 +495,7 @@ where
             continue;
         }
         let y = wy + dy;
-        if y < 0 || y >= CHUNK_HEIGHT as i32 {
+        if !y_in_range(y) {
             continue;
         }
         for dx in -radius..=radius {
@@ -562,7 +565,7 @@ where
         }
     }
     if sources >= 2 {
-        let below = if y > 0 {
+        let below = if y > CHUNK_MIN_Y {
             get(x, y - 1, z)
         } else {
             BlockType::Stone
@@ -572,7 +575,7 @@ where
         }
     }
 
-    let above = if y + 1 < CHUNK_HEIGHT as i32 {
+    let above = if y + 1 < CHUNK_MAX_Y {
         get(x, y + 1, z)
     } else {
         BlockType::Air
@@ -768,7 +771,7 @@ mod tests {
         }
 
         fn get(&self, x: i32, y: i32, z: i32) -> BlockType {
-            if y < 0 || y >= CHUNK_HEIGHT as i32 {
+            if !y_in_range(y) {
                 return BlockType::Air;
             }
             self.blocks
@@ -1312,7 +1315,7 @@ mod tests {
             blocks.insert([0, y, 0], BlockType::Sand);
         }
         let get = |x: i32, y: i32, z: i32| -> BlockType {
-            if y < 0 || y >= CHUNK_HEIGHT as i32 {
+            if !y_in_range(y) {
                 return BlockType::Air;
             }
             blocks.get(&[x, y, z]).copied().unwrap_or(BlockType::Air)
@@ -1365,7 +1368,7 @@ mod tests {
         chunk.set_block(5, 20, 5, BlockType::Sand);
         // Воздух, граничащий с водой, и воздух без воды рядом.
         chunk.set_block(1, 10, 2, BlockType::Air);
-        chunk.set_block(8, CHUNK_HEIGHT - 2, 8, BlockType::Air);
+        chunk.set_block(8, CHUNK_MAX_Y - 2, 8, BlockType::Air);
 
         let air = |_x: i32, _y: i32, _z: i32| BlockType::Air;
         let cells: HashSet<[i32; 3]> = World::collect_fluid_cells(&chunk, 0, 0, &air)
@@ -1398,7 +1401,7 @@ mod tests {
             "воздух рядом с водой не тикает: вода растекается из своей клетки"
         );
         assert!(
-            !cells.contains(&[8, CHUNK_HEIGHT as i32 - 2, 8]),
+            !cells.contains(&[8, CHUNK_MAX_Y - 2, 8]),
             "воздух без воды рядом не должен тикать"
         );
     }

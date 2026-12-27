@@ -1,6 +1,7 @@
 use crate::audio::SoundEvent;
 use crate::gameplay::game::interaction::InteractResult;
 use crate::gpu::{FrameOverlays, GpuState};
+use crate::main_menu::MainMenuAction;
 use crate::pause_menu::PauseAction;
 use crate::player::GameMode;
 use crate::touch_controls::{TouchController, TouchUiAction};
@@ -22,6 +23,14 @@ use winit::{
 #[cfg(not(target_os = "android"))]
 use winit::window::CursorGrabMode;
 
+/// Что сейчас на экране: главное меню или сам мир.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Screen {
+    #[default]
+    Menu,
+    Playing,
+}
+
 pub(crate) struct App {
     window: Option<Arc<Window>>,
     gpu: Option<GpuState>,
@@ -37,6 +46,7 @@ pub(crate) struct App {
     touch: TouchController,
     touch_enabled: bool,
     cursor_unlocked_for_death: bool,
+    screen: Screen,
 }
 
 impl App {
@@ -65,6 +75,7 @@ impl Default for App {
             touch: TouchController::default(),
             touch_enabled: cfg!(target_os = "android"),
             cursor_unlocked_for_death: false,
+            screen: Screen::Menu,
         }
     }
 }
@@ -77,8 +88,16 @@ impl App {
             .unwrap_or(false)
     }
 
+    fn in_menu(&self) -> bool {
+        self.screen == Screen::Menu
+    }
+
     fn is_ui_open(&self) -> bool {
-        self.paused || self.overlay.is_open() || self.is_player_dead()
+        self.in_menu()
+            || self.paused
+            || self.overlay.is_open()
+            || self.is_player_dead()
+            || self.gpu.as_ref().is_some_and(|gpu| gpu.game.chat.open)
     }
 
     fn unlock_cursor(&mut self) {
@@ -90,6 +109,7 @@ impl App {
         self.touch.reset_inputs();
         if let Some(gpu) = &mut self.gpu {
             gpu.set_mining(false);
+            gpu.game.stop_eating();
             gpu.game.player.clear_inputs();
             // Восстанавливаем тач-переключатель приседания после clear_inputs().
             gpu.game.player.is_sneaking = self.touch.sneak_toggled();
@@ -149,10 +169,16 @@ impl App {
             return;
         }
         let closing_chest = matches!(self.overlay, Overlay::Chest(_));
+        let closing_door = matches!(self.overlay, Overlay::CraftingTable | Overlay::Furnace(_));
         self.overlay = Overlay::None;
-        if closing_chest {
+        if closing_chest || closing_door {
             if let Some(gpu) = &mut self.gpu {
-                gpu.game.audio.play(SoundEvent::ContainerClose);
+                let sound = if closing_chest {
+                    SoundEvent::ContainerClose
+                } else {
+                    SoundEvent::DoorClose
+                };
+                gpu.game.audio.play(sound);
             }
         }
         self.lock_cursor();
@@ -272,7 +298,12 @@ impl ApplicationHandler for App {
             self.last_frame = now;
             self.fps_timer = now;
             self.autosave_timer = now;
-            self.set_paused(false);
+            self.screen = Screen::Menu;
+            self.paused = false;
+            self.unlock_cursor();
+            if let Some(gpu) = &mut self.gpu {
+                gpu.menu.open_title();
+            }
             window.request_redraw();
         }
     }
@@ -283,7 +314,12 @@ impl ApplicationHandler for App {
         }
         if let (Some(gpu), DeviceEvent::MouseMotion { delta }) = (&mut self.gpu, event) {
             let sens = gpu.game.settings.mouse_sensitivity;
-            gpu.game.player.process_mouse(delta.0, delta.1, sens);
+            let delta_y = if gpu.game.settings.invert_mouse_y {
+                -delta.1
+            } else {
+                delta.1
+            };
+            gpu.game.player.process_mouse(delta.0, delta_y, sens);
         }
     }
 
@@ -353,6 +389,7 @@ impl ApplicationHandler for App {
                                 }
                                 InteractResult::None => {}
                             },
+                            MouseButton::Right => gpu.stop_eating(),
                             _ => {}
                         }
                     }
@@ -386,6 +423,12 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
+                if let Some(gpu) = &mut self.gpu {
+                    if gpu.game.chat.open {
+                        gpu.game.chat.close();
+                        return;
+                    }
+                }
                 self.close_or_pause();
             }
             WindowEvent::KeyboardInput {
@@ -393,12 +436,43 @@ impl ApplicationHandler for App {
                     KeyEvent {
                         physical_key: PhysicalKey::Code(code),
                         state,
-                        repeat: false,
+                        text,
+                        repeat,
                         ..
                     },
                 ..
             } => {
+                if self.in_menu() {
+                    return;
+                }
                 let is_pressed = state == ElementState::Pressed;
+                // Командная строка (чат): пока она открыта, клавиши идут
+                // только в поле ввода, а не в управление игрой. Автоповтор
+                // нужен для стирания и ввода символов, но не для Escape/Enter.
+                if let Some(gpu) = &mut self.gpu {
+                    if gpu.game.chat.open {
+                        if is_pressed {
+                            match code {
+                                KeyCode::Escape if !repeat => gpu.game.chat.close(),
+                                KeyCode::Enter | KeyCode::NumpadEnter if !repeat => {
+                                    let game = &mut gpu.game;
+                                    game.chat.submit(&mut game.player);
+                                }
+                                KeyCode::Backspace => gpu.game.chat.backspace(),
+                                _ => {
+                                    if let Some(text) = text.as_deref() {
+                                        gpu.game.chat.type_text(text);
+                                    }
+                                }
+                            }
+                        }
+                        return;
+                    }
+                }
+                // Автоповтор клавиш не меняет состояние удержания в игре.
+                if repeat {
+                    return;
+                }
                 if code == KeyCode::Escape && is_pressed {
                     self.close_or_pause();
                     return;
@@ -456,7 +530,7 @@ impl ApplicationHandler for App {
                                 KeyCode::Backquote | KeyCode::IntlBackslash => {
                                     gpu.game.toggle_feller_mode()
                                 }
-                                KeyCode::KeyT => gpu.game.advance_time_hours(3.0),
+                                KeyCode::KeyT => gpu.game.chat.open_input(),
                                 KeyCode::F5 => gpu.game.player.toggle_perspective(),
                                 _ => {}
                             }
@@ -471,6 +545,36 @@ impl ApplicationHandler for App {
                 let dt = (now - self.last_frame).as_secs_f32().min(0.1);
                 self.last_frame = now;
                 self.frame_count += 1;
+
+                if self.in_menu() {
+                    let mut play_world = None;
+                    let mut quit = false;
+                    if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
+                        match gpu.render_menu(window) {
+                            MainMenuAction::Play { id, .. } => play_world = Some(id),
+                            MainMenuAction::Quit => quit = true,
+                            MainMenuAction::None | MainMenuAction::UiClick => {}
+                        }
+                    }
+                    if quit {
+                        event_loop.exit();
+                        return;
+                    }
+                    if let Some(id) = play_world {
+                        if let Some(gpu) = &mut self.gpu {
+                            gpu.enter_world(&id);
+                        }
+                        self.screen = Screen::Playing;
+                        self.paused = false;
+                        self.overlay = Overlay::None;
+                        self.cursor_unlocked_for_death = false;
+                        self.last_frame = Instant::now();
+                        self.fps_timer = Instant::now();
+                        self.autosave_timer = Instant::now();
+                        self.lock_cursor();
+                    }
+                    return;
+                }
 
                 let mut pending_action = PauseAction::None;
                 let mut close_broken_container = false;
@@ -577,6 +681,18 @@ impl ApplicationHandler for App {
                             gpu.game.save_all();
                         }
                         event_loop.exit();
+                    }
+                    PauseAction::QuitToMenu => {
+                        if let Some(gpu) = &mut self.gpu {
+                            let overflow = gpu.game.hotbar.return_cursor_item();
+                            gpu.game.drop_overflow_items(overflow);
+                            gpu.game.save_all();
+                            gpu.menu.open_title();
+                        }
+                        self.paused = false;
+                        self.overlay = Overlay::None;
+                        self.screen = Screen::Menu;
+                        self.unlock_cursor();
                     }
                     PauseAction::CycleGameMode => {
                         if let Some(gpu) = &mut self.gpu {

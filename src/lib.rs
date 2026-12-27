@@ -6,12 +6,14 @@ mod render;
 mod ui;
 mod world;
 
-pub use gameplay::{block, chest, crafting, dropped_items, furnace, game, items, mobs, player};
+pub use gameplay::{
+    block, chat, chest, crafting, dropped_items, furnace, game, items, mobs, player,
+};
 pub use render::{
     assets, camera, chest_model, cube, first_person_hand, gpu, mesh_builder, particles, pipelines,
     renderer, steve, texture,
 };
-pub use ui::{hud, inventory_ui, pause_menu, touch_controls, ui_widgets};
+pub use ui::{hud, inventory_ui, main_menu, pause_menu, touch_controls, ui_widgets};
 pub use world::{chunk, noise, save};
 
 use app::App;
@@ -54,7 +56,8 @@ RustCraft — воксельная игра на Rust (wgpu)
 
 Управление: WASD/мышь — движение и обзор, ЛКМ — добыть блок,
 ПКМ — поставить блок/открыть верстак, печь или сундук, E — инвентарь,
-Esc — пауза. Громкость меняется в паузе (Настройки → Звук).
+T — командная строка (/hunger <n>, /health <сердец>), Esc — пауза.
+Громкость меняется в паузе (Настройки → Звук).
 ";
 
 /// Запуск с параметрами из командной строки.

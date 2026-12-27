@@ -103,6 +103,44 @@ impl ChestView {
         secondary.slots.copy_from_slice(&self.slots[CHEST_SLOTS..]);
     }
 
+    /// Shift+ЛКМ по слоту инвентаря: переносит стак в открытый сундук
+    /// (сначала добирает неполные стаки, затем кладёт в пустой слот).
+    /// Возвращает `true`, если из слота инвентаря что-то перенесено.
+    pub fn insert_from_inventory(&mut self, inv: &mut Inventory, inv_slot: usize) -> bool {
+        let Some(original) = inv.slots.get(inv_slot).copied().flatten() else {
+            return false;
+        };
+        let mut stack = original;
+        let max_stack = stack.block.max_stack_size();
+        let capacity = self.rows * 9;
+
+        if max_stack > 1 {
+            for slot in self.slots[..capacity].iter_mut().flatten() {
+                if slot.block == stack.block && slot.count < max_stack {
+                    let add = (max_stack - slot.count).min(stack.count);
+                    slot.count += add;
+                    stack.count -= add;
+                    if stack.count == 0 {
+                        inv.slots[inv_slot] = None;
+                        return true;
+                    }
+                }
+            }
+        }
+
+        for slot in self.slots[..capacity].iter_mut() {
+            if slot.is_none() {
+                *slot = Some(stack);
+                inv.slots[inv_slot] = None;
+                return true;
+            }
+        }
+
+        let moved = stack.count < original.count;
+        inv.slots[inv_slot] = Some(stack);
+        moved
+    }
+
     /// Клик по слоту открытого сундука: idx 0..rows*9.
     pub fn handle_slot_click(
         &mut self,
@@ -180,6 +218,32 @@ mod tests {
         view.write_double(&mut right_copy, &mut left_copy);
         assert!(right_copy.slots[0].is_some());
         assert!(left_copy.slots[0].is_none());
+    }
+
+    #[test]
+    fn shift_insert_moves_stack_from_inventory_into_chest() {
+        let mut view = ChestView::empty(3);
+        view.slots[0] = Some(ItemStack::new(BlockType::Stick, 60));
+        let mut inv = Inventory::default();
+        inv.slots[0] = Some(ItemStack::new(BlockType::Stick, 10));
+        inv.slots[1] = Some(ItemStack::new(BlockType::DiamondPickaxe, 1));
+
+        // Сначала добирает неполный стак.
+        assert!(view.insert_from_inventory(&mut inv, 0));
+        assert!(inv.slots[0].is_none());
+        assert_eq!(view.slots[0].map(|s| s.count), Some(64));
+        assert_eq!(view.slots[1].map(|s| s.count), Some(6));
+
+        // Инструмент уходит в первый пустой слот.
+        assert!(view.insert_from_inventory(&mut inv, 1));
+        assert!(inv.slots[1].is_none());
+        assert_eq!(
+            view.slots[2].map(|s| s.block),
+            Some(BlockType::DiamondPickaxe)
+        );
+
+        // Пустой слот инвентаря ничего не делает.
+        assert!(!view.insert_from_inventory(&mut inv, 0));
     }
 
     #[test]
