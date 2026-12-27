@@ -991,19 +991,44 @@ impl Assets {
                 false,
             ),
             TextureId::WoodenSword => {
-                Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png"))
+                image::imageops::resize(
+                    &Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png")),
+                    256,
+                    256,
+                    FilterType::Nearest,
+                )
             }
             TextureId::StoneSword => {
-                Self::load_clean_sprite(include_bytes!("../../textures/items/stone_sword.png"))
+                image::imageops::resize(
+                    &Self::load_clean_sprite(include_bytes!("../../textures/items/stone_sword.png")),
+                    256,
+                    256,
+                    FilterType::Nearest,
+                )
             }
             TextureId::IronSword => {
-                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_sword.png"))
+                image::imageops::resize(
+                    &Self::load_clean_sprite(include_bytes!("../../textures/items/iron_sword.png")),
+                    256,
+                    256,
+                    FilterType::Nearest,
+                )
             }
             TextureId::GoldSword => {
-                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_sword.png"))
+                image::imageops::resize(
+                    &Self::load_clean_sprite(include_bytes!("../../textures/items/golden_sword.png")),
+                    256,
+                    256,
+                    FilterType::Nearest,
+                )
             }
             TextureId::DiamondSword => {
-                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_sword.png"))
+                image::imageops::resize(
+                    &Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_sword.png")),
+                    256,
+                    256,
+                    FilterType::Nearest,
+                )
             }
             TextureId::IronArmorLayer1 => {
                 Self::load_armor_layer(include_bytes!("../../textures/armor/iron_3d.png"))
