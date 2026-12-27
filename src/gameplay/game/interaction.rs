@@ -143,7 +143,12 @@ impl GameState {
         let seed = (self.elapsed_time * 1000.0) as u32 ^ (index as u32).wrapping_mul(0x9E37_79B1);
         self.player.trigger_punch();
         self.audio.play(SoundEvent::Swing);
-        if let Some((pos, kind)) = self.mobs.attack(index, self.player.position, 2) {
+        let damage = self
+            .hotbar
+            .active_block(self.game_mode)
+            .map(|b| b.attack_damage())
+            .unwrap_or(2);
+        if let Some((pos, kind)) = self.mobs.attack(index, self.player.position, damage) {
             let coord = [
                 pos.x.floor() as i32,
                 pos.y.floor() as i32,
@@ -416,6 +421,8 @@ impl GameState {
                             BlockType::BirchDoorTopOpen => BlockType::BirchDoorTop,
                             BlockType::SpruceDoorBottomOpen => BlockType::SpruceDoorBottom,
                             BlockType::SpruceDoorTopOpen => BlockType::SpruceDoorTop,
+                            BlockType::AcaciaDoorBottomOpen => BlockType::AcaciaDoorBottom,
+                            BlockType::AcaciaDoorTopOpen => BlockType::AcaciaDoorTop,
                             _ => target_block,
                         }
                     } else {
@@ -426,6 +433,8 @@ impl GameState {
                             BlockType::BirchDoorTop => BlockType::BirchDoorTopOpen,
                             BlockType::SpruceDoorBottom => BlockType::SpruceDoorBottomOpen,
                             BlockType::SpruceDoorTop => BlockType::SpruceDoorTopOpen,
+                            BlockType::AcaciaDoorBottom => BlockType::AcaciaDoorBottomOpen,
+                            BlockType::AcaciaDoorTop => BlockType::AcaciaDoorTopOpen,
                             _ => target_block,
                         }
                     };
@@ -443,6 +452,7 @@ impl GameState {
                                     BlockType::OakDoorTopOpen => BlockType::OakDoorTop,
                                     BlockType::BirchDoorTopOpen => BlockType::BirchDoorTop,
                                     BlockType::SpruceDoorTopOpen => BlockType::SpruceDoorTop,
+                                    BlockType::AcaciaDoorTopOpen => BlockType::AcaciaDoorTop,
                                     _ => above_block,
                                 }
                             } else {
@@ -450,6 +460,7 @@ impl GameState {
                                     BlockType::OakDoorTop => BlockType::OakDoorTopOpen,
                                     BlockType::BirchDoorTop => BlockType::BirchDoorTopOpen,
                                     BlockType::SpruceDoorTop => BlockType::SpruceDoorTopOpen,
+                                    BlockType::AcaciaDoorTop => BlockType::AcaciaDoorTopOpen,
                                     _ => above_block,
                                 }
                             };
@@ -465,6 +476,7 @@ impl GameState {
                             BlockType::OakTrapdoorOpen => BlockType::OakTrapdoor,
                             BlockType::BirchTrapdoorOpen => BlockType::BirchTrapdoor,
                             BlockType::SpruceTrapdoorOpen => BlockType::SpruceTrapdoor,
+                            BlockType::AcaciaTrapdoorOpen => BlockType::AcaciaTrapdoor,
                             _ => target_block,
                         }
                     } else {
@@ -472,6 +484,7 @@ impl GameState {
                             BlockType::OakTrapdoor => BlockType::OakTrapdoorOpen,
                             BlockType::BirchTrapdoor => BlockType::BirchTrapdoorOpen,
                             BlockType::SpruceTrapdoor => BlockType::SpruceTrapdoorOpen,
+                            BlockType::AcaciaTrapdoor => BlockType::AcaciaTrapdoorOpen,
                             _ => target_block,
                         }
                     };
@@ -678,6 +691,7 @@ impl GameState {
                         BlockType::OakDoorBottom => BlockType::OakDoorTop,
                         BlockType::BirchDoorBottom => BlockType::BirchDoorTop,
                         BlockType::SpruceDoorBottom => BlockType::SpruceDoorTop,
+                        BlockType::AcaciaDoorBottom => BlockType::AcaciaDoorTop,
                         _ => BlockType::OakDoorTop,
                     };
                     self.world.set_block(tx, ty, tz, bottom);

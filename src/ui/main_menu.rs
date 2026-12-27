@@ -312,14 +312,16 @@ impl MainMenu {
                     let n = icons.panorama.len() as f32;
                     // Высота кадра больше экрана, а ширина сжата до 0.62
                     // высоты: в кадре ~2.7 кадра панорамы — широкий угол.
-                    let tile_h = screen_rect.height() * 1.08;
-                    let tile_w = tile_h * 0.62;
+                    // Более широкий угол (меньший tile_w) и чуть большая
+                    // высота, чтобы при покачивании не было пустых краёв.
+                    let tile_h = screen_rect.height() * 1.15;
+                    let tile_w = tile_h * 0.45;
                     let total = tile_w * n;
                     // Медленный ход: один кадр панорамы за ~20 секунд.
                     let offset = (time * tile_w * 0.05).rem_euclid(total);
                     let start_x = screen_rect.left() - offset.rem_euclid(tile_w);
                     let first_idx = (offset / tile_w).floor() as i64;
-                    let bob = (time * 0.13).sin() * screen_rect.height() * 0.012;
+                    let bob = (time * 0.13).sin() * screen_rect.height() * 0.006;
                     let y = screen_rect.center().y - tile_h * 0.5 + bob;
                     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
                     let count = (screen_rect.width() / tile_w).ceil() as i64 + 2;

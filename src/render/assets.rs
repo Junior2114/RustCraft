@@ -209,6 +209,20 @@ pub enum TextureId {
     OakTrapdoor = 141,
     BirchTrapdoor = 142,
     SpruceTrapdoor = 143,
+    /// Акация.
+    AcaciaLog = 144,
+    AcaciaLogTop = 145,
+    AcaciaLeaves = 146,
+    AcaciaPlanks = 147,
+    AcaciaDoorBottom = 148,
+    AcaciaDoorTop = 149,
+    AcaciaTrapdoor = 150,
+    /// Мечи.
+    WoodenSword = 151,
+    StoneSword = 152,
+    IronSword = 153,
+    GoldSword = 154,
+    DiamondSword = 155,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -233,7 +247,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 144] = [
+    pub const ALL: [TextureId; 156] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -378,6 +392,18 @@ impl TextureId {
         Self::OakTrapdoor,
         Self::BirchTrapdoor,
         Self::SpruceTrapdoor,
+        Self::AcaciaLog,
+        Self::AcaciaLogTop,
+        Self::AcaciaLeaves,
+        Self::AcaciaPlanks,
+        Self::AcaciaDoorBottom,
+        Self::AcaciaDoorTop,
+        Self::AcaciaTrapdoor,
+        Self::WoodenSword,
+        Self::StoneSword,
+        Self::IronSword,
+        Self::GoldSword,
+        Self::DiamondSword,
     ];
 
     #[inline]
@@ -929,6 +955,56 @@ impl Assets {
                 false,
                 false,
             ),
+            TextureId::AcaciaLog => load_raw(
+                include_bytes!("../../textures/blocks/acacia_log.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaLogTop => load_raw(
+                include_bytes!("../../textures/blocks/acacia_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaLeaves => load_raw(
+                include_bytes!("../../textures/blocks/acacia_leaves.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaPlanks => load_raw(
+                include_bytes!("../../textures/blocks/acacia_planks.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaDoorBottom => load_raw(
+                include_bytes!("../../textures/blocks/acacia_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaDoorTop => load_raw(
+                include_bytes!("../../textures/blocks/acacia_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaTrapdoor => load_raw(
+                include_bytes!("../../textures/blocks/acacia_trapdoor.png"),
+                false,
+                false,
+            ),
+            TextureId::WoodenSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png"))
+            }
+            TextureId::StoneSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/stone_sword.png"))
+            }
+            TextureId::IronSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_sword.png"))
+            }
+            TextureId::GoldSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_sword.png"))
+            }
+            TextureId::DiamondSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_sword.png"))
+            }
             TextureId::IronArmorLayer1 => {
                 Self::load_armor_layer(include_bytes!("../../textures/armor/iron_3d.png"))
             }
@@ -1546,6 +1622,62 @@ impl Assets {
             }
             TextureId::SpruceTrapdoor => {
                 Self::load_clean_sprite(include_bytes!("../../textures/blocks/spruce_trapdoor.png"))
+            }
+            TextureId::AcaciaLog => {
+                let top = Self::load_tile(
+                    include_bytes!("../../textures/blocks/acacia_log_top.png"),
+                    false,
+                    false,
+                );
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/blocks/acacia_log.png"),
+                    false,
+                    false,
+                );
+                Self::render_iso_cube(&top, &side, &side)
+            }
+            TextureId::AcaciaLogTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/acacia_log_top.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaLeaves => Self::iso_single(
+                include_bytes!("../../textures/blocks/acacia_leaves.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaPlanks => Self::iso_single(
+                include_bytes!("../../textures/blocks/acacia_planks.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaDoorBottom => Self::iso_single(
+                include_bytes!("../../textures/blocks/acacia_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaDoorTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/acacia_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::AcaciaTrapdoor => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/acacia_trapdoor.png"))
+            }
+            TextureId::WoodenSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png"))
+            }
+            TextureId::StoneSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/stone_sword.png"))
+            }
+            TextureId::IronSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/iron_sword.png"))
+            }
+            TextureId::GoldSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/golden_sword.png"))
+            }
+            TextureId::DiamondSword => {
+                Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_sword.png"))
             }
         }
     }

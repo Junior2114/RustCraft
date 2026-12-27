@@ -311,6 +311,23 @@ pub enum BlockType {
     SpruceStairs = 149,
     StoneStairs = 150,
     CobblestoneStairs = 151,
+    /// Акация.
+    AcaciaLog = 152,
+    AcaciaLeaves = 153,
+    AcaciaPlanks = 154,
+    AcaciaDoorBottom = 155,
+    AcaciaDoorBottomOpen = 156,
+    AcaciaDoorTop = 157,
+    AcaciaDoorTopOpen = 158,
+    AcaciaTrapdoor = 159,
+    AcaciaTrapdoorOpen = 160,
+    AcaciaStairs = 161,
+    /// Мечи.
+    WoodenSword = 162,
+    StoneSword = 163,
+    IronSword = 164,
+    GoldSword = 165,
+    DiamondSword = 166,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -435,6 +452,10 @@ impl BlockType {
                 | Self::SpruceDoorBottomOpen
                 | Self::SpruceDoorTop
                 | Self::SpruceDoorTopOpen
+                | Self::AcaciaDoorBottom
+                | Self::AcaciaDoorBottomOpen
+                | Self::AcaciaDoorTop
+                | Self::AcaciaDoorTopOpen
         )
     }
 
@@ -448,6 +469,8 @@ impl BlockType {
                 | Self::BirchTrapdoorOpen
                 | Self::SpruceTrapdoor
                 | Self::SpruceTrapdoorOpen
+                | Self::AcaciaTrapdoor
+                | Self::AcaciaTrapdoorOpen
         )
     }
 
@@ -460,6 +483,7 @@ impl BlockType {
                 | Self::SpruceStairs
                 | Self::StoneStairs
                 | Self::CobblestoneStairs
+                | Self::AcaciaStairs
         )
     }
 
@@ -473,6 +497,8 @@ impl BlockType {
                 | Self::BirchDoorTopOpen
                 | Self::SpruceDoorBottomOpen
                 | Self::SpruceDoorTopOpen
+                | Self::AcaciaDoorBottomOpen
+                | Self::AcaciaDoorTopOpen
         )
     }
 
@@ -480,8 +506,64 @@ impl BlockType {
     pub const fn is_trapdoor_open(self) -> bool {
         matches!(
             self,
-            Self::OakTrapdoorOpen | Self::BirchTrapdoorOpen | Self::SpruceTrapdoorOpen
+            Self::OakTrapdoorOpen
+                | Self::BirchTrapdoorOpen
+                | Self::SpruceTrapdoorOpen
+                | Self::AcaciaTrapdoorOpen
         )
+    }
+
+    #[inline]
+    pub const fn is_sword(self) -> bool {
+        matches!(
+            self,
+            Self::WoodenSword
+                | Self::StoneSword
+                | Self::IronSword
+                | Self::GoldSword
+                | Self::DiamondSword
+        )
+    }
+
+    #[inline]
+    pub const fn is_axe(self) -> bool {
+        matches!(
+            self,
+            Self::WoodenAxe | Self::StoneAxe | Self::IronAxe | Self::GoldAxe | Self::DiamondAxe
+        )
+    }
+
+    /// Урон по мобам. Меч бьёт сильнее топора, топор — сильнее руки и
+    /// остальных инструментов.
+    pub const fn attack_damage(self) -> u8 {
+        match self {
+            Self::WoodenSword => 4,
+            Self::StoneSword => 5,
+            Self::IronSword => 6,
+            Self::GoldSword => 4,
+            Self::DiamondSword => 7,
+            Self::WoodenAxe => 3,
+            Self::StoneAxe => 4,
+            Self::IronAxe => 5,
+            Self::GoldAxe => 3,
+            Self::DiamondAxe => 6,
+            _ => 2,
+        }
+    }
+
+    #[inline]
+    pub const fn is_acacia_leaves(self) -> bool {
+        matches!(self, Self::AcaciaLeaves)
+    }
+
+    #[inline]
+    pub const fn is_acacia_log(self) -> bool {
+        matches!(self, Self::AcaciaLog)
+    }
+
+    #[inline]
+    pub const fn is_acacia_planks(self) -> bool {
+        matches!(self, Self::AcaciaPlanks)
     }
 
     /// Направление, в которое смотрит передняя грань сундука.
@@ -522,13 +604,18 @@ impl BlockType {
                 | Self::BirchDoorBottomOpen
                 | Self::BirchDoorTop
                 | Self::BirchDoorTopOpen => Self::BirchDoorBottom,
-                _ => Self::SpruceDoorBottom,
+                Self::SpruceDoorBottom
+                | Self::SpruceDoorBottomOpen
+                | Self::SpruceDoorTop
+                | Self::SpruceDoorTopOpen => Self::SpruceDoorBottom,
+                _ => Self::AcaciaDoorBottom,
             }
         } else if self.is_trapdoor() {
             match self {
                 Self::OakTrapdoor | Self::OakTrapdoorOpen => Self::OakTrapdoor,
                 Self::BirchTrapdoor | Self::BirchTrapdoorOpen => Self::BirchTrapdoor,
-                _ => Self::SpruceTrapdoor,
+                Self::SpruceTrapdoor | Self::SpruceTrapdoorOpen => Self::SpruceTrapdoor,
+                _ => Self::AcaciaTrapdoor,
             }
         } else {
             self

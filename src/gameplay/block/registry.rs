@@ -47,7 +47,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 102] = [
+    pub const ALL: [BlockType; 113] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -150,6 +150,17 @@ impl BlockType {
         Self::SpruceStairs,
         Self::StoneStairs,
         Self::CobblestoneStairs,
+        Self::AcaciaLog,
+        Self::AcaciaLeaves,
+        Self::AcaciaPlanks,
+        Self::AcaciaDoorBottom,
+        Self::AcaciaTrapdoor,
+        Self::AcaciaStairs,
+        Self::WoodenSword,
+        Self::StoneSword,
+        Self::IronSword,
+        Self::GoldSword,
+        Self::DiamondSword,
     ];
 
     /// Течущие варианты воды по уровню 1..7.
@@ -319,6 +330,21 @@ impl BlockType {
             149 => Some(Self::SpruceStairs),
             150 => Some(Self::StoneStairs),
             151 => Some(Self::CobblestoneStairs),
+            152 => Some(Self::AcaciaLog),
+            153 => Some(Self::AcaciaLeaves),
+            154 => Some(Self::AcaciaPlanks),
+            155 => Some(Self::AcaciaDoorBottom),
+            156 => Some(Self::AcaciaDoorBottomOpen),
+            157 => Some(Self::AcaciaDoorTop),
+            158 => Some(Self::AcaciaDoorTopOpen),
+            159 => Some(Self::AcaciaTrapdoor),
+            160 => Some(Self::AcaciaTrapdoorOpen),
+            161 => Some(Self::AcaciaStairs),
+            162 => Some(Self::WoodenSword),
+            163 => Some(Self::StoneSword),
+            164 => Some(Self::IronSword),
+            165 => Some(Self::GoldSword),
+            166 => Some(Self::DiamondSword),
             _ => None,
         }
     }
@@ -356,7 +382,14 @@ impl BlockType {
             | Self::BirchStairs
             | Self::SpruceStairs
             | Self::StoneStairs
-            | Self::CobblestoneStairs => Some(CreativeCategory::Blocks),
+            | Self::CobblestoneStairs
+            | Self::AcaciaLog
+            | Self::AcaciaLeaves
+            | Self::AcaciaPlanks
+            | Self::AcaciaDoorBottom
+            | Self::AcaciaDoorTop
+            | Self::AcaciaTrapdoor
+            | Self::AcaciaStairs => Some(CreativeCategory::Blocks),
             Self::CoalOre
             | Self::IronOre
             | Self::GoldOre
@@ -411,7 +444,12 @@ impl BlockType {
             | Self::GoldAxe
             | Self::DiamondShovel
             | Self::DiamondPickaxe
-            | Self::DiamondAxe => Some(CreativeCategory::Tools),
+            | Self::DiamondAxe
+            | Self::WoodenSword
+            | Self::StoneSword
+            | Self::IronSword
+            | Self::GoldSword
+            | Self::DiamondSword => Some(CreativeCategory::Tools),
             Self::Stick
             | Self::Coal
             | Self::RawIron

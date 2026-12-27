@@ -60,6 +60,8 @@ pub(crate) enum Biome {
     /// Холодная влажная тайга: ели и приглушённая трава.
     Taiga,
     Desert,
+    /// Саванна с акацией: тёплая, сухая, трава желтоватая.
+    Acacia,
     Mountains,
 }
 
@@ -73,6 +75,7 @@ pub(crate) fn biome_label(biome: Biome) -> &'static str {
         Biome::BirchForest => "Берёзовый лес",
         Biome::Taiga => "Тайга",
         Biome::Desert => "Пустыня",
+        Biome::Acacia => "Саванна (акация)",
         Biome::Mountains => "Горы",
     }
 }
@@ -104,6 +107,8 @@ pub(crate) fn biome_of(col: &TerrainColumn) -> Biome {
         } else {
             Biome::Forest
         }
+    } else if col.temperature > 0.02 {
+        Biome::Acacia
     } else {
         Biome::Plains
     }
@@ -146,10 +151,13 @@ pub(crate) fn grass_tint_at(wx: f32, wz: f32) -> [f32; 3] {
     // трава перестаёт быть желтоватой и уходит в холодный шалфейный
     // зелёный.
     let taiga_w = grass_taiga_weight_at(wx, wz);
+    // Акация (саванна): тёплая сухая трава, как в Minecraft (#BFB755) —
+    // желтоватая, менее зелёная: красный канал поднят, синий опущен.
+    let acacia_w = (1.0 - smoothstep(-0.02, 0.08, humid)) * smoothstep(-0.02, 0.08, temp);
     let srgb = [
-        birch[0] * (1.0 + 0.08 * taiga_w),
-        birch[1] * (1.0 + 0.16 * taiga_w),
-        birch[2] * (1.0 + 0.92 * taiga_w),
+        birch[0] * (1.0 + 0.08 * taiga_w) * (1.0 + 0.22 * acacia_w),
+        birch[1] * (1.0 + 0.16 * taiga_w) * (1.0 - 0.06 * acacia_w),
+        birch[2] * (1.0 + 0.92 * taiga_w) * (1.0 - 0.45 * acacia_w),
     ];
     srgb.map(|c| c.powf(2.2))
 }
@@ -177,7 +185,12 @@ pub(super) fn surface_block(top_y: i32, depth: u32, biome: Biome) -> BlockType {
         // Голые каменные вершины выше границы леса.
         Biome::Mountains if top_y >= 100 => BlockType::Stone,
         Biome::Ocean => BlockType::Stone,
-        Biome::Plains | Biome::Forest | Biome::BirchForest | Biome::Taiga | Biome::Mountains => {
+        Biome::Plains
+        | Biome::Forest
+        | Biome::BirchForest
+        | Biome::Taiga
+        | Biome::Acacia
+        | Biome::Mountains => {
             if depth == 0 {
                 BlockType::Grass
             } else {

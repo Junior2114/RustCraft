@@ -1083,6 +1083,20 @@ impl BlockType {
             Self::SpruceStairs => &SPRUCE_STAIRS_DEF,
             Self::StoneStairs => &STONE_STAIRS_DEF,
             Self::CobblestoneStairs => &COBBLESTONE_STAIRS_DEF,
+            Self::AcaciaLog => &ACACIA_LOG_DEF,
+            Self::AcaciaLeaves => &ACACIA_LEAVES_DEF,
+            Self::AcaciaPlanks => &ACACIA_PLANKS_DEF,
+            Self::AcaciaDoorBottom
+            | Self::AcaciaDoorBottomOpen
+            | Self::AcaciaDoorTop
+            | Self::AcaciaDoorTopOpen => &ACACIA_DOOR_DEF,
+            Self::AcaciaTrapdoor | Self::AcaciaTrapdoorOpen => &ACACIA_TRAPDOOR_DEF,
+            Self::AcaciaStairs => &ACACIA_STAIRS_DEF,
+            Self::WoodenSword => &WOODEN_SWORD_DEF,
+            Self::StoneSword => &STONE_SWORD_DEF,
+            Self::IronSword => &IRON_SWORD_DEF,
+            Self::GoldSword => &GOLD_SWORD_DEF,
+            Self::DiamondSword => &DIAMOND_SWORD_DEF,
         }
     }
 }
@@ -1328,4 +1342,130 @@ static LANTERN_DEF: BlockDef = BlockDef {
     is_opaque: false,
     in_creative: true,
     drop: Some(BlockType::Lantern),
+};
+
+static ACACIA_LOG_DEF: BlockDef = BlockDef {
+    name: "Бревно акации",
+    hardness: 2.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeTopBottom {
+        top: TextureId::AcaciaLogTop,
+        bottom: TextureId::AcaciaLogTop,
+        side: TextureId::AcaciaLog,
+    },
+    is_opaque: true,
+    in_creative: true,
+    drop: Some(BlockType::AcaciaLog),
+};
+
+static ACACIA_LEAVES_DEF: BlockDef = BlockDef {
+    name: "Листва акации",
+    hardness: 0.2,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::AcaciaLeaves),
+    is_opaque: false,
+    in_creative: true,
+    drop: None,
+};
+
+static ACACIA_PLANKS_DEF: BlockDef = BlockDef {
+    name: "Доски акации",
+    hardness: 2.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::AcaciaPlanks),
+    is_opaque: true,
+    in_creative: true,
+    drop: Some(BlockType::AcaciaPlanks),
+};
+
+static ACACIA_DOOR_DEF: BlockDef = BlockDef {
+    name: "Дверь акации",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::AcaciaDoorBottom),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::AcaciaDoorBottom),
+};
+
+static ACACIA_TRAPDOOR_DEF: BlockDef = BlockDef {
+    name: "Люк акации",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::AcaciaTrapdoor),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::AcaciaTrapdoor),
+};
+
+static ACACIA_STAIRS_DEF: BlockDef = stairs_def!(
+    "Ступеньки акации",
+    TextureId::AcaciaPlanks,
+    BlockType::AcaciaStairs
+);
+
+static WOODEN_SWORD_DEF: BlockDef = BlockDef {
+    name: "Деревянный меч",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::FlatItem(TextureId::WoodenSword),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::WoodenSword),
+};
+static STONE_SWORD_DEF: BlockDef = BlockDef {
+    name: "Каменный меч",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::FlatItem(TextureId::StoneSword),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::StoneSword),
+};
+static IRON_SWORD_DEF: BlockDef = BlockDef {
+    name: "Железный меч",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::FlatItem(TextureId::IronSword),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::IronSword),
+};
+static GOLD_SWORD_DEF: BlockDef = BlockDef {
+    name: "Золотой меч",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::FlatItem(TextureId::GoldSword),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::GoldSword),
+};
+static DIAMOND_SWORD_DEF: BlockDef = BlockDef {
+    name: "Алмазный меч",
+    hardness: 0.0,
+    preferred_tool: None,
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::FlatItem(TextureId::DiamondSword),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::DiamondSword),
 };

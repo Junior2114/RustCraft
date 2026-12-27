@@ -412,7 +412,7 @@ impl TerrainNoise {
         }
 
         // 3. Огромные подземные залы ("сырные" каверны) на глубине y = 5..36
-        if (5..=36).contains(&wy) && depth_below_surface > 6.5 {
+        if (-60..=36).contains(&wy) && depth_below_surface > 6.5 {
             let cheese = self.perlin3d(fx * 0.020 - 210.0, fy * 0.032 + 40.0, fz * 0.020 + 95.0)
                 + 0.28 * self.perlin3d(fx * 0.055, fy * 0.07, fz * 0.055);
             let pillar = self.perlin2d(fx * 0.055 + 300.0, fz * 0.055 - 150.0).abs();

@@ -647,6 +647,7 @@ impl Chunk {
                 let hash = Self::tree_hash(wx, wz);
                 let is_spruce = biome == Biome::Taiga;
                 let is_birch = biome == Biome::BirchForest;
+                let is_acacia = biome == Biome::Acacia;
 
                 let place_log = |chunk: &mut Chunk, lx: i32, ly: i32, lz: i32, log: BlockType| {
                     if (lx as u32) < CHUNK_SIZE as u32
@@ -766,6 +767,36 @@ impl Chunk {
                                         BlockType::SpruceLeaves,
                                     );
                                 }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                if is_acacia {
+                    let trunk_h = 4 + ((hash % 3) as i32);
+                    let top_y = ground_y + trunk_h;
+                    for dy in 1..=trunk_h {
+                        place_log(&mut chunk, tx, ground_y + dy, tz, BlockType::AcaciaLog);
+                    }
+                    // Плоская крона акации: один широкий слой 5×5 со
+                    // срезанными углами и центральный слой 3×3 над ним.
+                    for (ly, radius) in [(top_y, 2i32), (top_y + 1, 1i32)] {
+                        for dz in -radius..=radius {
+                            for dx in -radius..=radius {
+                                if radius == 2 && dx.abs() == 2 && dz.abs() == 2 {
+                                    continue;
+                                }
+                                place_leaf(
+                                    &mut chunk,
+                                    tx + dx,
+                                    ly,
+                                    tz + dz,
+                                    dx,
+                                    ly - ground_y,
+                                    dz,
+                                    BlockType::AcaciaLeaves,
+                                );
                             }
                         }
                     }
