@@ -1146,7 +1146,7 @@ mod tests {
         );
     }
 
-        #[test]
+    #[test]
     fn tree_generation_is_deterministic() {
         let a = Chunk::generate(3, -4);
         let b = Chunk::generate(3, -4);

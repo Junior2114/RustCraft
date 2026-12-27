@@ -965,11 +965,10 @@ impl Assets {
                 false,
                 false,
             ),
-            TextureId::AcaciaLeaves => load_raw(
-                include_bytes!("../../textures/blocks/acacia_leaves.png"),
-                false,
-                false,
-            ),
+            TextureId::AcaciaLeaves => {
+                let tile = Self::load_acacia_leaves_tile();
+                image::imageops::resize(&tile, 256, 256, FilterType::Nearest)
+            }
             TextureId::AcaciaPlanks => load_raw(
                 include_bytes!("../../textures/blocks/acacia_planks.png"),
                 false,
@@ -1656,11 +1655,10 @@ impl Assets {
                 false,
                 false,
             ),
-            TextureId::AcaciaLeaves => Self::iso_single(
-                include_bytes!("../../textures/blocks/acacia_leaves.png"),
-                false,
-                false,
-            ),
+            TextureId::AcaciaLeaves => {
+                let tile = Self::load_acacia_leaves_tile();
+                Self::render_iso_cube(&tile, &tile, &tile)
+            }
             TextureId::AcaciaPlanks => Self::iso_single(
                 include_bytes!("../../textures/blocks/acacia_planks.png"),
                 false,
@@ -2077,6 +2075,28 @@ impl Assets {
             p[0] = (lum * 117.0).min(255.0) as u8;
             p[1] = (lum * 237.0).min(255.0) as u8;
             p[2] = (lum * 68.0).min(255.0) as u8;
+            p[3] = 255;
+        }
+        tile
+    }
+
+    /// Текстура акациевых листьев приходит серой, поэтому окрашиваем её в
+    /// желтовато-зелёный цвет саванны (больше красного, меньше синего).
+    fn load_acacia_leaves_tile() -> RgbaImage {
+        let raw =
+            image::load_from_memory(include_bytes!("../../textures/blocks/acacia_leaves.png"))
+                .expect("acacia_leaves.png")
+                .to_rgba8();
+        let mut tile = image::imageops::resize(&raw, 16, 16, FilterType::Nearest);
+        for p in tile.pixels_mut() {
+            if p[3] < 128 {
+                *p = Rgba([0, 0, 0, 0]);
+                continue;
+            }
+            let lum = (p[0] as f32 + p[1] as f32 + p[2] as f32) / (3.0 * 255.0);
+            p[0] = (lum * 160.0).min(255.0) as u8;
+            p[1] = (lum * 185.0).min(255.0) as u8;
+            p[2] = (lum * 60.0).min(255.0) as u8;
             p[3] = 255;
         }
         tile

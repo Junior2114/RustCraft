@@ -190,6 +190,8 @@ impl Chunk {
         let mut ladder_blocks: Vec<(i32, i32, i32)> = Vec::new();
         let mut cauldron_blocks: Vec<(i32, i32, i32)> = Vec::new();
         let mut water_blocks: Vec<(i32, i32, i32)> = Vec::new();
+        let mut door_blocks: Vec<(i32, i32, i32)> = Vec::new();
+        let mut trapdoor_blocks: Vec<(i32, i32, i32)> = Vec::new();
 
         // `y` здесь и ниже — мировая высота блока.
         let check_neighbor = |lx: i32, y: i32, lz: i32| -> bool {
@@ -234,6 +236,10 @@ impl Chunk {
                                 ladder_blocks.push((x as i32, wy, z as i32));
                             } else if block.is_cauldron() {
                                 cauldron_blocks.push((x as i32, wy, z as i32));
+                            } else if block.is_door() {
+                                door_blocks.push((x as i32, wy, z as i32));
+                            } else if block.is_trapdoor() {
+                                trapdoor_blocks.push((x as i32, wy, z as i32));
                             } else if block.is_water() {
                                 water_blocks.push((x as i32, wy, z as i32));
                             }
@@ -244,6 +250,8 @@ impl Chunk {
                             && !block.is_chest()
                             && !block.is_ladder()
                             && !block.is_cauldron()
+                            && !block.is_door()
+                            && !block.is_trapdoor()
                             && !block.is_water()
                             && !check_neighbor(x as i32, wy + dy, z as i32)
                         {
@@ -347,6 +355,8 @@ impl Chunk {
                             && !block.is_chest()
                             && !block.is_ladder()
                             && !block.is_cauldron()
+                            && !block.is_door()
+                            && !block.is_trapdoor()
                             && !block.is_water()
                             && !check_neighbor(x as i32, wy, z as i32 + dz)
                         {
@@ -451,6 +461,8 @@ impl Chunk {
                             && !block.is_chest()
                             && !block.is_ladder()
                             && !block.is_cauldron()
+                            && !block.is_door()
+                            && !block.is_trapdoor()
                             && !block.is_water()
                             && !check_neighbor(x as i32 + dx, wy, z as i32)
                         {
@@ -567,6 +579,39 @@ impl Chunk {
         // внутренние стенки/дно, видимые через верхнее отверстие.
         for (x, y, z) in cauldron_blocks {
             Self::emit_cauldron(&mut vertices, &mut indices, base_wx + x, y, base_wz + z);
+        }
+
+        // 6c. ДВЕРИ: тонкая панель (1 px) высотой в 1 блок, стоящая в
+        // центре клетки. В открытом состоянии поворачивается к правой стене
+        // (или к левой, если стены справа нет).
+        for (x, y, z) in door_blocks {
+            let block = self.get_block(x as usize, y, z as usize);
+            // Стена справа — если хотя бы один из двух блоков двери (нижний
+            // и верхний) имеет твёрдого соседа справа.
+            let right_wall = neighbor_block(x + 1, y, z).is_collision_solid()
+                || neighbor_block(x + 1, y + 1, z).is_collision_solid();
+            Self::emit_door(
+                &mut vertices,
+                &mut indices,
+                base_wx + x,
+                y,
+                base_wz + z,
+                block,
+                right_wall,
+            );
+        }
+
+        // 6d. ЛЮКИ: тонкая горизонтальная панель (1 px).
+        for (x, y, z) in trapdoor_blocks {
+            let block = self.get_block(x as usize, y, z as usize);
+            Self::emit_trapdoor(
+                &mut vertices,
+                &mut indices,
+                base_wx + x,
+                y,
+                base_wz + z,
+                block,
+            );
         }
 
         // 7. ВОДА: отдельный прозрачный меш. Верхняя поверхность строится
@@ -917,6 +962,163 @@ impl Chunk {
             inner_layer,
             coords,
         );
+    }
+
+    /// Дверь: тонкая вертикальная панель (1/16 блока) на всю высоту блока.
+    /// Закрыта — стоит в центре клетки; открыта — повёрнута на 90° к
+    /// правой стене (или к левой, если стены справа нет).
+    fn emit_door(
+        vertices: &mut Vec<Vertex>,
+        indices: &mut Vec<u32>,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        block: BlockType,
+        right_wall: bool,
+    ) {
+        // Текстура двери: нижняя/верхняя половина.
+        let layer = block.icon_texture().layer();
+        // UV берём целиком.
+        let uv_rect = [0.001, 0.001, 0.999, 0.999];
+        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        let t = 1.0 / 16.0;
+        let z0 = wz as f32;
+        let z1 = z0 + 1.0;
+        let y0 = wy as f32;
+        let y1 = y0 + 1.0;
+
+        // Панель: вертикальный прямоугольник. Закрыта — в плоскости X=0.5
+        // (толщина t вдоль X). Открыта — у правой/левой границы клетки,
+        // плоскость вдоль Z.
+        let open = block.is_door_open();
+        let mut panels: Vec<([[f32; 3]; 4], u32)> = Vec::new();
+        if !open {
+            let cx = wx as f32 + 0.5;
+            let hx0 = cx - t * 0.5;
+            let hx1 = cx + t * 0.5;
+            // плоскость X=const, видна с обеих сторон
+            panels.push((
+                [[hx0, y0, z0], [hx1, y0, z0], [hx1, y1, z0], [hx0, y1, z0]],
+                3,
+            ));
+            panels.push((
+                [[hx1, y0, z1], [hx0, y0, z1], [hx0, y1, z1], [hx1, y1, z1]],
+                2,
+            ));
+        } else if right_wall {
+            // открытая к правой стене: панель у X=1, плоскость Z
+            let px = wx as f32 + 1.0 - t * 0.5;
+            let px0 = px - t * 0.5;
+            let px1 = px + t * 0.5;
+            panels.push((
+                [[px0, y0, z0], [px0, y0, z1], [px0, y1, z1], [px0, y1, z0]],
+                5,
+            ));
+            panels.push((
+                [[px1, y0, z1], [px1, y0, z0], [px1, y1, z0], [px1, y1, z1]],
+                4,
+            ));
+        } else {
+            // открытая к левой стене: панель у X=0
+            let px = wx as f32 + t * 0.5;
+            let px0 = px - t * 0.5;
+            let px1 = px + t * 0.5;
+            panels.push((
+                [[px0, y0, z0], [px0, y0, z1], [px0, y1, z1], [px0, y1, z0]],
+                5,
+            ));
+            panels.push((
+                [[px1, y0, z1], [px1, y0, z0], [px1, y1, z0], [px1, y1, z1]],
+                4,
+            ));
+        }
+
+        for (corners, face_id) in panels {
+            let base = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(vertices, corners, uvs, face_id, layer, uv_rect);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
+            // обратная сторона
+            let base2 = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(
+                vertices,
+                [corners[1], corners[0], corners[3], corners[2]],
+                [uvs[1], uvs[0], uvs[3], uvs[2]],
+                face_id,
+                layer,
+                uv_rect,
+            );
+            indices.extend_from_slice(&[base2, base2 + 1, base2 + 2, base2 + 2, base2 + 3, base2]);
+        }
+    }
+
+    /// Люк: тонкая горизонтальная панель (1/16 блока).
+    fn emit_trapdoor(
+        vertices: &mut Vec<Vertex>,
+        indices: &mut Vec<u32>,
+        wx: i32,
+        wy: i32,
+        wz: i32,
+        block: BlockType,
+    ) {
+        let layer = block.icon_texture().layer();
+        let uv_rect = [0.001, 0.001, 0.999, 0.999];
+        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        let t = 1.0 / 16.0;
+        let x0 = wx as f32;
+        let x1 = x0 + 1.0;
+        let z0 = wz as f32;
+        let z1 = z0 + 1.0;
+        let y0 = wy as f32;
+        let y1 = y0 + 1.0;
+
+        let open = block.is_trapdoor_open();
+        // Закрытый люк — горизонтальная панель в центре блока.
+        // Открытый — вертикальная панель у южной границы (упрощение).
+        let panels: Vec<([[f32; 3]; 4], u32)> = if !open {
+            let cy = wy as f32 + 0.5;
+            let ly0 = cy - t * 0.5;
+            let ly1 = cy + t * 0.5;
+            vec![
+                (
+                    [[x0, ly0, z0], [x1, ly0, z0], [x1, ly1, z0], [x0, ly1, z0]],
+                    3,
+                ),
+                (
+                    [[x1, ly0, z1], [x0, ly0, z1], [x0, ly1, z1], [x1, ly1, z1]],
+                    2,
+                ),
+            ]
+        } else {
+            let pz = wz as f32 + 1.0 - t * 0.5;
+            let pz0 = pz - t * 0.5;
+            let pz1 = pz + t * 0.5;
+            vec![
+                (
+                    [[x0, y0, pz0], [x1, y0, pz0], [x1, y1, pz0], [x0, y1, pz0]],
+                    3,
+                ),
+                (
+                    [[x1, y0, pz1], [x0, y0, pz1], [x0, y1, pz1], [x1, y1, pz1]],
+                    2,
+                ),
+            ]
+        };
+
+        for (corners, face_id) in panels {
+            let base = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(vertices, corners, uvs, face_id, layer, uv_rect);
+            indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
+            let base2 = vertices.len() as u32;
+            MeshBuilder::push_quad_raw(
+                vertices,
+                [corners[1], corners[0], corners[3], corners[2]],
+                [uvs[1], uvs[0], uvs[3], uvs[2]],
+                face_id,
+                layer,
+                uv_rect,
+            );
+            indices.extend_from_slice(&[base2, base2 + 1, base2 + 2, base2 + 2, base2 + 3, base2]);
+        }
     }
 
     /// Детерминированная высота растения (9..16 пикселей) по координатам.

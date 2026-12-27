@@ -155,9 +155,9 @@ pub(crate) fn grass_tint_at(wx: f32, wz: f32) -> [f32; 3] {
     // желтоватая, менее зелёная: красный канал поднят, синий опущен.
     let acacia_w = (1.0 - smoothstep(-0.02, 0.08, humid)) * smoothstep(-0.02, 0.08, temp);
     let srgb = [
-        birch[0] * (1.0 + 0.08 * taiga_w) * (1.0 + 0.22 * acacia_w),
-        birch[1] * (1.0 + 0.16 * taiga_w) * (1.0 - 0.06 * acacia_w),
-        birch[2] * (1.0 + 0.92 * taiga_w) * (1.0 - 0.45 * acacia_w),
+        birch[0] * (1.0 + 0.08 * taiga_w) * (1.0 + 0.30 * acacia_w),
+        birch[1] * (1.0 + 0.16 * taiga_w) * (1.0 - 0.04 * acacia_w),
+        birch[2] * (1.0 + 0.92 * taiga_w) * (1.0 - 0.50 * acacia_w),
     ];
     srgb.map(|c| c.powf(2.2))
 }
