@@ -990,46 +990,36 @@ impl Assets {
                 false,
                 false,
             ),
-            TextureId::WoodenSword => {
-                image::imageops::resize(
-                    &Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png")),
-                    256,
-                    256,
-                    FilterType::Nearest,
-                )
-            }
-            TextureId::StoneSword => {
-                image::imageops::resize(
-                    &Self::load_clean_sprite(include_bytes!("../../textures/items/stone_sword.png")),
-                    256,
-                    256,
-                    FilterType::Nearest,
-                )
-            }
-            TextureId::IronSword => {
-                image::imageops::resize(
-                    &Self::load_clean_sprite(include_bytes!("../../textures/items/iron_sword.png")),
-                    256,
-                    256,
-                    FilterType::Nearest,
-                )
-            }
-            TextureId::GoldSword => {
-                image::imageops::resize(
-                    &Self::load_clean_sprite(include_bytes!("../../textures/items/golden_sword.png")),
-                    256,
-                    256,
-                    FilterType::Nearest,
-                )
-            }
-            TextureId::DiamondSword => {
-                image::imageops::resize(
-                    &Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_sword.png")),
-                    256,
-                    256,
-                    FilterType::Nearest,
-                )
-            }
+            TextureId::WoodenSword => image::imageops::resize(
+                &Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png")),
+                256,
+                256,
+                FilterType::Nearest,
+            ),
+            TextureId::StoneSword => image::imageops::resize(
+                &Self::load_clean_sprite(include_bytes!("../../textures/items/stone_sword.png")),
+                256,
+                256,
+                FilterType::Nearest,
+            ),
+            TextureId::IronSword => image::imageops::resize(
+                &Self::load_clean_sprite(include_bytes!("../../textures/items/iron_sword.png")),
+                256,
+                256,
+                FilterType::Nearest,
+            ),
+            TextureId::GoldSword => image::imageops::resize(
+                &Self::load_clean_sprite(include_bytes!("../../textures/items/golden_sword.png")),
+                256,
+                256,
+                FilterType::Nearest,
+            ),
+            TextureId::DiamondSword => image::imageops::resize(
+                &Self::load_clean_sprite(include_bytes!("../../textures/items/diamond_sword.png")),
+                256,
+                256,
+                FilterType::Nearest,
+            ),
             TextureId::IronArmorLayer1 => {
                 Self::load_armor_layer(include_bytes!("../../textures/armor/iron_3d.png"))
             }

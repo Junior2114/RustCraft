@@ -41,6 +41,9 @@ pub struct MainMenu {
     create_seed: String,
     delete_target: Option<WorldInfo>,
     settings: PauseMenu,
+    /// Момент (в секундах глобального времени egui), с которого началось
+    /// текущее воспроизведение панорамы. 0.0 — ещё не инициализировано.
+    panorama_start: f64,
 }
 
 impl Default for MainMenu {
@@ -55,6 +58,7 @@ impl Default for MainMenu {
             create_seed: String::new(),
             delete_target: None,
             settings: PauseMenu::default(),
+            panorama_start: 0.0,
         }
     }
 }
@@ -287,6 +291,8 @@ impl MainMenu {
         self.page = Page::Title;
         self.worlds_dirty = true;
         self.settings.reset_page();
+        // При каждом возврате в меню панорама начинается с самого начала.
+        self.panorama_start = 0.0;
     }
 
     pub fn refresh_worlds(&mut self) {
@@ -300,7 +306,7 @@ impl MainMenu {
     /// Кадры сжаты по горизонтали (а не квадратные), поэтому в экран
     /// попадает больше панорамы — вид «широким углом», с большим FOV,
     /// как у ванильной панорамы. Плюс лёгкое покачивание по вертикали.
-    fn draw_panorama(ctx: &egui::Context, screen_rect: egui::Rect, icons: &BlockIcons) {
+    fn draw_panorama(ctx: &egui::Context, screen_rect: egui::Rect, icons: &BlockIcons, start: f64) {
         egui::Area::new(egui::Id::unique("main_menu_backdrop"))
             .fixed_pos(screen_rect.min)
             .default_size(screen_rect.size())
@@ -308,7 +314,7 @@ impl MainMenu {
             .show(ctx, |ui| {
                 let painter = ui.painter().with_clip_rect(screen_rect);
                 if let Some(first) = icons.panorama.first() {
-                    let time = ctx.input(|i| i.time) as f32;
+                    let time = (ctx.input(|i| i.time) - start) as f32;
                     let n = icons.panorama.len() as f32;
                     // Высота кадра больше экрана, а ширина сжата до 0.62
                     // высоты: в кадре ~2.7 кадра панорамы — широкий угол.
@@ -970,7 +976,10 @@ impl MainMenu {
         let mut action = MainMenuAction::None;
         let screen_rect = ctx.content_rect();
 
-        Self::draw_panorama(ctx, screen_rect, icons);
+        if self.panorama_start == 0.0 {
+            self.panorama_start = ctx.input(|i| i.time);
+        }
+        Self::draw_panorama(ctx, screen_rect, icons, self.panorama_start);
 
         egui::Area::new(egui::Id::unique("main_menu_center"))
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))

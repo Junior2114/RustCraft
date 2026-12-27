@@ -360,8 +360,9 @@ impl TerrainNoise {
 
     /// 3D-плотность мира + широкие пещеры Minecraft (галереи 4-7 блоков и большие подземные залы)
     pub fn is_solid_3d(&self, wx: i32, wy: i32, wz: i32, target_height: f32, squash: f32) -> bool {
-        if wy <= 1 {
-            return true; // Неразрушимое дно мира
+        // Неразрушимое дно мира: только самые нижние слои (бедрок).
+        if wy <= -61 {
+            return true;
         }
 
         let fx = wx as f32;
@@ -416,7 +417,6 @@ impl TerrainNoise {
             let cheese = self.perlin3d(fx * 0.020 - 210.0, fy * 0.032 + 40.0, fz * 0.020 + 95.0)
                 + 0.28 * self.perlin3d(fx * 0.055, fy * 0.07, fz * 0.055);
             let pillar = self.perlin2d(fx * 0.055 + 300.0, fz * 0.055 - 150.0).abs();
-
             // Реальный диапазон perlin3d ~ [-0.5..0.5], поэтому порог 0.19 открывает огромные пещеры!
             if cheese > 0.19 && pillar > 0.045 {
                 return false;

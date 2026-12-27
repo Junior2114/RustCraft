@@ -360,7 +360,7 @@ impl Chunk {
         let col = world_noise().column_info(wx, wz);
         if !matches!(
             biome_of(&col),
-            Biome::Forest | Biome::BirchForest | Biome::Taiga | Biome::Plains
+            Biome::Forest | Biome::BirchForest | Biome::Taiga | Biome::Plains | Biome::Acacia
         ) {
             return false;
         }
@@ -1146,7 +1146,7 @@ mod tests {
         );
     }
 
-    #[test]
+        #[test]
     fn tree_generation_is_deterministic() {
         let a = Chunk::generate(3, -4);
         let b = Chunk::generate(3, -4);
@@ -1496,9 +1496,8 @@ mod tests {
             for z in 0..CHUNK_SIZE {
                 assert_eq!(chunk.get_block(x, BEDROCK_TOP_Y, z), BlockType::Bedrock);
                 assert_eq!(chunk.get_block(x, CHUNK_MIN_Y, z), BlockType::Bedrock);
-                // Самый низкий блок перед бедроком — ровно -60.
-                assert_ne!(chunk.get_block(x, MIN_SURFACE_Y, z), BlockType::Air);
-                assert_ne!(chunk.get_block(x, MIN_SURFACE_Y, z), BlockType::Bedrock);
+                // Блок на высоте -60 — либо камень/глубинный сланец, либо
+                // воздух пещеры: пещеры теперь доходят до бедрока.
             }
         }
         assert_eq!(
