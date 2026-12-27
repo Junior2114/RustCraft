@@ -1,3 +1,4 @@
+pub mod commands;
 mod containers;
 mod environment;
 pub mod interaction;
@@ -7,7 +8,7 @@ use crate::{
     assets::Assets,
     audio::AudioEngine,
     block::BlockType,
-    chat::ChatState,
+    chat::{ChatKind, ChatState},
     chest::ChestState,
     chunk::Chunk,
     dropped_items::DroppedItemSystem,
@@ -52,6 +53,8 @@ pub struct GameState {
     pub settings: GameSettings,
     pub elapsed_time: f32,
     pub time_of_day: f32,
+    /// Семя генерации этого мира (показывается командой /seed и в F3).
+    pub seed: u32,
     pub sky_exposure: f32,
     pub(super) is_mining: bool,
     pub(super) mining_block: Option<[i32; 3]>,
@@ -85,8 +88,10 @@ impl GameState {
         height: u32,
         audio_disabled: bool,
     ) -> Self {
-        // Тип генерации активного мира (обычный или плоский).
+        // Тип генерации и семя активного мира (обычный/плоский, шум рельефа).
         crate::chunk::set_world_type(save::active_world_type());
+        let seed = save::active_world_seed();
+        crate::world::set_world_seed(seed);
         let settings = save::load_settings();
         let mut hotbar = Hotbar::default();
 
@@ -190,6 +195,7 @@ impl GameState {
             settings,
             elapsed_time: 0.0,
             time_of_day,
+            seed,
             sky_exposure: 1.0,
             is_mining: false,
             mining_block: None,
@@ -248,6 +254,23 @@ impl GameState {
             }
         }
         self.open_chest = coord;
+    }
+
+    /// Отправляет строку из поля чата (Enter): выполняет команду, если
+    /// строка начинается с `/`, иначе показывает обычное сообщение.
+    pub fn submit_chat(&mut self) {
+        let line = self.chat.take_input_line();
+        if line.is_empty() {
+            return;
+        }
+        self.chat.remember(&line);
+        if !line.starts_with('/') {
+            self.chat
+                .push_message(format!("Вы: {line}"), ChatKind::Player);
+            return;
+        }
+        let (text, kind) = commands::execute(self, &line);
+        self.chat.push_message(text, kind);
     }
 
     /// Переключает режим срубки и подсветки деревьев/руды (клавиша ~).

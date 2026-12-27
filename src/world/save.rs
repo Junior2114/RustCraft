@@ -121,6 +121,8 @@ pub struct WorldInfo {
     pub mode: GameMode,
     /// Тип генерации: обычный или плоский.
     pub kind: WorldType,
+    /// Семя генерации мира (для плоского мира на рельеф не влияет).
+    pub seed: u32,
     /// Время последней игры (секунды с эпохи, 0 — неизвестно).
     pub last_played: u64,
 }
@@ -129,6 +131,7 @@ struct WorldMeta {
     name: String,
     mode: GameMode,
     kind: WorldType,
+    seed: u32,
     last: u64,
 }
 
@@ -138,6 +141,7 @@ fn read_world_meta(dir: &Path) -> Option<WorldMeta> {
         name: String::new(),
         mode: GameMode::Survival,
         kind: WorldType::Natural,
+        seed: crate::world::biome::DEFAULT_WORLD_SEED,
         last: 0,
     };
     for line in text.lines() {
@@ -147,6 +151,11 @@ fn read_world_meta(dir: &Path) -> Option<WorldMeta> {
             meta.mode = parse_mode_key(v);
         } else if let Some(v) = line.strip_prefix("kind=") {
             meta.kind = WorldType::from_key(v).unwrap_or(WorldType::Natural);
+        } else if let Some(v) = line.strip_prefix("seed=") {
+            meta.seed = v
+                .trim()
+                .parse()
+                .unwrap_or(crate::world::biome::DEFAULT_WORLD_SEED);
         } else if let Some(v) = line.strip_prefix("last=") {
             meta.last = v.trim().parse().unwrap_or(0);
         }
@@ -154,12 +163,12 @@ fn read_world_meta(dir: &Path) -> Option<WorldMeta> {
     Some(meta)
 }
 
-fn write_world_meta(dir: &Path, name: &str, mode: GameMode, kind: WorldType) {
+fn write_world_meta(dir: &Path, name: &str, mode: GameMode, kind: WorldType, seed: u32) {
     let _ = fs::create_dir_all(dir);
     let _ = fs::write(
         dir.join(WORLD_META_FILE),
         format!(
-            "name={name}\nmode={}\nkind={}\nlast={}\n",
+            "name={name}\nmode={}\nkind={}\nseed={seed}\nlast={}\n",
             mode_key(mode),
             kind.key(),
             unix_now()
@@ -183,6 +192,16 @@ pub fn active_world_type() -> WorldType {
         .unwrap_or(WorldType::Natural)
 }
 
+/// Семя активного мира. Основной старый мир сгенерирован с семенем 1337.
+pub fn active_world_seed() -> u32 {
+    let Some(id) = active_world_id() else {
+        return crate::world::biome::DEFAULT_WORLD_SEED;
+    };
+    read_world_meta(&worlds_dir_in(&base_dir()).join(id))
+        .map(|m| m.seed)
+        .unwrap_or(crate::world::biome::DEFAULT_WORLD_SEED)
+}
+
 /// Обновляет мету активного мира (режим и время последней игры). Для
 /// основного мира в корне мета не ведётся: его режим читается из сохранения.
 fn touch_active_world_meta(mode: GameMode) {
@@ -196,8 +215,12 @@ fn touch_active_world_meta(mode: GameMode) {
         .map(|m| m.name.clone())
         .filter(|n| !n.trim().is_empty())
         .unwrap_or_else(|| id.clone());
-    let kind = meta.map(|m| m.kind).unwrap_or(WorldType::Natural);
-    write_world_meta(&dir, &name, mode, kind);
+    let kind = meta.as_ref().map(|m| m.kind).unwrap_or(WorldType::Natural);
+    let seed = meta
+        .as_ref()
+        .map(|m| m.seed)
+        .unwrap_or(crate::world::biome::DEFAULT_WORLD_SEED);
+    write_world_meta(&dir, &name, mode, kind, seed);
 }
 
 fn world_file_mode(path: &Path) -> Option<GameMode> {
@@ -236,6 +259,7 @@ fn list_worlds_in(base: &Path) -> Vec<WorldInfo> {
             name: "Основной мир".to_owned(),
             mode,
             kind: WorldType::Natural,
+            seed: crate::world::biome::DEFAULT_WORLD_SEED,
             last_played: file_mtime(&root_world),
         });
     }
@@ -264,6 +288,10 @@ fn list_worlds_in(base: &Path) -> Vec<WorldInfo> {
                 .or_else(|| world_file_mode(&world_file))
                 .unwrap_or(GameMode::Survival);
             let kind = meta.as_ref().map(|m| m.kind).unwrap_or(WorldType::Natural);
+            let seed = meta
+                .as_ref()
+                .map(|m| m.seed)
+                .unwrap_or(crate::world::biome::DEFAULT_WORLD_SEED);
             let last = meta
                 .as_ref()
                 .map(|m| m.last)
@@ -275,6 +303,7 @@ fn list_worlds_in(base: &Path) -> Vec<WorldInfo> {
                 name,
                 mode,
                 kind,
+                seed,
                 last_played: last,
             });
         }
@@ -283,7 +312,37 @@ fn list_worlds_in(base: &Path) -> Vec<WorldInfo> {
     out
 }
 
-fn create_world_in(base: &Path, name: &str, mode: GameMode, kind: WorldType) -> WorldInfo {
+/// Случайное семя для нового мира: время в наносекундах, перемешанное
+/// с названием и счётчиком, чтобы два мира, созданные в одну секунду,
+/// получили разные семена.
+fn random_seed(name: &str) -> u32 {
+    static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mut h = (nanos as u32) ^ ((nanos >> 32) as u32).rotate_left(13);
+    for b in name.bytes() {
+        h = h.wrapping_mul(16_777_619) ^ b as u32;
+    }
+    h ^= COUNTER
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        .wrapping_mul(0x9E37_79B1);
+    // Ноль — допустимое семя, поэтому не заменяем его на 1.
+    let mut x = h.wrapping_add(0x9E37_79B9);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x
+}
+
+fn create_world_in(
+    base: &Path,
+    name: &str,
+    mode: GameMode,
+    kind: WorldType,
+    seed: Option<u32>,
+) -> WorldInfo {
     let worlds = worlds_dir_in(base);
     let _ = fs::create_dir_all(&worlds);
     let mut n = 1u32;
@@ -295,12 +354,14 @@ fn create_world_in(base: &Path, name: &str, mode: GameMode, kind: WorldType) -> 
         n += 1;
     };
     let name = sanitize_world_name(name);
-    write_world_meta(&worlds.join(&id), &name, mode, kind);
+    let seed = seed.unwrap_or_else(|| random_seed(&name));
+    write_world_meta(&worlds.join(&id), &name, mode, kind, seed);
     WorldInfo {
         id,
         name,
         mode,
         kind,
+        seed,
         last_played: unix_now(),
     }
 }
@@ -329,8 +390,17 @@ pub fn list_worlds() -> Vec<WorldInfo> {
 
 /// Создаёт папку нового мира с названием, режимом и типом генерации. Мир
 /// появится в списке сразу, даже до первого сохранения.
-pub fn create_world(name: &str, mode: GameMode, kind: WorldType) -> WorldInfo {
-    create_world_in(&base_dir(), name, mode, kind)
+pub fn create_world(name: &str, mode: GameMode, kind: WorldType, seed: Option<u32>) -> WorldInfo {
+    create_world_in(&base_dir(), name, mode, kind, seed)
+}
+
+/// Название мира по id (для экрана загрузки).
+pub fn world_name(id: &str) -> String {
+    list_worlds()
+        .into_iter()
+        .find(|w| w.id == id)
+        .map(|w| w.name)
+        .unwrap_or_else(|| id.to_owned())
 }
 
 /// Удаляет мир навсегда (мир из `worlds/` — всю папку, основной — файлы
@@ -1555,12 +1625,19 @@ mod world_list_tests {
         // Основного мира нет — список пуст.
         assert!(list_worlds_in(&base).is_empty());
 
-        let w1 = create_world_in(&base, "  Мой мир  ", GameMode::Creative, WorldType::Flat);
-        let w2 = create_world_in(&base, "", GameMode::Survival, WorldType::Natural);
+        let w1 = create_world_in(
+            &base,
+            "  Мой мир  ",
+            GameMode::Creative,
+            WorldType::Flat,
+            Some(4242),
+        );
+        let w2 = create_world_in(&base, "", GameMode::Survival, WorldType::Natural, None);
         assert_ne!(w1.id, w2.id);
         assert_eq!(w1.name, "Мой мир");
         assert_eq!(w1.mode, GameMode::Creative);
         assert_eq!(w1.kind, WorldType::Flat);
+        assert_eq!(w1.seed, 4242);
         assert_eq!(w2.kind, WorldType::Natural);
         assert_eq!(w2.name, "Новый мир");
         assert_eq!(w2.mode, GameMode::Survival);
@@ -1577,11 +1654,12 @@ mod world_list_tests {
         assert_eq!(meta.name, "Мой мир");
         assert_eq!(meta.mode, GameMode::Creative);
         assert_eq!(meta.kind, WorldType::Flat);
+        assert_eq!(meta.seed, 4242);
         assert!(meta.last > 0);
-        // Тип мира виден в списке.
+        // Тип мира и семя видны в списке.
         assert!(list
             .iter()
-            .any(|w| w.id == w1.id && w.kind == WorldType::Flat));
+            .any(|w| w.id == w1.id && w.kind == WorldType::Flat && w.seed == 4242));
 
         assert!(delete_world_in(&base, &w1.id));
         let list = list_worlds_in(&base);

@@ -348,6 +348,18 @@ impl Player {
         self.clear_inputs();
     }
 
+    /// Безопасное перемещение /tp: останавливает движение и сбрасывает
+    /// накопленное падение, чтобы после телепорта не пришёл урон.
+    pub fn teleport(&mut self, feet_position: Vec3) {
+        self.position = feet_position;
+        self.velocity = Vec3::ZERO;
+        self.on_ground = false;
+        self.fall_distance = 0.0;
+        self.fall_impact = None;
+        self.in_water = false;
+        self.head_in_water = false;
+    }
+
     pub fn intersects_block(&self, bx: i32, by: i32, bz: i32) -> bool {
         let p_min_x = self.position.x - PLAYER_HALF_WIDTH;
         let p_max_x = self.position.x + PLAYER_HALF_WIDTH;

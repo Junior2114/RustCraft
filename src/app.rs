@@ -4,6 +4,7 @@ use crate::gpu::{FrameOverlays, GpuState};
 use crate::main_menu::MainMenuAction;
 use crate::pause_menu::PauseAction;
 use crate::player::GameMode;
+use crate::save;
 use crate::touch_controls::{TouchController, TouchUiAction};
 use crate::ui::Overlay;
 use std::{
@@ -28,6 +29,8 @@ use winit::window::CursorGrabMode;
 enum Screen {
     #[default]
     Menu,
+    /// Экран загрузки мира: чанки вокруг спавна ещё генерируются.
+    Loading,
     Playing,
 }
 
@@ -47,6 +50,13 @@ pub(crate) struct App {
     touch_enabled: bool,
     cursor_unlocked_for_death: bool,
     screen: Screen,
+    /// Название мира, который сейчас загружается (для экрана загрузки).
+    loading_name: String,
+    loading_started: Instant,
+    /// Отладочный экран F3 (координаты, чанк, биом, время).
+    debug_enabled: bool,
+    /// Последний измеренный FPS (показывается на экране F3).
+    fps: u32,
 }
 
 impl App {
@@ -76,6 +86,10 @@ impl Default for App {
             touch_enabled: cfg!(target_os = "android"),
             cursor_unlocked_for_death: false,
             screen: Screen::Menu,
+            loading_name: String::new(),
+            loading_started: now,
+            debug_enabled: false,
+            fps: 0,
         }
     }
 }
@@ -94,6 +108,7 @@ impl App {
 
     fn is_ui_open(&self) -> bool {
         self.in_menu()
+            || self.screen == Screen::Loading
             || self.paused
             || self.overlay.is_open()
             || self.is_player_dead()
@@ -263,6 +278,11 @@ impl ApplicationHandler for App {
 
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         self.touch.reset_inputs();
+        // Клавиша F3 могла остаться «зажатой», пока окно скрыто.
+        self.f3_held = false;
+        if let Some(gpu) = &mut self.gpu {
+            gpu.game.gamemode_menu_open = false;
+        }
         if let Some(gpu) = &mut self.gpu {
             gpu.set_mining(false);
             let overflow = gpu.game.hotbar.return_cursor_item();
@@ -352,12 +372,19 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                let scroll_y = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y,
+                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.05,
+                };
+                // Колесо мыши листает историю открытого чата.
+                if let Some(gpu) = &mut self.gpu {
+                    if gpu.game.chat.open {
+                        gpu.game.chat.scroll_by(scroll_y.round() as i32);
+                        return;
+                    }
+                }
                 if !self.is_ui_open() {
                     if let Some(gpu) = &mut self.gpu {
-                        let scroll_y = match delta {
-                            MouseScrollDelta::LineDelta(_, y) => y,
-                            MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.05,
-                        };
                         if gpu.game.game_mode == GameMode::Spectator {
                             gpu.game.player.spectator_speed = (gpu.game.player.spectator_speed
                                 + scroll_y * 0.15)
@@ -442,7 +469,7 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => {
-                if self.in_menu() {
+                if self.screen != Screen::Playing {
                     return;
                 }
                 let is_pressed = state == ElementState::Pressed;
@@ -455,10 +482,14 @@ impl ApplicationHandler for App {
                             match code {
                                 KeyCode::Escape if !repeat => gpu.game.chat.close(),
                                 KeyCode::Enter | KeyCode::NumpadEnter if !repeat => {
-                                    let game = &mut gpu.game;
-                                    game.chat.submit(&mut game.player);
+                                    gpu.game.submit_chat();
                                 }
                                 KeyCode::Backspace => gpu.game.chat.backspace(),
+                                KeyCode::Tab if !repeat => gpu.game.chat.complete(),
+                                KeyCode::ArrowUp if !repeat => gpu.game.chat.cycle_history(true),
+                                KeyCode::ArrowDown if !repeat => gpu.game.chat.cycle_history(false),
+                                KeyCode::PageUp => gpu.game.chat.scroll_by(1),
+                                KeyCode::PageDown => gpu.game.chat.scroll_by(-1),
                                 _ => {
                                     if let Some(text) = text.as_deref() {
                                         gpu.game.chat.type_text(text);
@@ -493,10 +524,11 @@ impl ApplicationHandler for App {
                 }
                 if code == KeyCode::F3 {
                     self.f3_held = is_pressed;
-                    if !is_pressed {
-                        if let Some(gpu) = &mut self.gpu {
-                            gpu.game.gamemode_menu_open = false;
-                        }
+                    if is_pressed {
+                        // F3 переключает отладочный экран, как в Minecraft.
+                        self.debug_enabled = !self.debug_enabled;
+                    } else if let Some(gpu) = &mut self.gpu {
+                        gpu.game.gamemode_menu_open = false;
                     }
                     return;
                 }
@@ -513,6 +545,16 @@ impl ApplicationHandler for App {
                                         self.overlay = Overlay::None;
                                     }
                                 }
+                                return;
+                            }
+                            // F3+T — меню выбора времени суток.
+                            if code == KeyCode::KeyT && self.f3_held {
+                                self.open_overlay(Overlay::TimeMenu);
+                                return;
+                            }
+                            // «/» открывает чат с готовым слэшем, как в Minecraft.
+                            if !self.f3_held && text.as_deref() == Some("/") {
+                                gpu.game.chat.open_command();
                                 return;
                             }
 
@@ -564,6 +606,30 @@ impl ApplicationHandler for App {
                         if let Some(gpu) = &mut self.gpu {
                             gpu.enter_world(&id);
                         }
+                        // Сначала экран загрузки, затем мир.
+                        self.loading_name = save::world_name(&id);
+                        self.loading_started = Instant::now();
+                        self.screen = Screen::Loading;
+                        self.paused = false;
+                        self.overlay = Overlay::None;
+                        self.cursor_unlocked_for_death = false;
+                        self.debug_enabled = false;
+                        self.unlock_cursor();
+                    }
+                    return;
+                }
+
+                if self.screen == Screen::Loading {
+                    let mut done = false;
+                    if let (Some(window), Some(gpu)) = (&self.window, &mut self.gpu) {
+                        let (progress, chunks_ready) = gpu.loading_step();
+                        let elapsed = self.loading_started.elapsed().as_secs_f32();
+                        // Экран виден хотя бы 0.7 с; через 12 с показываем мир
+                        // в любом случае, даже если чанки ещё догружаются.
+                        done = (chunks_ready && elapsed >= 0.7) || elapsed >= 12.0;
+                        gpu.render_loading(window, progress, &self.loading_name);
+                    }
+                    if done {
                         self.screen = Screen::Playing;
                         self.paused = false;
                         self.overlay = Overlay::None;
@@ -624,16 +690,19 @@ impl ApplicationHandler for App {
                         FrameOverlays {
                             paused: self.paused,
                             overlay: self.overlay,
+                            debug: self.debug_enabled,
+                            fps: self.fps,
                         },
                         touch,
                     );
 
                     let elapsed = (now - self.fps_timer).as_secs_f32();
                     if elapsed >= 0.25 {
+                        let fps = (self.frame_count as f32 / elapsed).round() as u32;
+                        self.fps = fps;
                         // На Android заголовка окна нет: не тратим кадр на
                         // подсчёт статистики и вызов set_title.
                         if !cfg!(target_os = "android") {
-                            let fps = (self.frame_count as f32 / elapsed).round() as u32;
                             let blocks = gpu.game.block_count();
                             let status = if self.paused {
                                 " [ПАУЗА]"

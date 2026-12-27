@@ -19,6 +19,8 @@ pub enum Overlay {
     Furnace([i32; 3]),
     /// Сундук по координатам блока.
     Chest([i32; 3]),
+    /// Меню выбора времени суток (F3+T): восход, день, вечер, ночь.
+    TimeMenu,
 }
 
 impl Overlay {
@@ -60,6 +62,7 @@ impl Overlay {
             Overlay::CraftingTable => " [ВЕРСТАК]",
             Overlay::Furnace(_) => " [ПЕЧЬ]",
             Overlay::Chest(_) => " [СУНДУК]",
+            Overlay::TimeMenu => " [ВРЕМЯ]",
         }
     }
 }

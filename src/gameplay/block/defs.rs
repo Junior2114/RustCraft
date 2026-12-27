@@ -1055,6 +1055,34 @@ impl BlockType {
             Self::Lantern => &LANTERN_DEF,
             Self::Charcoal => &CHARCOAL_DEF,
             Self::Bedrock => &BEDROCK_DEF,
+            Self::Deepslate => &DEEPSLATE_DEF,
+            Self::DeepslateCoalOre => &DEEPSLATE_COAL_ORE_DEF,
+            Self::DeepslateIronOre => &DEEPSLATE_IRON_ORE_DEF,
+            Self::DeepslateGoldOre => &DEEPSLATE_GOLD_ORE_DEF,
+            Self::DeepslateDiamondOre => &DEEPSLATE_DIAMOND_ORE_DEF,
+            Self::DeepslateRedstoneOre => &DEEPSLATE_REDSTONE_ORE_DEF,
+            Self::RedstoneOre => &REDSTONE_ORE_DEF,
+            Self::RedstoneBlock => &REDSTONE_BLOCK_DEF,
+            Self::OakDoorBottom
+            | Self::OakDoorBottomOpen
+            | Self::OakDoorTop
+            | Self::OakDoorTopOpen => &OAK_DOOR_DEF,
+            Self::BirchDoorBottom
+            | Self::BirchDoorBottomOpen
+            | Self::BirchDoorTop
+            | Self::BirchDoorTopOpen => &BIRCH_DOOR_DEF,
+            Self::SpruceDoorBottom
+            | Self::SpruceDoorBottomOpen
+            | Self::SpruceDoorTop
+            | Self::SpruceDoorTopOpen => &SPRUCE_DOOR_DEF,
+            Self::OakTrapdoor | Self::OakTrapdoorOpen => &OAK_TRAPDOOR_DEF,
+            Self::BirchTrapdoor | Self::BirchTrapdoorOpen => &BIRCH_TRAPDOOR_DEF,
+            Self::SpruceTrapdoor | Self::SpruceTrapdoorOpen => &SPRUCE_TRAPDOOR_DEF,
+            Self::OakStairs => &OAK_STAIRS_DEF,
+            Self::BirchStairs => &BIRCH_STAIRS_DEF,
+            Self::SpruceStairs => &SPRUCE_STAIRS_DEF,
+            Self::StoneStairs => &STONE_STAIRS_DEF,
+            Self::CobblestoneStairs => &COBBLESTONE_STAIRS_DEF,
         }
     }
 }
@@ -1074,6 +1102,198 @@ static BEDROCK_DEF: BlockDef = BlockDef {
     in_creative: true,
     drop: None,
 };
+
+/// Глубинный сланец: камень глубоких слоёв (ниже высоты 0).
+static DEEPSLATE_DEF: BlockDef = BlockDef {
+    name: "Глубинный сланец",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Pickaxe),
+    min_tier: Some(ToolTier::Wood),
+    tool_info: None,
+    visual: BlockVisual::CubeTopBottom {
+        top: TextureId::DeepslateTop,
+        bottom: TextureId::DeepslateTop,
+        side: TextureId::Deepslate,
+    },
+    is_opaque: true,
+    in_creative: true,
+    drop: Some(BlockType::Deepslate),
+};
+
+macro_rules! deepslate_ore_def {
+    ($name:expr, $tex:expr, $drop:expr) => {
+        BlockDef {
+            name: $name,
+            hardness: 4.5,
+            preferred_tool: Some(ToolKind::Pickaxe),
+            min_tier: Some(ToolTier::Wood),
+            tool_info: None,
+            visual: BlockVisual::CubeAll($tex),
+            is_opaque: true,
+            in_creative: true,
+            drop: Some($drop),
+        }
+    };
+}
+
+static DEEPSLATE_COAL_ORE_DEF: BlockDef = deepslate_ore_def!(
+    "Глубинная угольная руда",
+    TextureId::DeepslateCoalOre,
+    BlockType::Coal
+);
+static DEEPSLATE_IRON_ORE_DEF: BlockDef = deepslate_ore_def!(
+    "Глубинная железная руда",
+    TextureId::DeepslateIronOre,
+    BlockType::RawIron
+);
+static DEEPSLATE_GOLD_ORE_DEF: BlockDef = deepslate_ore_def!(
+    "Глубинная золотая руда",
+    TextureId::DeepslateGoldOre,
+    BlockType::RawGold
+);
+static DEEPSLATE_DIAMOND_ORE_DEF: BlockDef = deepslate_ore_def!(
+    "Глубинная алмазная руда",
+    TextureId::DeepslateDiamondOre,
+    BlockType::Diamond
+);
+static DEEPSLATE_REDSTONE_ORE_DEF: BlockDef = deepslate_ore_def!(
+    "Глубинная красная руда",
+    TextureId::DeepslateRedstoneOre,
+    BlockType::RedstoneOre
+);
+
+static REDSTONE_ORE_DEF: BlockDef = BlockDef {
+    name: "Красная руда",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Pickaxe),
+    min_tier: Some(ToolTier::Iron),
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::RedstoneOre),
+    is_opaque: true,
+    in_creative: true,
+    drop: Some(BlockType::RedstoneOre),
+};
+
+static REDSTONE_BLOCK_DEF: BlockDef = BlockDef {
+    name: "Блок красной пыли",
+    hardness: 5.0,
+    preferred_tool: Some(ToolKind::Pickaxe),
+    min_tier: Some(ToolTier::Wood),
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::RedstoneBlock),
+    is_opaque: true,
+    in_creative: true,
+    drop: Some(BlockType::RedstoneBlock),
+};
+
+static OAK_DOOR_DEF: BlockDef = BlockDef {
+    name: "Дубовая дверь",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::OakDoorBottom),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::OakDoorBottom),
+};
+static BIRCH_DOOR_DEF: BlockDef = BlockDef {
+    name: "Берёзовая дверь",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::BirchDoorBottom),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::BirchDoorBottom),
+};
+static SPRUCE_DOOR_DEF: BlockDef = BlockDef {
+    name: "Еловая дверь",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::SpruceDoorBottom),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::SpruceDoorBottom),
+};
+
+static OAK_TRAPDOOR_DEF: BlockDef = BlockDef {
+    name: "Дубовый люк",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::OakTrapdoor),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::OakTrapdoor),
+};
+static BIRCH_TRAPDOOR_DEF: BlockDef = BlockDef {
+    name: "Берёзовый люк",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::BirchTrapdoor),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::BirchTrapdoor),
+};
+static SPRUCE_TRAPDOOR_DEF: BlockDef = BlockDef {
+    name: "Еловый люк",
+    hardness: 3.0,
+    preferred_tool: Some(ToolKind::Axe),
+    min_tier: None,
+    tool_info: None,
+    visual: BlockVisual::CubeAll(TextureId::SpruceTrapdoor),
+    is_opaque: false,
+    in_creative: true,
+    drop: Some(BlockType::SpruceTrapdoor),
+};
+
+macro_rules! stairs_def {
+    ($name:expr, $tex:expr, $drop:expr) => {
+        BlockDef {
+            name: $name,
+            hardness: 2.0,
+            preferred_tool: Some(ToolKind::Axe),
+            min_tier: None,
+            tool_info: None,
+            visual: BlockVisual::CubeAll($tex),
+            is_opaque: true,
+            in_creative: true,
+            drop: Some($drop),
+        }
+    };
+}
+static OAK_STAIRS_DEF: BlockDef = stairs_def!(
+    "Дубовые ступеньки",
+    TextureId::OakPlanks,
+    BlockType::OakStairs
+);
+static BIRCH_STAIRS_DEF: BlockDef = stairs_def!(
+    "Берёзовые ступеньки",
+    TextureId::BirchPlanks,
+    BlockType::BirchStairs
+);
+static SPRUCE_STAIRS_DEF: BlockDef = stairs_def!(
+    "Еловые ступеньки",
+    TextureId::SprucePlanks,
+    BlockType::SpruceStairs
+);
+static STONE_STAIRS_DEF: BlockDef = stairs_def!(
+    "Каменные ступеньки",
+    TextureId::Stone,
+    BlockType::StoneStairs
+);
+static COBBLESTONE_STAIRS_DEF: BlockDef = stairs_def!(
+    "Ступеньки из булыжника",
+    TextureId::Cobblestone,
+    BlockType::CobblestoneStairs
+);
 
 /// Все виды еды в том же порядке, что и `BlockType` (100..117).
 static FOOD_DEFS: [BlockDef; 18] = [

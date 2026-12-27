@@ -1,5 +1,6 @@
 use crate::{
     block::BlockType,
+    chat::{ChatKind, ChatState, VISIBLE_LINES},
     items::{Hotbar, ItemStack},
     player::GameMode,
     ui::BlockIcons,
@@ -440,76 +441,165 @@ pub fn draw_hotbar(
         });
 }
 
-/// Командная строка и история сообщений чата над хотбаром.
+/// Цвет текста сообщения чата по его виду.
+fn chat_text_color(kind: ChatKind) -> egui::Color32 {
+    match kind {
+        ChatKind::Player => egui::Color32::WHITE,
+        ChatKind::Info => egui::Color32::from_rgb(225, 225, 225),
+        ChatKind::Error => egui::Color32::from_rgb(255, 85, 85),
+    }
+}
+
+/// Чат в стиле Minecraft: история сообщений слева над хотбаром с тёмной
+/// подложкой и полоса ввода во всю ширину экрана внизу.
 ///
-/// `messages` — пары (текст, оставшееся время показа). Когда строка ввода
-/// открыта (`open`), внизу рисуется поле `> текст_`.
-pub fn draw_chat(ui: &mut egui::Ui, open: bool, input: &str, messages: &[(String, f32)]) {
-    if !open && messages.is_empty() {
+/// Пока чат открыт, видны последние `VISIBLE_LINES` строк (с учётом
+/// прокрутки), старые сообщения не исчезают. Закрытый чат показывает
+/// только сообщения с оставшимся временем показа и плавно их растворяет.
+/// Всё рисуется в одном слое поверх хотбара, чтобы полоса ввода не
+/// пряталась под ним.
+pub fn draw_chat(ui: &mut egui::Ui, chat: &ChatState) {
+    let screen = ui.max_rect();
+    let lines: Vec<(&str, ChatKind, u8)> = if chat.open {
+        let end = chat.messages.len().saturating_sub(chat.scroll);
+        let start = end.saturating_sub(VISIBLE_LINES);
+        chat.messages[start..end]
+            .iter()
+            .map(|m| (m.text.as_str(), m.kind, 255))
+            .collect()
+    } else {
+        chat.messages
+            .iter()
+            .filter(|m| m.ttl > 0.0)
+            .map(|m| {
+                let alpha = (m.ttl.clamp(0.0, 1.0) * 255.0) as u8;
+                (m.text.as_str(), m.kind, alpha)
+            })
+            .collect()
+    };
+
+    if !chat.open && lines.is_empty() {
         return;
     }
-    const WIDTH: f32 = 620.0;
+
     egui::Area::new(egui::Id::unique("mc_chat"))
-        .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(14.0, -128.0))
+        .fixed_pos(screen.min)
+        .default_size(screen.size())
         .order(egui::Order::Foreground)
         .interactable(false)
         .show(ui.ctx(), |ui| {
-            // Снизу вверх: поле ввода, затем сообщения (новые — ближе к полю).
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::LEFT), |ui| {
-                if open {
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(WIDTH, 26.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(rect, 2.0, egui::Color32::from_black_alpha(180));
-                    p.rect_stroke(
-                        rect,
-                        2.0,
-                        egui::Stroke::new(1.5, egui::Color32::from_gray(200)),
-                        egui::StrokeKind::Inside,
-                    );
-                    let line = format!("> {input}_");
-                    let pos = rect.left_center() + egui::vec2(6.0, 0.0);
-                    p.text(
-                        pos + egui::vec2(1.0, 1.0),
-                        egui::Align2::LEFT_CENTER,
-                        &line,
-                        egui::FontId::proportional(18.0),
-                        egui::Color32::from_black_alpha(220),
-                    );
-                    p.text(
-                        pos,
-                        egui::Align2::LEFT_CENTER,
-                        &line,
-                        egui::FontId::proportional(18.0),
-                        egui::Color32::WHITE,
-                    );
-                }
-                for (text, ttl) in messages.iter().rev() {
-                    let alpha = ((ttl.clamp(0.0, 1.0) * 255.0) as u8).max(30);
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(WIDTH, 22.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(
-                        rect,
-                        2.0,
-                        egui::Color32::from_black_alpha((alpha as f32 * 0.45) as u8),
-                    );
-                    let pos = rect.left_center() + egui::vec2(6.0, 0.0);
-                    p.text(
-                        pos + egui::vec2(1.0, 1.0),
-                        egui::Align2::LEFT_CENTER,
-                        text,
-                        egui::FontId::proportional(17.0),
-                        egui::Color32::from_black_alpha(alpha),
-                    );
-                    p.text(
-                        pos,
-                        egui::Align2::LEFT_CENTER,
-                        text,
-                        egui::FontId::proportional(17.0),
-                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
-                    );
-                }
-            });
+            let p = ui.painter().with_clip_rect(screen);
+            let font = egui::FontId::proportional(17.0);
+            let line_h = 21.0;
+
+            // История: снизу вверх, новые сообщения ближе к полосе ввода.
+            for (idx, (text, kind, alpha)) in lines.iter().rev().take(VISIBLE_LINES).enumerate() {
+                let alpha = (*alpha as f32 / 255.0).clamp(0.0, 1.0);
+                let galley =
+                    p.layout_no_wrap((*text).to_owned(), font.clone(), egui::Color32::WHITE);
+                let width = (galley.size().x + 8.0).min(screen.width() * 0.72);
+                let bottom = screen.bottom() - 58.0 - idx as f32 * line_h;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(screen.left() + 4.0, bottom - line_h),
+                    egui::vec2(width, line_h),
+                );
+                p.rect_filled(
+                    rect,
+                    0.0,
+                    egui::Color32::from_black_alpha((alpha * 115.0) as u8),
+                );
+                let color = chat_text_color(*kind);
+                let text_color = egui::Color32::from_rgba_unmultiplied(
+                    color.r(),
+                    color.g(),
+                    color.b(),
+                    (alpha * 255.0) as u8,
+                );
+                let pos = rect.left_center() + egui::vec2(4.0, 0.0);
+                p.text(
+                    pos + egui::vec2(1.0, 1.0),
+                    egui::Align2::LEFT_CENTER,
+                    *text,
+                    font.clone(),
+                    egui::Color32::from_black_alpha((alpha * 200.0) as u8),
+                );
+                p.text(
+                    pos,
+                    egui::Align2::LEFT_CENTER,
+                    *text,
+                    font.clone(),
+                    text_color,
+                );
+            }
+
+            // Полоса ввода во всю ширину экрана, как в оригинальном Minecraft.
+            if chat.open {
+                let bar_h = 28.0;
+                let bar = egui::Rect::from_min_max(
+                    egui::pos2(screen.left(), screen.bottom() - bar_h),
+                    screen.right_bottom(),
+                );
+                p.rect_filled(bar, 0.0, egui::Color32::from_black_alpha(175));
+                let pos = egui::pos2(bar.left() + 8.0, bar.center().y);
+                let input_font = egui::FontId::proportional(19.0);
+                let input = format!("{}_", chat.input);
+                p.text(
+                    pos + egui::vec2(1.0, 1.0),
+                    egui::Align2::LEFT_CENTER,
+                    &input,
+                    input_font.clone(),
+                    egui::Color32::from_black_alpha(220),
+                );
+                p.text(
+                    pos,
+                    egui::Align2::LEFT_CENTER,
+                    &input,
+                    input_font,
+                    egui::Color32::WHITE,
+                );
+            }
+        });
+}
+
+/// Отладочный экран F3: строки в левом верхнем углу с тёмной подложкой,
+/// моноширинным шрифтом и тенью, как в Minecraft.
+pub fn draw_debug_overlay(ui: &mut egui::Ui, lines: &[String]) {
+    if lines.is_empty() {
+        return;
+    }
+    let screen = ui.max_rect();
+    egui::Area::new(egui::Id::unique("mc_debug_overlay"))
+        .anchor(egui::Align2::LEFT_TOP, egui::vec2(2.0, 2.0))
+        .order(egui::Order::Foreground)
+        .interactable(false)
+        .show(ui.ctx(), |ui| {
+            let p = ui.painter();
+            let font = egui::FontId::monospace(14.0);
+            let line_h = 17.0;
+            for (idx, line) in lines.iter().enumerate() {
+                let galley = p.layout_no_wrap(line.clone(), font.clone(), egui::Color32::WHITE);
+                let width = (galley.size().x + 8.0).min(screen.width() - 8.0);
+                let y = screen.top() + 2.0 + idx as f32 * line_h;
+                let rect = egui::Rect::from_min_size(
+                    egui::pos2(screen.left() + 2.0, y),
+                    egui::vec2(width, line_h),
+                );
+                p.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(105));
+                let pos = egui::pos2(rect.left() + 3.0, rect.center().y);
+                p.text(
+                    pos + egui::vec2(1.0, 1.0),
+                    egui::Align2::LEFT_CENTER,
+                    line,
+                    font.clone(),
+                    egui::Color32::from_black_alpha(200),
+                );
+                p.text(
+                    pos,
+                    egui::Align2::LEFT_CENTER,
+                    line,
+                    font.clone(),
+                    egui::Color32::WHITE,
+                );
+            }
         });
 }

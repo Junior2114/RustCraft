@@ -47,7 +47,7 @@ impl CreativeCategory {
 }
 
 impl BlockType {
-    pub const ALL: [BlockType; 83] = [
+    pub const ALL: [BlockType; 102] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -131,6 +131,25 @@ impl BlockType {
         Self::Lantern,
         Self::Charcoal,
         Self::Bedrock,
+        Self::Deepslate,
+        Self::DeepslateCoalOre,
+        Self::DeepslateIronOre,
+        Self::DeepslateGoldOre,
+        Self::DeepslateDiamondOre,
+        Self::DeepslateRedstoneOre,
+        Self::RedstoneOre,
+        Self::RedstoneBlock,
+        Self::OakDoorBottom,
+        Self::OakTrapdoor,
+        Self::BirchDoorBottom,
+        Self::BirchTrapdoor,
+        Self::SpruceDoorBottom,
+        Self::SpruceTrapdoor,
+        Self::OakStairs,
+        Self::BirchStairs,
+        Self::SpruceStairs,
+        Self::StoneStairs,
+        Self::CobblestoneStairs,
     ];
 
     /// Течущие варианты воды по уровню 1..7.
@@ -269,6 +288,37 @@ impl BlockType {
             118 => Some(Self::Lantern),
             119 => Some(Self::Charcoal),
             120 => Some(Self::Bedrock),
+            121 => Some(Self::Deepslate),
+            122 => Some(Self::DeepslateCoalOre),
+            123 => Some(Self::DeepslateIronOre),
+            124 => Some(Self::DeepslateGoldOre),
+            125 => Some(Self::DeepslateDiamondOre),
+            126 => Some(Self::DeepslateRedstoneOre),
+            127 => Some(Self::RedstoneOre),
+            128 => Some(Self::RedstoneBlock),
+            129 => Some(Self::OakDoorBottom),
+            130 => Some(Self::OakDoorBottomOpen),
+            131 => Some(Self::OakDoorTop),
+            132 => Some(Self::OakDoorTopOpen),
+            133 => Some(Self::BirchDoorBottom),
+            134 => Some(Self::BirchDoorBottomOpen),
+            135 => Some(Self::BirchDoorTop),
+            136 => Some(Self::BirchDoorTopOpen),
+            137 => Some(Self::SpruceDoorBottom),
+            138 => Some(Self::SpruceDoorBottomOpen),
+            139 => Some(Self::SpruceDoorTop),
+            140 => Some(Self::SpruceDoorTopOpen),
+            141 => Some(Self::OakTrapdoor),
+            142 => Some(Self::OakTrapdoorOpen),
+            143 => Some(Self::BirchTrapdoor),
+            144 => Some(Self::BirchTrapdoorOpen),
+            145 => Some(Self::SpruceTrapdoor),
+            146 => Some(Self::SpruceTrapdoorOpen),
+            147 => Some(Self::OakStairs),
+            148 => Some(Self::BirchStairs),
+            149 => Some(Self::SpruceStairs),
+            150 => Some(Self::StoneStairs),
+            151 => Some(Self::CobblestoneStairs),
             _ => None,
         }
     }
@@ -290,11 +340,33 @@ impl BlockType {
             | Self::SprucePlanks
             | Self::SpruceLog
             | Self::SpruceLeaves
-            | Self::Bedrock => Some(CreativeCategory::Blocks),
+            | Self::Bedrock
+            | Self::Deepslate
+            | Self::RedstoneBlock
+            | Self::OakDoorBottom
+            | Self::OakDoorTop
+            | Self::BirchDoorBottom
+            | Self::BirchDoorTop
+            | Self::SpruceDoorBottom
+            | Self::SpruceDoorTop
+            | Self::OakTrapdoor
+            | Self::BirchTrapdoor
+            | Self::SpruceTrapdoor
+            | Self::OakStairs
+            | Self::BirchStairs
+            | Self::SpruceStairs
+            | Self::StoneStairs
+            | Self::CobblestoneStairs => Some(CreativeCategory::Blocks),
             Self::CoalOre
             | Self::IronOre
             | Self::GoldOre
             | Self::DiamondOre
+            | Self::RedstoneOre
+            | Self::DeepslateCoalOre
+            | Self::DeepslateIronOre
+            | Self::DeepslateGoldOre
+            | Self::DeepslateDiamondOre
+            | Self::DeepslateRedstoneOre
             | Self::ShortGrass
             | Self::Apple
             | Self::GoldenApple

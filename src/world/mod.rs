@@ -7,6 +7,8 @@ mod raycast;
 mod ticks;
 mod tree;
 
+pub use biome::set_world_seed;
+
 use crate::{
     block::BlockType,
     chunk::{
@@ -374,6 +376,14 @@ impl World {
             pending_mesh_rebuilds: MeshRebuildQueue::default(),
             kind,
         }
+    }
+
+    /// Название биома в колонке мира (для отладочного экрана F3).
+    pub fn biome_name_at(&self, wx: i32, wz: i32) -> &'static str {
+        if self.kind == WorldType::Flat {
+            return "Плоский мир";
+        }
+        biome::biome_label(biome::biome_of(&biome::world_noise().column_info(wx, wz)))
     }
 
     /// Применяет сохранённые правки одного чанка; возвращает `true`, если

@@ -1,5 +1,5 @@
 pub(super) use super::super::biome::grass_tint_at;
-use super::super::biome::{biome_of, surface_block, Biome, WORLD_NOISE};
+use super::super::biome::{biome_of, surface_block, world_noise, Biome};
 use super::{
     world_type, y_in_range, Chunk, WorldType, BEDROCK_TOP_Y, CHUNK_HEIGHT, CHUNK_MAX_Y,
     CHUNK_MIN_Y, CHUNK_SIZE, FLAT_DIRT_MIN_Y, FLAT_GRASS_Y, FLAT_STONE_MIN_Y, MIN_SURFACE_Y,
@@ -56,9 +56,11 @@ fn underwater_bed_block(wx: i32, wz: i32, water: WaterColumn) -> BlockType {
     if depth <= 6 {
         return BlockType::Sand;
     }
-    let patch = WORLD_NOISE.perlin2d(wx as f32 * 0.05 + 11.0, wz as f32 * 0.05 - 23.0);
+    let patch = world_noise().perlin2d(wx as f32 * 0.05 + 11.0, wz as f32 * 0.05 - 23.0);
     if patch > 0.35 {
         BlockType::Sand
+    } else if water.bed_y <= 0 {
+        BlockType::Deepslate
     } else {
         BlockType::Stone
     }
@@ -73,15 +75,28 @@ fn flat_block(wy: i32) -> BlockType {
     } else if wy >= FLAT_DIRT_MIN_Y {
         BlockType::Dirt
     } else if wy >= FLAT_STONE_MIN_Y {
-        BlockType::Stone
+        if wy <= 0 {
+            BlockType::Deepslate
+        } else {
+            BlockType::Stone
+        }
     } else {
         BlockType::Bedrock
     }
 }
 
+/// Камень глубоких слоёв: ниже высоты 0 — глубинный сланец.
+fn deepslate_or_stone(wy: i32) -> BlockType {
+    if wy <= 0 {
+        BlockType::Deepslate
+    } else {
+        BlockType::Stone
+    }
+}
+
 impl Chunk {
     pub(super) fn water_column(wx: i32, wz: i32) -> Option<WaterColumn> {
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
         water_column_from_column(&col)
     }
 
@@ -100,13 +115,13 @@ impl Chunk {
         if kind == WorldType::Flat {
             return FLAT_GRASS_Y;
         }
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
         if let Some(water) = water_column_from_column(&col) {
             return water.bed_y;
         }
         let max_y = (CHUNK_MAX_Y - 2).min((col.target_height as i32) + 18);
         for y in (MIN_SURFACE_Y..=max_y).rev() {
-            if WORLD_NOISE.is_solid_3d(wx, y, wz, col.target_height, col.squash) {
+            if world_noise().is_solid_3d(wx, y, wz, col.target_height, col.squash) {
                 return y;
             }
         }
@@ -124,7 +139,7 @@ impl Chunk {
                     if radius > 0 && dx.abs() != radius && dz.abs() != radius {
                         continue;
                     }
-                    let col = WORLD_NOISE.column_info(dx, dz);
+                    let col = world_noise().column_info(dx, dz);
                     if water_column_from_column(&col).is_some() {
                         continue;
                     }
@@ -157,7 +172,7 @@ impl Chunk {
         if kind == WorldType::Flat {
             return wy <= FLAT_GRASS_Y;
         }
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
         if let Some(water) = water_column_from_column(&col) {
             // Вода и вырезанное над ней пространство не являются опорой,
             // а дно водоёма всегда остаётся твёрдым.
@@ -168,14 +183,14 @@ impl Chunk {
                 return true;
             }
         }
-        WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash)
+        world_noise().is_solid_3d(wx, wy, wz, col.target_height, col.squash)
     }
 
     pub fn is_water_world(wx: i32, wy: i32, wz: i32) -> bool {
         if !y_in_range(wy) || world_type() == WorldType::Flat {
             return false;
         }
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
         water_column_from_column(&col)
             .is_some_and(|water| wy > water.bed_y && wy <= water.surface_y)
     }
@@ -195,7 +210,7 @@ impl Chunk {
         if wy <= BEDROCK_TOP_Y {
             return BlockType::Bedrock;
         }
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
 
         if let Some(water) = water_column_from_column(&col) {
             if wy > water.surface_y {
@@ -208,24 +223,24 @@ impl Chunk {
             if wy == water.bed_y {
                 return bed_material;
             }
-            if !WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
+            if !world_noise().is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
                 return BlockType::Air;
             }
             return if wy + 2 >= water.bed_y {
                 bed_material
             } else {
-                BlockType::Stone
+                deepslate_or_stone(wy)
             };
         }
 
-        if !WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
+        if !world_noise().is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
             return BlockType::Air;
         }
         // Глубоко под поверхностью всегда камень: верхние слои (трава, земля,
         // песок) лежат только у самой поверхности.
         let surface_guess = col.target_height as i32;
         if wy + 12 < surface_guess {
-            return BlockType::Stone;
+            return deepslate_or_stone(wy);
         }
 
         // Ищем верх твёрдого слоя над `wy`, как это делает генератор чанка:
@@ -236,21 +251,26 @@ impl Chunk {
         let mut depth = 0u32;
         let mut saw_air = false;
         for y in (wy + 1)..=max_y {
-            let solid = WORLD_NOISE.is_solid_3d(wx, y, wz, col.target_height, col.squash);
+            let solid = world_noise().is_solid_3d(wx, y, wz, col.target_height, col.squash);
             if solid {
                 if saw_air {
-                    return BlockType::Stone;
+                    return deepslate_or_stone(wy);
                 }
                 depth += 1;
                 if depth > 3 {
-                    return BlockType::Stone;
+                    return deepslate_or_stone(wy);
                 }
             } else {
                 saw_air = true;
             }
         }
         let top_y = wy + depth as i32;
-        surface_block(top_y, depth, biome)
+        let block = surface_block(top_y, depth, biome);
+        if block == BlockType::Stone && wy <= 0 {
+            BlockType::Deepslate
+        } else {
+            block
+        }
     }
 
     fn tree_hash(wx: i32, wz: i32) -> u32 {
@@ -279,7 +299,7 @@ impl Chunk {
 
     /// Плотность короткой травы по биому (из 1000).
     fn short_grass_chance(wx: i32, wz: i32) -> u32 {
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
         match biome_of(&col) {
             Biome::Forest => 180,
             Biome::BirchForest => 150,
@@ -295,8 +315,8 @@ impl Chunk {
         if wx.abs() <= 2 && wz.abs() <= 2 {
             return 0;
         }
-        let temp = WORLD_NOISE.temperature(wx, wz);
-        let humid = WORLD_NOISE.humidity(wx, wz);
+        let temp = world_noise().temperature(wx, wz);
+        let humid = world_noise().humidity(wx, wz);
         // В жаркой сухой пустыне деревьев нет.
         if temp > 0.05 && humid < 0.02 {
             return 0;
@@ -337,7 +357,7 @@ impl Chunk {
             }
         }
 
-        let col = WORLD_NOISE.column_info(wx, wz);
+        let col = world_noise().column_info(wx, wz);
         if !matches!(
             biome_of(&col),
             Biome::Forest | Biome::BirchForest | Biome::Taiga | Biome::Plains
@@ -393,7 +413,14 @@ impl Chunk {
                         if (tx as u32) < CHUNK_SIZE as u32
                             && (tz as u32) < CHUNK_SIZE as u32
                             && y_in_range(ty)
-                            && self.get_block(tx as usize, ty, tz as usize) == BlockType::Stone
+                            && {
+                                let cur = self.get_block(tx as usize, ty, tz as usize);
+                                if ore.is_deepslate_ore() {
+                                    cur == BlockType::Deepslate
+                                } else {
+                                    cur == BlockType::Stone
+                                }
+                            }
                         {
                             self.set_block(tx as usize, ty, tz as usize, ore);
                         }
@@ -451,7 +478,7 @@ impl Chunk {
             for x in 0..CHUNK_SIZE {
                 let wx = base_wx + x as i32;
                 let wz = base_wz + z as i32;
-                let col = WORLD_NOISE.column_info(wx, wz);
+                let col = world_noise().column_info(wx, wz);
 
                 if let Some(water) = water_column_from_column(&col) {
                     // Дно водоёма: у берега/озёр песок, в глубине — камень.
@@ -463,12 +490,17 @@ impl Chunk {
                             chunk.set_block(x, wy, z, BlockType::Bedrock);
                         } else if wy == bed_y {
                             chunk.set_block(x, wy, z, bed_material);
-                        } else if WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash)
-                        {
+                        } else if world_noise().is_solid_3d(
+                            wx,
+                            wy,
+                            wz,
+                            col.target_height,
+                            col.squash,
+                        ) {
                             let block = if wy + 2 >= bed_y && bed_material == BlockType::Sand {
                                 BlockType::Sand
                             } else {
-                                BlockType::Stone
+                                deepslate_or_stone(wy)
                             };
                             chunk.set_block(x, wy, z, block);
                         }
@@ -491,12 +523,12 @@ impl Chunk {
                         chunk.set_block(x, wy, z, BlockType::Bedrock);
                         continue;
                     }
-                    if !WORLD_NOISE.is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
+                    if !world_noise().is_solid_3d(wx, wy, wz, col.target_height, col.squash) {
                         depth = u32::MAX;
                         continue;
                     }
 
-                    let block = if top_solid_y.is_none() && wy > MIN_SURFACE_Y {
+                    let mut block = if top_solid_y.is_none() && wy > MIN_SURFACE_Y {
                         top_solid_y = Some(wy);
                         depth = 0;
                         surface_block(wy, 0, biome)
@@ -504,6 +536,9 @@ impl Chunk {
                         depth = depth.saturating_add(1);
                         surface_block(top_solid_y.unwrap_or(wy), depth, biome)
                     };
+                    if block == BlockType::Stone && wy <= 0 {
+                        block = BlockType::Deepslate;
+                    }
 
                     chunk.set_block(x, wy, z, block);
                 }
@@ -560,6 +595,42 @@ impl Chunk {
             let s = next_u32();
             chunk.generate_ore_vein(s, sx, sy, sz, 2, BlockType::DiamondOre);
         }
+        // Глубинные руды: генерируются только в глубинном сланце (Y <= 0).
+        for _ in 0..8 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = triangular_y(-58, 0, &mut next_u32);
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 5, BlockType::DeepslateCoalOre);
+        }
+        for _ in 0..6 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = triangular_y(-58, 0, &mut next_u32);
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::DeepslateIronOre);
+        }
+        for _ in 0..3 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = triangular_y(-58, -16, &mut next_u32);
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 3, BlockType::DeepslateGoldOre);
+        }
+        for _ in 0..2 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = triangular_y(-58, -16, &mut next_u32);
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 2, BlockType::DeepslateDiamondOre);
+        }
+        for _ in 0..4 {
+            let sx = (next_u32() % 14) as i32;
+            let sy = triangular_y(-58, 0, &mut next_u32);
+            let sz = (next_u32() % 14) as i32;
+            let s = next_u32();
+            chunk.generate_ore_vein(s, sx, sy, sz, 4, BlockType::DeepslateRedstoneOre);
+        }
 
         // 3. Генерация деревьев по биомам: в берёзовом лесу растут только
         // берёзы (ствол 5..7 блоков, листья без яблок), в обычном лесу и на
@@ -572,7 +643,7 @@ impl Chunk {
                     continue;
                 }
 
-                let biome = biome_of(&WORLD_NOISE.column_info(wx, wz));
+                let biome = biome_of(&world_noise().column_info(wx, wz));
                 let hash = Self::tree_hash(wx, wz);
                 let is_spruce = biome == Biome::Taiga;
                 let is_birch = biome == Biome::BirchForest;
@@ -722,7 +793,7 @@ impl Chunk {
                     // как у больших дубов в Minecraft. Нужна ровная площадка.
                     let flat = (0..=1).all(|dx| {
                         (0..=1).all(|dz| {
-                            let col = WORLD_NOISE.column_info(wx + dx, wz + dz);
+                            let col = world_noise().column_info(wx + dx, wz + dz);
                             biome_of(&col) == Biome::Forest
                                 && water_column_from_column(&col).is_none()
                                 && (Self::terrain_height(wx + dx, wz + dz) - ground_y).abs() <= 1
@@ -1222,7 +1293,7 @@ mod tests {
                     for x in 0..CHUNK_SIZE {
                         let wx = cx * CHUNK_SIZE as i32 + x as i32;
                         let wz = cz * CHUNK_SIZE as i32 + z as i32;
-                        let col = WORLD_NOISE.column_info(wx, wz);
+                        let col = world_noise().column_info(wx, wz);
                         if biome_of(&col) != Biome::BirchForest {
                             continue;
                         }
@@ -1250,7 +1321,7 @@ mod tests {
                     for x in 0..CHUNK_SIZE {
                         let wx = cx * CHUNK_SIZE as i32 + x as i32;
                         let wz = cz * CHUNK_SIZE as i32 + z as i32;
-                        let biome = biome_of(&WORLD_NOISE.column_info(wx, wz));
+                        let biome = biome_of(&world_noise().column_info(wx, wz));
                         for y in CHUNK_MIN_Y..CHUNK_MAX_Y {
                             match chunk.get_block(x, y, z) {
                                 BlockType::SpruceLog => {
@@ -1288,7 +1359,7 @@ mod tests {
         let mut non_birch_weight = 1.0f32;
         for wz in -96..=96 {
             for wx in -96..=96 {
-                let col = WORLD_NOISE.column_info(wx, wz);
+                let col = world_noise().column_info(wx, wz);
                 let biome = biome_of(&col);
                 let t = grass_tint_at(wx as f32, wz as f32);
                 let weight = (1.0 - t[0]) / 0.08;
@@ -1348,11 +1419,17 @@ mod tests {
                 for wy in FLAT_DIRT_MIN_Y..FLAT_GRASS_Y {
                     assert_eq!(chunk.get_block(x, wy, z), BlockType::Dirt, "земля на {wy}");
                 }
-                for wy in [FLAT_STONE_MIN_Y, -30, 0, FLAT_DIRT_MIN_Y - 1] {
+                let wy = FLAT_DIRT_MIN_Y - 1;
+                assert_eq!(
+                    chunk.get_block(x, wy, z),
+                    BlockType::Stone,
+                    "камень на {wy}"
+                );
+                for wy in [FLAT_STONE_MIN_Y, -30, 0] {
                     assert_eq!(
                         chunk.get_block(x, wy, z),
-                        BlockType::Stone,
-                        "камень на {wy}"
+                        BlockType::Deepslate,
+                        "глубинный сланец на {wy}"
                     );
                 }
                 assert_eq!(chunk.get_block(x, BEDROCK_TOP_Y, z), BlockType::Bedrock);

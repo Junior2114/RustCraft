@@ -274,6 +274,43 @@ pub enum BlockType {
     Charcoal = 119,
     /// Бедрок: неразрушим в выживании, но разрушается в творческом режиме.
     Bedrock = 120,
+    /// Глубинный сланец: камень глубоких слоёв (ниже высоты 0).
+    Deepslate = 121,
+    /// Глубинные руды.
+    DeepslateCoalOre = 122,
+    DeepslateIronOre = 123,
+    DeepslateGoldOre = 124,
+    DeepslateDiamondOre = 125,
+    DeepslateRedstoneOre = 126,
+    /// Красная руда и блок красной пыли.
+    RedstoneOre = 127,
+    RedstoneBlock = 128,
+    /// Двери (нижняя и верхняя половины, закрытые/открытые).
+    OakDoorBottom = 129,
+    OakDoorBottomOpen = 130,
+    OakDoorTop = 131,
+    OakDoorTopOpen = 132,
+    BirchDoorBottom = 133,
+    BirchDoorBottomOpen = 134,
+    BirchDoorTop = 135,
+    BirchDoorTopOpen = 136,
+    SpruceDoorBottom = 137,
+    SpruceDoorBottomOpen = 138,
+    SpruceDoorTop = 139,
+    SpruceDoorTopOpen = 140,
+    /// Люки (закрытые/открытые).
+    OakTrapdoor = 141,
+    OakTrapdoorOpen = 142,
+    BirchTrapdoor = 143,
+    BirchTrapdoorOpen = 144,
+    SpruceTrapdoor = 145,
+    SpruceTrapdoorOpen = 146,
+    /// Ступеньки.
+    OakStairs = 147,
+    BirchStairs = 148,
+    SpruceStairs = 149,
+    StoneStairs = 150,
+    CobblestoneStairs = 151,
 }
 
 /// Разделы творческого инвентаря, как вкладки в Minecraft.
@@ -354,10 +391,96 @@ impl BlockType {
 
     /// Рудный блок, который подсвечивается в режиме срубки.
     #[inline]
+    pub const fn is_deepslate_ore(self) -> bool {
+        matches!(
+            self,
+            Self::DeepslateCoalOre
+                | Self::DeepslateIronOre
+                | Self::DeepslateGoldOre
+                | Self::DeepslateDiamondOre
+                | Self::DeepslateRedstoneOre
+        )
+    }
+
+    #[inline]
     pub const fn is_ore(self) -> bool {
         matches!(
             self,
-            Self::CoalOre | Self::IronOre | Self::GoldOre | Self::DiamondOre
+            Self::CoalOre
+                | Self::IronOre
+                | Self::GoldOre
+                | Self::DiamondOre
+                | Self::RedstoneOre
+                | Self::DeepslateCoalOre
+                | Self::DeepslateIronOre
+                | Self::DeepslateGoldOre
+                | Self::DeepslateDiamondOre
+                | Self::DeepslateRedstoneOre
+        )
+    }
+
+    #[inline]
+    pub const fn is_door(self) -> bool {
+        matches!(
+            self,
+            Self::OakDoorBottom
+                | Self::OakDoorBottomOpen
+                | Self::OakDoorTop
+                | Self::OakDoorTopOpen
+                | Self::BirchDoorBottom
+                | Self::BirchDoorBottomOpen
+                | Self::BirchDoorTop
+                | Self::BirchDoorTopOpen
+                | Self::SpruceDoorBottom
+                | Self::SpruceDoorBottomOpen
+                | Self::SpruceDoorTop
+                | Self::SpruceDoorTopOpen
+        )
+    }
+
+    #[inline]
+    pub const fn is_trapdoor(self) -> bool {
+        matches!(
+            self,
+            Self::OakTrapdoor
+                | Self::OakTrapdoorOpen
+                | Self::BirchTrapdoor
+                | Self::BirchTrapdoorOpen
+                | Self::SpruceTrapdoor
+                | Self::SpruceTrapdoorOpen
+        )
+    }
+
+    #[inline]
+    pub const fn is_stairs(self) -> bool {
+        matches!(
+            self,
+            Self::OakStairs
+                | Self::BirchStairs
+                | Self::SpruceStairs
+                | Self::StoneStairs
+                | Self::CobblestoneStairs
+        )
+    }
+
+    #[inline]
+    pub const fn is_door_open(self) -> bool {
+        matches!(
+            self,
+            Self::OakDoorBottomOpen
+                | Self::OakDoorTopOpen
+                | Self::BirchDoorBottomOpen
+                | Self::BirchDoorTopOpen
+                | Self::SpruceDoorBottomOpen
+                | Self::SpruceDoorTopOpen
+        )
+    }
+
+    #[inline]
+    pub const fn is_trapdoor_open(self) -> bool {
+        matches!(
+            self,
+            Self::OakTrapdoorOpen | Self::BirchTrapdoorOpen | Self::SpruceTrapdoorOpen
         )
     }
 
@@ -389,6 +512,24 @@ impl BlockType {
             Self::Ladder
         } else if self.is_water() {
             Self::Water
+        } else if self.is_door() {
+            match self {
+                Self::OakDoorBottom
+                | Self::OakDoorBottomOpen
+                | Self::OakDoorTop
+                | Self::OakDoorTopOpen => Self::OakDoorBottom,
+                Self::BirchDoorBottom
+                | Self::BirchDoorBottomOpen
+                | Self::BirchDoorTop
+                | Self::BirchDoorTopOpen => Self::BirchDoorBottom,
+                _ => Self::SpruceDoorBottom,
+            }
+        } else if self.is_trapdoor() {
+            match self {
+                Self::OakTrapdoor | Self::OakTrapdoorOpen => Self::OakTrapdoor,
+                Self::BirchTrapdoor | Self::BirchTrapdoorOpen => Self::BirchTrapdoor,
+                _ => Self::SpruceTrapdoor,
+            }
         } else {
             self
         }
@@ -589,6 +730,39 @@ impl BlockType {
         self.def().name
     }
 
+    /// Ищет предмет/блок для команды /give и автодополнения чата:
+    /// понимает название из игры («Камень»), английское имя (`stone`,
+    /// `oak_log`, `minecraft:stone`) и числовой id блока.
+    pub fn from_command_name(name: &str) -> Option<Self> {
+        let raw = name.trim().to_ascii_lowercase();
+        let raw = raw.strip_prefix("minecraft:").unwrap_or(&raw).trim();
+        if raw.is_empty() {
+            return None;
+        }
+        if let Ok(id) = raw.parse::<u8>() {
+            if let Some(block) = Self::from_u8(id) {
+                if block != Self::Air {
+                    return Some(block.canonical_item());
+                }
+            }
+        }
+        let squash = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let key = squash(raw);
+        Self::ALL.iter().copied().find_map(|block| {
+            if block == Self::Air {
+                return None;
+            }
+            let english = squash(&format!("{block:?}"));
+            let russian = squash(block.name_only());
+            (english == key || russian == key).then(|| block.canonical_item())
+        })
+    }
+
     #[inline]
     pub const fn hardness(self) -> f32 {
         self.def().hardness
@@ -750,6 +924,9 @@ impl BlockType {
 
     #[inline]
     pub const fn is_collision_solid(self) -> bool {
+        if self.is_door_open() || self.is_trapdoor_open() {
+            return false;
+        }
         !matches!(
             self,
             Self::Air

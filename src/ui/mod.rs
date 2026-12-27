@@ -1,8 +1,10 @@
 pub mod hud;
 pub mod inventory_ui;
+pub mod loading_screen;
 pub mod main_menu;
 pub mod overlay;
 pub mod pause_menu;
+pub mod time_menu;
 pub mod touch_controls;
 pub mod ui_widgets;
 
@@ -117,12 +119,12 @@ impl UiContext {
             load_heart("armor_hint_boots", &assets.armor_hints.boots),
         ];
         let panorama_bytes: [&[u8]; 6] = [
-            include_bytes!("../../textures/panorama_0.png"),
-            include_bytes!("../../textures/panorama_1.png"),
-            include_bytes!("../../textures/panorama_2.png"),
-            include_bytes!("../../textures/panorama_3.png"),
-            include_bytes!("../../textures/panorama_4.png"),
-            include_bytes!("../../textures/panorama_5.png"),
+            include_bytes!("../../textures/panorama/panorama_0.png"),
+            include_bytes!("../../textures/panorama/panorama_1.png"),
+            include_bytes!("../../textures/panorama/panorama_2.png"),
+            include_bytes!("../../textures/panorama/panorama_3.png"),
+            include_bytes!("../../textures/panorama/panorama_4.png"),
+            include_bytes!("../../textures/panorama/panorama_5.png"),
         ];
         let panorama = panorama_bytes
             .iter()

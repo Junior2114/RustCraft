@@ -121,6 +121,38 @@ impl Inventory {
         self.drop_notice_timer = 3.2;
     }
 
+    /// Выдаёт предметы в инвентарь (команда /give): сначала докладывает в
+    /// подходящие стаки, затем занимает пустые слоты. Возвращает остаток,
+    /// который не поместился.
+    pub fn give(&mut self, block: BlockType, count: u8) -> u8 {
+        let block = block.canonical_item();
+        let max = block.max_stack_size().max(1);
+        let mut left = count;
+        for slot in self.slots.iter_mut() {
+            if left == 0 {
+                break;
+            }
+            if let Some(stack) = slot {
+                if stack.block == block && stack.count < max {
+                    let add = (max - stack.count).min(left);
+                    stack.count += add;
+                    left -= add;
+                }
+            }
+        }
+        for slot in self.slots.iter_mut() {
+            if left == 0 {
+                break;
+            }
+            if slot.is_none() {
+                let add = max.min(left);
+                *slot = Some(ItemStack::new(block, add));
+                left -= add;
+            }
+        }
+        left
+    }
+
     pub fn active_block(&self, _mode: GameMode) -> Option<BlockType> {
         self.slots[self.selected].map(|s| s.block)
     }

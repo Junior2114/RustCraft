@@ -406,6 +406,83 @@ impl GameState {
                     self.chests.entry(hit.block).or_default();
                     return InteractResult::OpenChest(hit.block);
                 }
+                // Двери и люки: ПКМ переключает состояние открыто/закрыто.
+                if target_block.is_door() {
+                    let new_block = if target_block.is_door_open() {
+                        match target_block {
+                            BlockType::OakDoorBottomOpen => BlockType::OakDoorBottom,
+                            BlockType::OakDoorTopOpen => BlockType::OakDoorTop,
+                            BlockType::BirchDoorBottomOpen => BlockType::BirchDoorBottom,
+                            BlockType::BirchDoorTopOpen => BlockType::BirchDoorTop,
+                            BlockType::SpruceDoorBottomOpen => BlockType::SpruceDoorBottom,
+                            BlockType::SpruceDoorTopOpen => BlockType::SpruceDoorTop,
+                            _ => target_block,
+                        }
+                    } else {
+                        match target_block {
+                            BlockType::OakDoorBottom => BlockType::OakDoorBottomOpen,
+                            BlockType::OakDoorTop => BlockType::OakDoorTopOpen,
+                            BlockType::BirchDoorBottom => BlockType::BirchDoorBottomOpen,
+                            BlockType::BirchDoorTop => BlockType::BirchDoorTopOpen,
+                            BlockType::SpruceDoorBottom => BlockType::SpruceDoorBottomOpen,
+                            BlockType::SpruceDoorTop => BlockType::SpruceDoorTopOpen,
+                            _ => target_block,
+                        }
+                    };
+                    if new_block != target_block {
+                        self.player.trigger_punch();
+                        self.audio.play(SoundEvent::DoorOpen);
+                        self.world
+                            .set_block(hit.block[0], hit.block[1], hit.block[2], new_block);
+                        // Верхняя половина двери переключается вместе с нижней.
+                        let above = [hit.block[0], hit.block[1] + 1, hit.block[2]];
+                        let above_block = self.world.get_block(above[0], above[1], above[2]);
+                        if above_block.is_door() {
+                            let new_above = if target_block.is_door_open() {
+                                match above_block {
+                                    BlockType::OakDoorTopOpen => BlockType::OakDoorTop,
+                                    BlockType::BirchDoorTopOpen => BlockType::BirchDoorTop,
+                                    BlockType::SpruceDoorTopOpen => BlockType::SpruceDoorTop,
+                                    _ => above_block,
+                                }
+                            } else {
+                                match above_block {
+                                    BlockType::OakDoorTop => BlockType::OakDoorTopOpen,
+                                    BlockType::BirchDoorTop => BlockType::BirchDoorTopOpen,
+                                    BlockType::SpruceDoorTop => BlockType::SpruceDoorTopOpen,
+                                    _ => above_block,
+                                }
+                            };
+                            self.world
+                                .set_block(above[0], above[1], above[2], new_above);
+                        }
+                    }
+                    return InteractResult::None;
+                }
+                if target_block.is_trapdoor() {
+                    let new_block = if target_block.is_trapdoor_open() {
+                        match target_block {
+                            BlockType::OakTrapdoorOpen => BlockType::OakTrapdoor,
+                            BlockType::BirchTrapdoorOpen => BlockType::BirchTrapdoor,
+                            BlockType::SpruceTrapdoorOpen => BlockType::SpruceTrapdoor,
+                            _ => target_block,
+                        }
+                    } else {
+                        match target_block {
+                            BlockType::OakTrapdoor => BlockType::OakTrapdoorOpen,
+                            BlockType::BirchTrapdoor => BlockType::BirchTrapdoorOpen,
+                            BlockType::SpruceTrapdoor => BlockType::SpruceTrapdoorOpen,
+                            _ => target_block,
+                        }
+                    };
+                    if new_block != target_block {
+                        self.player.trigger_punch();
+                        self.audio.play(SoundEvent::DoorOpen);
+                        self.world
+                            .set_block(hit.block[0], hit.block[1], hit.block[2], new_block);
+                    }
+                    return InteractResult::None;
+                }
             }
         }
 
@@ -579,6 +656,36 @@ impl GameState {
             && target_block.is_chest()
         {
             placed_block = target_block;
+        }
+
+        // Дверь ставится двумя блоками: нижняя и верхняя половины.
+        if selected_block.is_door() {
+            let tx = hit.block[0] + hit.normal[0];
+            let ty = hit.block[1] + hit.normal[1];
+            let tz = hit.block[2] + hit.normal[2];
+            if !self.world.is_solid(tx, ty, tz)
+                && ty + 1 < crate::chunk::CHUNK_MAX_Y
+                && !self.world.is_solid(tx, ty + 1, tz)
+            {
+                let support = self.world.get_block(tx, ty - 1, tz);
+                if support.is_collision_solid() {
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::BlockPlace(Material::of(
+                        BlockType::OakDoorBottom,
+                    )));
+                    let bottom = selected_block.canonical_item();
+                    let top = match bottom {
+                        BlockType::OakDoorBottom => BlockType::OakDoorTop,
+                        BlockType::BirchDoorBottom => BlockType::BirchDoorTop,
+                        BlockType::SpruceDoorBottom => BlockType::SpruceDoorTop,
+                        _ => BlockType::OakDoorTop,
+                    };
+                    self.world.set_block(tx, ty, tz, bottom);
+                    self.world.set_block(tx, ty + 1, tz, top);
+                    self.hotbar.consume_selected(self.game_mode);
+                }
+            }
+            return InteractResult::None;
         }
 
         // Факел и трава ставятся только на верхнюю грань твёрдой опоры.

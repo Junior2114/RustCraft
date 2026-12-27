@@ -185,6 +185,30 @@ pub enum TextureId {
     GrassOverlay = 124,
     /// Бедрок — дно мира.
     Bedrock = 125,
+    /// Боковая грань глубинного сланца.
+    Deepslate = 126,
+    /// Верх/низ глубинного сланца.
+    DeepslateTop = 127,
+    /// Глубинные руды.
+    DeepslateCoalOre = 128,
+    DeepslateIronOre = 129,
+    DeepslateGoldOre = 130,
+    DeepslateDiamondOre = 131,
+    DeepslateRedstoneOre = 132,
+    /// Обычная красная руда и блок красной пыли.
+    RedstoneOre = 133,
+    RedstoneBlock = 134,
+    /// Двери (верх/низ).
+    OakDoorBottom = 135,
+    OakDoorTop = 136,
+    BirchDoorBottom = 137,
+    BirchDoorTop = 138,
+    SpruceDoorBottom = 139,
+    SpruceDoorTop = 140,
+    /// Люки.
+    OakTrapdoor = 141,
+    BirchTrapdoor = 142,
+    SpruceTrapdoor = 143,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -209,7 +233,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 126] = [
+    pub const ALL: [TextureId; 144] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -336,6 +360,24 @@ impl TextureId {
         Self::Charcoal,
         Self::GrassOverlay,
         Self::Bedrock,
+        Self::Deepslate,
+        Self::DeepslateTop,
+        Self::DeepslateCoalOre,
+        Self::DeepslateIronOre,
+        Self::DeepslateGoldOre,
+        Self::DeepslateDiamondOre,
+        Self::DeepslateRedstoneOre,
+        Self::RedstoneOre,
+        Self::RedstoneBlock,
+        Self::OakDoorBottom,
+        Self::OakDoorTop,
+        Self::BirchDoorBottom,
+        Self::BirchDoorTop,
+        Self::SpruceDoorBottom,
+        Self::SpruceDoorTop,
+        Self::OakTrapdoor,
+        Self::BirchTrapdoor,
+        Self::SpruceTrapdoor,
     ];
 
     #[inline]
@@ -794,6 +836,96 @@ impl Assets {
             ),
             TextureId::Bedrock => load_raw(
                 include_bytes!("../../textures/blocks/bedrock.png"),
+                false,
+                false,
+            ),
+            TextureId::Deepslate => load_raw(
+                include_bytes!("../../textures/blocks/deepslate.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateTop => load_raw(
+                include_bytes!("../../textures/blocks/deepslate_top.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateCoalOre => load_raw(
+                include_bytes!("../../textures/blocks/deepslate_coal_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateIronOre => load_raw(
+                include_bytes!("../../textures/blocks/deepslate_iron_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateGoldOre => load_raw(
+                include_bytes!("../../textures/blocks/deepslate_gold_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateDiamondOre => load_raw(
+                include_bytes!("../../textures/blocks/deepslate_diamond_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateRedstoneOre => load_raw(
+                include_bytes!("../../textures/blocks/deepslate_redstone_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::RedstoneOre => load_raw(
+                include_bytes!("../../textures/blocks/redstone_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::RedstoneBlock => load_raw(
+                include_bytes!("../../textures/blocks/redstone_block.png"),
+                false,
+                false,
+            ),
+            TextureId::OakDoorBottom => load_raw(
+                include_bytes!("../../textures/blocks/oak_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::OakDoorTop => load_raw(
+                include_bytes!("../../textures/blocks/oak_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchDoorBottom => load_raw(
+                include_bytes!("../../textures/blocks/birch_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchDoorTop => load_raw(
+                include_bytes!("../../textures/blocks/birch_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceDoorBottom => load_raw(
+                include_bytes!("../../textures/blocks/spruce_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceDoorTop => load_raw(
+                include_bytes!("../../textures/blocks/spruce_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::OakTrapdoor => load_raw(
+                include_bytes!("../../textures/blocks/oak_trapdoor.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchTrapdoor => load_raw(
+                include_bytes!("../../textures/blocks/birch_trapdoor.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceTrapdoor => load_raw(
+                include_bytes!("../../textures/blocks/spruce_trapdoor.png"),
                 false,
                 false,
             ),
@@ -1323,6 +1455,98 @@ impl Assets {
                 false,
                 false,
             ),
+            TextureId::Deepslate => {
+                let top = Self::load_tile(
+                    include_bytes!("../../textures/blocks/deepslate_top.png"),
+                    false,
+                    false,
+                );
+                let side = Self::load_tile(
+                    include_bytes!("../../textures/blocks/deepslate.png"),
+                    false,
+                    false,
+                );
+                Self::render_iso_cube(&top, &side, &side)
+            }
+            TextureId::DeepslateTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/deepslate_top.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateCoalOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/deepslate_coal_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateIronOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/deepslate_iron_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateGoldOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/deepslate_gold_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateDiamondOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/deepslate_diamond_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::DeepslateRedstoneOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/deepslate_redstone_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::RedstoneOre => Self::iso_single(
+                include_bytes!("../../textures/blocks/redstone_ore.png"),
+                false,
+                false,
+            ),
+            TextureId::RedstoneBlock => Self::iso_single(
+                include_bytes!("../../textures/blocks/redstone_block.png"),
+                false,
+                false,
+            ),
+            TextureId::OakDoorBottom => Self::iso_single(
+                include_bytes!("../../textures/blocks/oak_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::OakDoorTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/oak_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchDoorBottom => Self::iso_single(
+                include_bytes!("../../textures/blocks/birch_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::BirchDoorTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/birch_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceDoorBottom => Self::iso_single(
+                include_bytes!("../../textures/blocks/spruce_door_bottom.png"),
+                false,
+                false,
+            ),
+            TextureId::SpruceDoorTop => Self::iso_single(
+                include_bytes!("../../textures/blocks/spruce_door_top.png"),
+                false,
+                false,
+            ),
+            TextureId::OakTrapdoor => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/oak_trapdoor.png"))
+            }
+            TextureId::BirchTrapdoor => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/birch_trapdoor.png"))
+            }
+            TextureId::SpruceTrapdoor => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/spruce_trapdoor.png"))
+            }
         }
     }
 

@@ -37,6 +37,8 @@ pub struct MainMenu {
     create_name: String,
     create_mode: GameMode,
     create_kind: WorldType,
+    /// Поле «Семя мира»: число, текст (хешируется) или пусто — случайное.
+    create_seed: String,
     delete_target: Option<WorldInfo>,
     settings: PauseMenu,
 }
@@ -50,6 +52,7 @@ impl Default for MainMenu {
             create_name: String::new(),
             create_mode: GameMode::Survival,
             create_kind: WorldType::Natural,
+            create_seed: String::new(),
             delete_target: None,
             settings: PauseMenu::default(),
         }
@@ -85,6 +88,25 @@ fn kind_hint(kind: WorldType) -> &'static str {
         WorldType::Natural => "Холмы, пещеры, деревья, реки",
         WorldType::Flat => "Трава, земля, камень и бедрок",
     }
+}
+
+/// Разбирает поле «Семя мира»: число (включая отрицательные) или
+/// произвольный текст, превращаемый в число хешем, как в Minecraft.
+/// Пустая строка — «случайное семя» (`None`).
+fn parse_seed_input(input: &str) -> Option<u32> {
+    let text = input.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(value) = text.parse::<i64>() {
+        return Some(value as u32);
+    }
+    let mut hash: u32 = 2_166_136_261;
+    for byte in text.bytes() {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
+    }
+    Some(hash)
 }
 
 /// Дата в формате ДД.ММ.ГГГГ по секундам с эпохи (UTC).
@@ -272,8 +294,12 @@ impl MainMenu {
         self.worlds_dirty = false;
     }
 
-    /// Движущаяся панорама на весь экран: 6 кадров `panorama_0..5.png`
-    /// медленно плывут справа налево с бесшовным повтором и лёгким покачиванием.
+    /// Движущаяся панорама на весь экран, как в оригинальном Minecraft:
+    /// 6 кадров `panorama_0..5.png` плывут справа налево широкой лентой.
+    ///
+    /// Кадры сжаты по горизонтали (а не квадратные), поэтому в экран
+    /// попадает больше панорамы — вид «широким углом», с большим FOV,
+    /// как у ванильной панорамы. Плюс лёгкое покачивание по вертикали.
     fn draw_panorama(ctx: &egui::Context, screen_rect: egui::Rect, icons: &BlockIcons) {
         egui::Area::new(egui::Id::unique("main_menu_backdrop"))
             .fixed_pos(screen_rect.min)
@@ -284,22 +310,25 @@ impl MainMenu {
                 if let Some(first) = icons.panorama.first() {
                     let time = ctx.input(|i| i.time) as f32;
                     let n = icons.panorama.len() as f32;
-                    let tile = screen_rect.height() * 1.08;
-                    let total = tile * n;
+                    // Высота кадра больше экрана, а ширина сжата до 0.62
+                    // высоты: в кадре ~2.7 кадра панорамы — широкий угол.
+                    let tile_h = screen_rect.height() * 1.08;
+                    let tile_w = tile_h * 0.62;
+                    let total = tile_w * n;
                     // Медленный ход: один кадр панорамы за ~20 секунд.
-                    let offset = (time * tile * 0.05).rem_euclid(total);
-                    let start_x = screen_rect.left() - offset.rem_euclid(tile);
-                    let first_idx = (offset / tile).floor() as i64;
+                    let offset = (time * tile_w * 0.05).rem_euclid(total);
+                    let start_x = screen_rect.left() - offset.rem_euclid(tile_w);
+                    let first_idx = (offset / tile_w).floor() as i64;
                     let bob = (time * 0.13).sin() * screen_rect.height() * 0.012;
-                    let y = screen_rect.center().y - tile * 0.5 + bob;
+                    let y = screen_rect.center().y - tile_h * 0.5 + bob;
                     let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-                    let count = (screen_rect.width() / tile).ceil() as i64 + 2;
+                    let count = (screen_rect.width() / tile_w).ceil() as i64 + 2;
                     for k in 0..count {
                         let idx = (first_idx + k).rem_euclid(n as i64) as usize;
                         let handle = icons.panorama.get(idx).unwrap_or(first);
                         let rect = egui::Rect::from_min_size(
-                            egui::pos2(start_x + k as f32 * tile, y),
-                            egui::vec2(tile, tile),
+                            egui::pos2(start_x + k as f32 * tile_w, y),
+                            egui::vec2(tile_w, tile_h),
                         );
                         painter.image(handle.id(), rect, uv, egui::Color32::WHITE);
                     }
@@ -472,6 +501,7 @@ impl MainMenu {
             self.create_name = "Новый мир".to_owned();
             self.create_mode = GameMode::Survival;
             self.create_kind = WorldType::Natural;
+            self.create_seed.clear();
             self.page = Page::Create;
             action = MainMenuAction::UiClick;
         }
@@ -614,7 +644,7 @@ impl MainMenu {
         painter.text(
             egui::pos2(pill_rect.right() + 12.0, info_y),
             egui::Align2::LEFT_CENTER,
-            kind_text,
+            format!("{kind_text} · Семя: {}", world.seed),
             egui::FontId::proportional(12.5),
             egui::Color32::from_rgb(205, 210, 225),
         );
@@ -762,7 +792,44 @@ impl MainMenu {
             egui::Color32::from_gray(168),
         );
 
-        ui.add_space(14.0);
+        ui.add_space(10.0);
+        // Семя мира: число или текст; пусто — случайное семя.
+        section_label(ui, "Семя мира");
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(6.0);
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgb(14, 16, 23))
+                .stroke(egui::Stroke::new(2.0, egui::Color32::from_rgb(70, 78, 104)))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(12, 6))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.create_seed)
+                            .frame(egui::Frame::NONE)
+                            .hint_text("Оставьте пустым — случайное семя")
+                            .desired_width(604.0)
+                            .font(egui::FontId::proportional(17.0))
+                            .text_color(egui::Color32::WHITE),
+                    );
+                });
+        });
+        let seed_hint = match parse_seed_input(&self.create_seed) {
+            Some(seed) => format!("Семя: {seed} — одинаковое семя даёт одинаковый рельеф"),
+            None => "Пустое поле — игра выберет случайное семя".to_owned(),
+        };
+        let (seed_hint_rect, _) =
+            ui.allocate_exact_size(egui::vec2(640.0, 16.0), egui::Sense::hover());
+        mc_text(
+            ui,
+            seed_hint_rect.center(),
+            &seed_hint,
+            12.0,
+            egui::Color32::from_gray(160),
+        );
+
+        ui.add_space(10.0);
         let mut created: Option<WorldInfo> = None;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
@@ -772,6 +839,7 @@ impl MainMenu {
                     &self.create_name,
                     self.create_mode,
                     self.create_kind,
+                    parse_seed_input(&self.create_seed),
                 ));
                 action = MainMenuAction::UiClick;
             }
@@ -977,6 +1045,19 @@ enum RowAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seed_input_parses_numbers_text_and_empty() {
+        assert_eq!(parse_seed_input(""), None);
+        assert_eq!(parse_seed_input("   "), None);
+        assert_eq!(parse_seed_input("12345"), Some(12345));
+        assert_eq!(parse_seed_input("-1"), Some(u32::MAX));
+        // Текст даёт стабильное число и зависит от регистра/символов.
+        let a = parse_seed_input("RustCraft");
+        assert!(a.is_some());
+        assert_eq!(a, parse_seed_input("  RustCraft  "));
+        assert_ne!(a, parse_seed_input("rustcraft"));
+    }
 
     #[test]
     fn world_date_formats_as_day_month_year() {

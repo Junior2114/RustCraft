@@ -1270,10 +1270,10 @@ mod tests {
     /// склейки больших квадов (tint считался только в углах квада).
     #[test]
     fn taiga_grass_is_cooler_green_after_meshing() {
-        use crate::world::biome::{biome_of, Biome, WORLD_NOISE};
+        use crate::world::biome::{biome_of, world_noise, Biome};
 
         fn column_biome(wx: i32, wz: i32) -> Biome {
-            biome_of(&WORLD_NOISE.column_info(wx, wz))
+            biome_of(&world_noise().column_info(wx, wz))
         }
 
         fn grass_top_tint_avg(cx: i32, cz: i32) -> Option<[f32; 3]> {

@@ -5,9 +5,48 @@
 
 use super::noise::{TerrainColumn, TerrainNoise, SEA_LEVEL};
 use crate::block::BlockType;
+use std::{
+    cell::RefCell,
+    sync::{
+        atomic::{AtomicU32, Ordering},
+        Arc,
+    },
+};
 
-/// Общий шум мира. Экземпляр `const`, поэтому один на весь процесс.
-pub(crate) const WORLD_NOISE: TerrainNoise = TerrainNoise::new(1337);
+/// Семя мира по умолчанию: с ним создавались все старые миры.
+pub const DEFAULT_WORLD_SEED: u32 = 1337;
+
+thread_local! {
+    /// Таблица шума текущего потока. Пересобирается только при смене семени,
+    /// поэтому горячие циклы генерации не платят за блокировку на каждый блок.
+    static LOCAL_NOISE: RefCell<(u32, Arc<TerrainNoise>)> =
+        RefCell::new((DEFAULT_WORLD_SEED, Arc::new(TerrainNoise::new(DEFAULT_WORLD_SEED))));
+}
+
+static WORLD_SEED: AtomicU32 = AtomicU32::new(DEFAULT_WORLD_SEED);
+
+/// Задаёт семя генерации активного мира.
+pub fn set_world_seed(seed: u32) {
+    WORLD_SEED.store(seed, Ordering::Release);
+}
+
+/// Текущее семя генерации.
+pub fn world_seed() -> u32 {
+    WORLD_SEED.load(Ordering::Acquire)
+}
+
+/// Шум активного мира (таблица для его семени).
+pub(crate) fn world_noise() -> Arc<TerrainNoise> {
+    let seed = world_seed();
+    LOCAL_NOISE.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if cell.0 != seed {
+            cell.0 = seed;
+            cell.1 = Arc::new(TerrainNoise::new(seed));
+        }
+        Arc::clone(&cell.1)
+    })
+}
 
 /// Биом колонки. Доступные блоки (трава, земля, песок, камень, деревья)
 /// различают биомы рельефом, верхним слоем и плотностью растительности.
@@ -22,6 +61,20 @@ pub(crate) enum Biome {
     Taiga,
     Desert,
     Mountains,
+}
+
+/// Русское название биома для отладочного экрана F3.
+pub(crate) fn biome_label(biome: Biome) -> &'static str {
+    match biome {
+        Biome::Ocean => "Океан",
+        Biome::Beach => "Пляж",
+        Biome::Plains => "Равнины",
+        Biome::Forest => "Лес",
+        Biome::BirchForest => "Берёзовый лес",
+        Biome::Taiga => "Тайга",
+        Biome::Desert => "Пустыня",
+        Biome::Mountains => "Горы",
+    }
 }
 
 /// Определяет биом по климату и высоте, как ванильные climate-параметры.
@@ -73,8 +126,8 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 /// иначе синий +40% в линейном пространстве даёт всего +8 к 8-битному
 /// каналу и смена оттенка почти незаметна.
 pub(crate) fn grass_tint_at(wx: f32, wz: f32) -> [f32; 3] {
-    let temp = WORLD_NOISE.temperature_at(wx, wz);
-    let humid = WORLD_NOISE.humidity_at(wx, wz);
+    let temp = world_noise().temperature_at(wx, wz);
+    let humid = world_noise().humidity_at(wx, wz);
     // Влажность: полный вес уже чуть глубже границы влажных биомов
     // (humid > 0.05), поэтому почти вся тайга, а не только её центр,
     // получает свой оттенок.
@@ -104,8 +157,8 @@ pub(crate) fn grass_tint_at(wx: f32, wz: f32) -> [f32; 3] {
 /// Насколько точка находится в тайге (0..1). Нужен, чтобы отдельно
 /// затемнить верхнюю грань блока травы.
 pub(crate) fn grass_taiga_weight_at(wx: f32, wz: f32) -> f32 {
-    let temp = WORLD_NOISE.temperature_at(wx, wz);
-    let humid = WORLD_NOISE.humidity_at(wx, wz);
+    let temp = world_noise().temperature_at(wx, wz);
+    let humid = world_noise().humidity_at(wx, wz);
     let wet_w = smoothstep(-0.01, 0.10, humid);
     wet_w * (1.0 - smoothstep(-0.12, -0.03, temp))
 }
@@ -143,7 +196,7 @@ mod tests {
         let mut counts = std::collections::HashMap::new();
         for wz in (-256..=256).step_by(4) {
             for wx in (-256..=256).step_by(4) {
-                let col = WORLD_NOISE.column_info(wx, wz);
+                let col = world_noise().column_info(wx, wz);
                 *counts
                     .entry(format!("{:?}", biome_of(&col)))
                     .or_insert(0usize) += 1;
@@ -201,7 +254,7 @@ mod tests {
         let mut forest_cell = None;
         for wz in (-256..=256).step_by(4) {
             for wx in (-256..=256).step_by(4) {
-                let col = WORLD_NOISE.column_info(wx, wz);
+                let col = world_noise().column_info(wx, wz);
                 match biome_of(&col) {
                     Biome::Taiga => {
                         taiga_cells.push((wx, wz, col.humidity));
@@ -253,7 +306,7 @@ mod tests {
         let mut forest = ([0.0f32; 3], 0usize);
         for wz in (-256..=256).step_by(4) {
             for wx in (-256..=256).step_by(4) {
-                let col = WORLD_NOISE.column_info(wx, wz);
+                let col = world_noise().column_info(wx, wz);
                 let tint = grass_tint_at(wx as f32, wz as f32);
                 let bucket = match biome_of(&col) {
                     Biome::Taiga => &mut taiga,
@@ -294,7 +347,7 @@ mod tests {
         let mut found_taiga = false;
         for wz in (-256..=256).step_by(4) {
             for wx in (-256..=256).step_by(4) {
-                let col = WORLD_NOISE.column_info(wx, wz);
+                let col = world_noise().column_info(wx, wz);
                 if biome_of(&col) != Biome::Taiga {
                     continue;
                 }

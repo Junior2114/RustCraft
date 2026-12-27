@@ -23,6 +23,10 @@ pub struct FrameOverlays {
     pub paused: bool,
     /// Открытый экран инвентаря/верстака/контейнера (`Overlay::None` — HUD).
     pub overlay: Overlay,
+    /// Включён ли отладочный экран F3.
+    pub debug: bool,
+    /// Текущий FPS для отладочного экрана.
+    pub fps: u32,
 }
 
 pub struct GpuState {
@@ -236,29 +240,7 @@ impl GpuState {
             });
         // Фон меню — панорама из текстур (рисуется в UI), поэтому кадр
         // сначала очищается, а 3D-мир в меню не рендерится.
-        {
-            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Menu Clear Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.05,
-                            g: 0.06,
-                            b: 0.09,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                occlusion_query_set: None,
-                timestamp_writes: None,
-                multiview_mask: None,
-            });
-        }
+        Self::clear_frame(&mut encoder, &view);
 
         let mut action = MainMenuAction::None;
         let menu = &mut self.menu;
@@ -286,6 +268,136 @@ impl GpuState {
             self.game.audio.play(SoundEvent::UiClick);
         }
         action
+    }
+
+    /// Очищает кадр сплошным тёмным цветом (меню и экран загрузки рисуются
+    /// целиком в UI, без 3D-мира).
+    fn clear_frame(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+        let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Menu Clear Pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 0.05,
+                        g: 0.06,
+                        b: 0.09,
+                        a: 1.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            occlusion_query_set: None,
+            timestamp_writes: None,
+            multiview_mask: None,
+        });
+    }
+
+    /// Радиус чанков вокруг игрока, которые ждёт экран загрузки, прежде
+    /// чем показать мир. Дальние чанки догенерируются уже в игре.
+    const LOADING_RADIUS: i32 = 2;
+
+    /// Шаг экрана загрузки: догружает чанки вокруг игрока и возвращает
+    /// (прогресс 0..1, все ли стартовые чанки готовы).
+    pub fn loading_step(&mut self) -> (f32, bool) {
+        let pos = self.game.player.position;
+        self.game
+            .world
+            .update(&self.device, pos, Self::LOADING_RADIUS);
+        let (pcx, pcz) = crate::world::World::world_to_chunk_coords(pos);
+        let side = (Self::LOADING_RADIUS * 2 + 1) as u32;
+        let expected = side * side;
+        let mut loaded = 0u32;
+        for dz in -Self::LOADING_RADIUS..=Self::LOADING_RADIUS {
+            for dx in -Self::LOADING_RADIUS..=Self::LOADING_RADIUS {
+                if self.game.world.chunks.contains_key(&(pcx + dx, pcz + dz)) {
+                    loaded += 1;
+                }
+            }
+        }
+        let progress = loaded as f32 / expected as f32;
+        (progress.clamp(0.0, 1.0), loaded >= expected)
+    }
+
+    /// Рисует экран загрузки мира поверх очищенного кадра.
+    pub fn render_loading(&mut self, window: &Arc<Window>, progress: f32, world_name: &str) {
+        let scale_factor = window.scale_factor() as f32;
+        self.ui_zoom = ui::ui_zoom_for(
+            self.config.width as f32 / scale_factor,
+            self.config.height as f32 / scale_factor,
+        );
+        self.ui.set_zoom(self.ui_zoom);
+
+        let Some(output) = self.acquire_frame() else {
+            return;
+        };
+        let view = output
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("Loading Render Encoder"),
+            });
+        Self::clear_frame(&mut encoder, &view);
+
+        let detail = if progress < 0.35 {
+            "Генерация ландшафта"
+        } else {
+            "Загрузка чанков"
+        };
+        self.ui.render(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            window,
+            &view,
+            self.config.width,
+            self.config.height,
+            true,
+            |ctx, icons| {
+                crate::ui::loading_screen::draw(ctx, icons, progress, world_name, detail);
+            },
+        );
+        self.finish_frame(encoder, output);
+    }
+
+    /// Рисует меню времени суток (F3+T). Возвращает действие игрока.
+    fn draw_time_menu(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        window: &Arc<Window>,
+        view: &wgpu::TextureView,
+    ) -> PauseAction {
+        let current = self.game.formatted_time();
+        let current_preset = crate::game::commands::TIME_PRESETS
+            .iter()
+            .position(|&(_, value)| (value - self.game.time_of_day).abs() < 0.005);
+        let mut action = crate::ui::time_menu::TimeMenuAction::None;
+        self.ui.render(
+            &self.device,
+            &self.queue,
+            encoder,
+            window,
+            view,
+            self.config.width,
+            self.config.height,
+            true,
+            |ctx, _icons| {
+                action = crate::ui::time_menu::draw(ctx, &current, current_preset);
+            },
+        );
+        match action {
+            crate::ui::time_menu::TimeMenuAction::None => PauseAction::None,
+            crate::ui::time_menu::TimeMenuAction::Preset(idx) => {
+                self.game.apply_time_preset(idx);
+                self.game.audio.play(SoundEvent::UiClick);
+                PauseAction::CloseOverlay
+            }
+        }
     }
 
     /// Масштаб интерфейса (учитывает маленькие экраны телефонов).
@@ -369,7 +481,12 @@ impl GpuState {
         overlays: FrameOverlays,
         touch: Option<&TouchController>,
     ) -> PauseAction {
-        let FrameOverlays { paused, overlay } = overlays;
+        let FrameOverlays {
+            paused,
+            overlay,
+            debug,
+            fps,
+        } = overlays;
 
         let scale_factor = window.scale_factor() as f32;
         self.ui_zoom = ui::ui_zoom_for(
@@ -398,10 +515,12 @@ impl GpuState {
 
         let action = if paused {
             self.draw_pause_menu(&mut encoder, window, &view)
+        } else if overlay == Overlay::TimeMenu {
+            self.draw_time_menu(&mut encoder, window, &view)
         } else if overlay.is_open() {
             self.draw_container_ui(&mut encoder, window, &view, overlay)
         } else {
-            self.draw_hud(&mut encoder, window, &view, touch)
+            self.draw_hud(&mut encoder, window, &view, touch, debug, fps)
         };
 
         self.finish_frame(encoder, output);
@@ -565,13 +684,17 @@ impl GpuState {
         action
     }
 
-    /// HUD: прицел, хотбар, здоровье, экран смерти и сенсорные кнопки.
+    /// HUD: прицел, хотбар, здоровье, чат, отладка F3, экран смерти и
+    /// сенсорные кнопки.
+    #[allow(clippy::too_many_arguments)]
     fn draw_hud(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         window: &Arc<Window>,
         view: &wgpu::TextureView,
         touch: Option<&TouchController>,
+        debug: bool,
+        fps: u32,
     ) -> PauseAction {
         let gamemode_open = self.game.gamemode_menu_open;
         let game_mode = self.game.game_mode;
@@ -582,15 +705,12 @@ impl GpuState {
         // смерти: в обычном режиме курсор захвачен и менять его нельзя.
         let is_dead = self.game.player.is_dead(game_mode);
         let hotbar = &self.game.hotbar;
-        let chat_open = self.game.chat.open;
-        let chat_input = self.game.chat.input.clone();
-        let chat_messages: Vec<(String, f32)> = self
-            .game
-            .chat
-            .messages
-            .iter()
-            .map(|m| (m.text.clone(), m.ttl))
-            .collect();
+        let chat = &self.game.chat;
+        let debug_lines = if debug {
+            self.game.debug_lines(fps)
+        } else {
+            Vec::new()
+        };
 
         let mut action = PauseAction::None;
         self.ui.render(
@@ -622,7 +742,10 @@ impl GpuState {
                         draw_touch_hud(ctx, touch, game_mode);
                     }
 
-                    crate::hud::draw_chat(ctx, chat_open, &chat_input, &chat_messages);
+                    crate::hud::draw_chat(ctx, chat);
+                    if !debug_lines.is_empty() {
+                        crate::hud::draw_debug_overlay(ctx, &debug_lines);
+                    }
                 }
             },
         );
