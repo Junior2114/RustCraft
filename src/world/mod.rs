@@ -112,8 +112,12 @@ impl LoadedChunk {
 /// применять только правки текущего чанка, а не перебирать весь мир.
 struct ModifiedSnapshot {
     global: HashMap<[i32; 3], BlockType>,
-    by_chunk: HashMap<(i32, i32), Vec<(u16, BlockType)>>,
+    global_states: HashMap<[i32; 3], u8>,
+    by_chunk: HashMap<(i32, i32), Vec<ChunkEdit>>,
 }
+
+/// Правка клетки внутри чанка: локальный ключ, блок и байт состояния.
+type ChunkEdit = (u16, BlockType, u8);
 
 /// Изменение клетки самой симуляцией жидкости: появление текущей воды или
 /// её исчезновение. Такие изменения не записываются в правки мира.
@@ -245,8 +249,13 @@ fn remove_chunk_torches(chunk: &Chunk, cx: i32, cz: i32, out: &mut HashSet<[i32;
 pub struct World {
     pub chunks: HashMap<(i32, i32), LoadedChunk>,
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
+    /// Дополнительное состояние (ориентация дверей/люков) изменённых клеток.
+    /// Хранятся только ненулевые значения.
+    pub modified_states: HashMap<[i32; 3], u8>,
     /// Индекс `modified_blocks` по чанкам для быстрой генерации и загрузки.
     modified_by_chunk: HashMap<(i32, i32), HashMap<u16, BlockType>>,
+    /// Индекс `modified_states` по чанкам.
+    modified_states_by_chunk: HashMap<(i32, i32), HashMap<u16, u8>>,
     /// Кэш снимка правок для воркеров; сбрасывается при изменении блока.
     modified_snapshot: Option<Arc<ModifiedSnapshot>>,
     /// Позиции сундуков для динамического рендера (их нет в мешах чанков).
@@ -277,6 +286,13 @@ pub struct World {
 
 impl World {
     pub fn new(modified_blocks: HashMap<[i32; 3], BlockType>) -> Self {
+        Self::new_with_states(modified_blocks, HashMap::new())
+    }
+
+    pub fn new_with_states(
+        modified_blocks: HashMap<[i32; 3], BlockType>,
+        modified_states: HashMap<[i32; 3], u8>,
+    ) -> Self {
         let kind = world_type();
         let (task_tx, task_rx) = mpsc::channel::<ChunkGenTask>();
         let (result_tx, result_rx) = mpsc::channel::<ChunkGenResult>();
@@ -299,11 +315,14 @@ impl World {
                 let mut chunk = Chunk::generate_kind(task.cx, task.cz, task.kind);
 
                 if let Some(edits) = task.modified_snapshot.by_chunk.get(&(task.cx, task.cz)) {
-                    for &(key, block) in edits {
+                    for &(key, block, state) in edits {
                         let lx = (key & 15) as usize;
                         let lz = ((key >> 4) & 15) as usize;
                         let ly = y_from_index((key >> 8) as usize);
                         chunk.set_block(lx, ly, lz, block);
+                        if state != 0 {
+                            chunk.set_state(lx, ly, lz, state);
+                        }
                     }
                 }
 
@@ -321,6 +340,13 @@ impl World {
                             return modified;
                         }
                         Chunk::generated_block_kind(wx, wy, wz, task.kind)
+                    },
+                    |wx, wy, wz| {
+                        task.modified_snapshot
+                            .global_states
+                            .get(&[wx, wy, wz])
+                            .copied()
+                            .unwrap_or(0)
                     },
                 );
 
@@ -354,11 +380,24 @@ impl World {
                     .insert(key, block);
             }
         }
+        let mut modified_states_by_chunk: HashMap<(i32, i32), HashMap<u16, u8>> = HashMap::new();
+        for (&[wx, wy, wz], &state) in &modified_states {
+            if state != 0 {
+                if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
+                    modified_states_by_chunk
+                        .entry(coord)
+                        .or_default()
+                        .insert(key, state);
+                }
+            }
+        }
 
         Self {
             chunks: HashMap::new(),
             modified_blocks,
+            modified_states,
             modified_by_chunk,
+            modified_states_by_chunk,
             modified_snapshot: None,
             chest_positions,
             torch_positions: HashSet::new(),
@@ -388,7 +427,11 @@ impl World {
 
     /// Применяет сохранённые правки одного чанка; возвращает `true`, если
     /// хотя бы один блок изменился.
-    fn apply_chunk_edits(chunk: &mut Chunk, edits: Option<&HashMap<u16, BlockType>>) -> bool {
+    fn apply_chunk_edits(
+        chunk: &mut Chunk,
+        edits: Option<&HashMap<u16, BlockType>>,
+        state_edits: Option<&HashMap<u16, u8>>,
+    ) -> bool {
         let Some(edits) = edits else {
             return false;
         };
@@ -399,6 +442,11 @@ impl World {
             let ly = y_from_index((key >> 8) as usize);
             if chunk.set_block(lx, ly, lz, block) {
                 changed = true;
+            }
+            if let Some(&state) = state_edits.and_then(|m| m.get(&key)) {
+                if state != 0 && chunk.set_state(lx, ly, lz, state) {
+                    changed = true;
+                }
             }
         }
         changed
@@ -415,14 +463,25 @@ impl World {
             .modified_by_chunk
             .iter()
             .map(|(&coord, edits)| {
+                let states = self.modified_states_by_chunk.get(&coord);
                 (
                     coord,
-                    edits.iter().map(|(&key, &block)| (key, block)).collect(),
+                    edits
+                        .iter()
+                        .map(|(&key, &block)| {
+                            (
+                                key,
+                                block,
+                                states.and_then(|m| m.get(&key)).copied().unwrap_or(0),
+                            )
+                        })
+                        .collect(),
                 )
             })
             .collect();
         let snapshot = Arc::new(ModifiedSnapshot {
             global: self.modified_blocks.clone(),
+            global_states: self.modified_states.clone(),
             by_chunk,
         });
         self.modified_snapshot = Some(Arc::clone(&snapshot));
@@ -448,6 +507,55 @@ impl World {
             return modified.is_collision_solid();
         }
         Chunk::is_solid_world_kind(wx, wy, wz, self.kind)
+    }
+
+    /// Проверка столкновения игрока/предмета с точными габаритами блоков.
+    /// Двери и люки занимают только своё полотно (3 px), остальные твёрдые
+    /// блоки — всю клетку.
+    pub fn collides_box(&self, min: Vec3, max: Vec3) -> bool {
+        let min_x = min.x.floor() as i32;
+        let max_x = max.x.floor() as i32;
+        let min_y = min.y.floor() as i32;
+        let max_y = max.y.floor() as i32;
+        let min_z = min.z.floor() as i32;
+        let max_z = max.z.floor() as i32;
+        for bx in min_x..=max_x {
+            for by in min_y..=max_y {
+                for bz in min_z..=max_z {
+                    let block = self.get_block(bx, by, bz);
+                    if block.is_door() || block.is_trapdoor() {
+                        let state = self.get_state(bx, by, bz);
+                        let b = if block.is_door() {
+                            crate::block::door_box(block.is_door_open(), state)
+                        } else {
+                            crate::block::trapdoor_box(block.is_trapdoor_open(), state)
+                        };
+                        let bmin = Vec3::new(
+                            bx as f32 + b.min[0],
+                            by as f32 + b.min[1],
+                            bz as f32 + b.min[2],
+                        );
+                        let bmax = Vec3::new(
+                            bx as f32 + b.max[0],
+                            by as f32 + b.max[1],
+                            bz as f32 + b.max[2],
+                        );
+                        if min.x < bmax.x
+                            && max.x > bmin.x
+                            && min.y < bmax.y
+                            && max.y > bmin.y
+                            && min.z < bmax.z
+                            && max.z > bmin.z
+                        {
+                            return true;
+                        }
+                    } else if block.is_collision_solid() {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Вторая половина большого сундука (если сундук стоит вплотную
@@ -545,6 +653,7 @@ impl World {
         cz: i32,
         existing_chunks: &HashMap<(i32, i32), LoadedChunk>,
         modified_blocks: &HashMap<[i32; 3], BlockType>,
+        modified_states: &HashMap<[i32; 3], u8>,
     ) -> GpuChunkMesh {
         let meshes = chunk.build_meshes(
             cx,
@@ -576,6 +685,18 @@ impl World {
                     Chunk::generated_block(wx, wy, wz)
                 }
             },
+            |wx, wy, wz| {
+                if !y_in_range(wy) {
+                    return 0;
+                }
+                let (ncx, ncz) = chunk_coord_xz(wx, wz);
+                let (lx, lz) = local_coord_xz(wx, wz);
+                if let Some(neighbor) = existing_chunks.get(&(ncx, ncz)) {
+                    neighbor.chunk.get_state(lx as usize, wy, lz as usize)
+                } else {
+                    modified_states.get(&[wx, wy, wz]).copied().unwrap_or(0)
+                }
+            },
         );
 
         Self::build_gpu_mesh(
@@ -595,6 +716,7 @@ impl World {
                 cz,
                 &self.chunks,
                 &self.modified_blocks,
+                &self.modified_states,
             );
             self.chunks
                 .insert((cx, cz), LoadedChunk::with_mesh(loaded.chunk, mesh));
@@ -622,11 +744,23 @@ impl World {
                 // вырытую яму) при этом не трогаем — она переживёт перезаход.
                 if !is_fluid_simulation_edit(old_block, block) {
                     self.modified_blocks.insert([wx, wy, wz], block);
+                    let state = loaded.chunk.get_state(lx, wy, lz);
+                    if state != 0 {
+                        self.modified_states.insert([wx, wy, wz], state);
+                    } else {
+                        self.modified_states.remove(&[wx, wy, wz]);
+                    }
                     if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
                         self.modified_by_chunk
                             .entry(coord)
                             .or_default()
                             .insert(key, block);
+                        let states = self.modified_states_by_chunk.entry(coord).or_default();
+                        if state != 0 {
+                            states.insert(key, state);
+                        } else {
+                            states.remove(&key);
+                        }
                     }
                     self.modified_snapshot = None;
                 }
@@ -674,6 +808,69 @@ impl World {
             } else if lz == CHUNK_SIZE - 1 {
                 self.pending_mesh_rebuilds.push(cx, cz + 1);
             }
+        }
+    }
+
+    /// Дополнительное состояние клетки (ориентация двери/люка).
+    pub fn get_state(&self, wx: i32, wy: i32, wz: i32) -> u8 {
+        if !y_in_range(wy) {
+            return 0;
+        }
+        let (cx, cz) = chunk_coord_xz(wx, wz);
+        if let Some(loaded) = self.chunks.get(&(cx, cz)) {
+            let (lx, lz) = local_coord_xz(wx, wz);
+            return loaded.chunk.get_state(lx as usize, wy, lz as usize);
+        }
+        self.modified_states
+            .get(&[wx, wy, wz])
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Меняет дополнительное состояние двери/люка и планирует перестройку
+    /// меша. Для остальных блоков вызов игнорируется.
+    pub fn set_state(&mut self, wx: i32, wy: i32, wz: i32, state: u8) {
+        if !y_in_range(wy) {
+            return;
+        }
+        let block = self.get_block(wx, wy, wz);
+        if !block.is_door() && !block.is_trapdoor() {
+            return;
+        }
+        let (cx, cz) = chunk_coord_xz(wx, wz);
+        let (lx, lz) = local_coord_xz(wx, wz);
+        let (lx, lz) = (lx as usize, lz as usize);
+        let old = self.get_state(wx, wy, wz);
+        if old == state {
+            return;
+        }
+        if let Some(loaded) = self.chunks.get_mut(&(cx, cz)) {
+            loaded.chunk.set_state(lx, wy, lz, state);
+        }
+        if state != 0 {
+            self.modified_states.insert([wx, wy, wz], state);
+        } else {
+            self.modified_states.remove(&[wx, wy, wz]);
+        }
+        if let Some((coord, key)) = local_edit_key(wx, wy, wz) {
+            let states = self.modified_states_by_chunk.entry(coord).or_default();
+            if state != 0 {
+                states.insert(key, state);
+            } else {
+                states.remove(&key);
+            }
+        }
+        self.modified_snapshot = None;
+        self.pending_mesh_rebuilds.push(cx, cz);
+        if lx == 0 {
+            self.pending_mesh_rebuilds.push(cx - 1, cz);
+        } else if lx == CHUNK_SIZE - 1 {
+            self.pending_mesh_rebuilds.push(cx + 1, cz);
+        }
+        if lz == 0 {
+            self.pending_mesh_rebuilds.push(cx, cz - 1);
+        } else if lz == CHUNK_SIZE - 1 {
+            self.pending_mesh_rebuilds.push(cx, cz + 1);
         }
     }
 
@@ -765,6 +962,7 @@ impl World {
             let had_recent_edits = Self::apply_chunk_edits(
                 &mut res.chunk,
                 self.modified_by_chunk.get(&(res.cx, res.cz)),
+                self.modified_states_by_chunk.get(&(res.cx, res.cz)),
             );
 
             let mesh = if had_recent_edits {
@@ -775,6 +973,7 @@ impl World {
                     res.cz,
                     &self.chunks,
                     &self.modified_blocks,
+                    &self.modified_states,
                 )
             } else {
                 Self::build_gpu_mesh(
@@ -846,7 +1045,11 @@ impl World {
                     break;
                 }
                 let mut chunk = Chunk::generate_kind(*cx, *cz, self.kind);
-                Self::apply_chunk_edits(&mut chunk, self.modified_by_chunk.get(&(*cx, *cz)));
+                Self::apply_chunk_edits(
+                    &mut chunk,
+                    self.modified_by_chunk.get(&(*cx, *cz)),
+                    self.modified_states_by_chunk.get(&(*cx, *cz)),
+                );
                 let mesh = Self::upload_mesh(
                     device,
                     &chunk,
@@ -854,6 +1057,7 @@ impl World {
                     *cz,
                     &self.chunks,
                     &self.modified_blocks,
+                    &self.modified_states,
                 );
                 self.total_blocks += chunk.solid_count;
                 add_chunk_torches(&chunk, *cx, *cz, &mut self.torch_positions);

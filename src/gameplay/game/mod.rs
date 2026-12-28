@@ -97,6 +97,7 @@ impl GameState {
 
         let (
             modified_blocks,
+            modified_states,
             furnaces,
             chests,
             player_pos,
@@ -113,6 +114,7 @@ impl GameState {
             hotbar.lantern_slot = saved.lantern_slot;
             (
                 saved.modified_blocks,
+                saved.modified_states,
                 saved.furnaces,
                 saved.chests,
                 saved.player_pos,
@@ -131,6 +133,7 @@ impl GameState {
                 HashMap::new(),
                 HashMap::new(),
                 HashMap::new(),
+                HashMap::new(),
                 Vec3::new(
                     spawn_x as f32 + 0.5,
                     spawn_y as f32 + 1.0,
@@ -145,7 +148,7 @@ impl GameState {
             )
         };
 
-        let mut world = World::new(modified_blocks);
+        let mut world = World::new_with_states(modified_blocks, modified_states);
         world.update(device, player_pos, settings.render_distance);
 
         let mut player = Player::new(player_pos, width, height);
@@ -225,6 +228,7 @@ impl GameState {
             health: self.player.health,
             hunger: self.player.hunger,
             modified_blocks: &self.world.modified_blocks,
+            modified_states: &self.world.modified_states,
             furnaces: &self.furnaces,
             chests: &self.chests,
         }

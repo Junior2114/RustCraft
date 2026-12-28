@@ -415,8 +415,10 @@ const MAGIC_WORLD_V3: &[u8; 8] = b"RCRAFT03";
 const MAGIC_WORLD_V4: &[u8; 8] = b"RCRAFT04";
 const MAGIC_WORLD_V5: &[u8; 8] = b"RCRAFT05";
 const MAGIC_WORLD_V6: &[u8; 8] = b"RCRAFT06";
-/// Текущая версия: к формату RCRAFT06 добавлен слот фонаря.
-const MAGIC_WORLD: &[u8; 8] = b"RCRAFT07";
+/// RCRAFT07: к формату RCRAFT06 добавлен слот фонаря.
+const MAGIC_WORLD_V7: &[u8; 8] = b"RCRAFT07";
+/// Текущая версия: к формату RCRAFT07 добавлены состояния дверей/люков.
+const MAGIC_WORLD: &[u8; 8] = b"RCRAFT08";
 
 const MAGIC_SETTINGS_V1: &[u8; 8] = b"RCSETT01";
 const MAGIC_SETTINGS: &[u8; 8] = b"RCSETT02";
@@ -499,6 +501,8 @@ pub struct WorldSaveData<'a> {
     pub health: u8,
     pub hunger: u8,
     pub modified_blocks: &'a HashMap<[i32; 3], BlockType>,
+    /// Дополнительное состояние дверей/люков (только ненулевые значения).
+    pub modified_states: &'a HashMap<[i32; 3], u8>,
     pub furnaces: &'a HashMap<[i32; 3], FurnaceState>,
     pub chests: &'a HashMap<[i32; 3], ChestState>,
 }
@@ -516,6 +520,7 @@ pub struct SavedWorld {
     pub health: u8,
     pub hunger: u8,
     pub modified_blocks: HashMap<[i32; 3], BlockType>,
+    pub modified_states: HashMap<[i32; 3], u8>,
     pub furnaces: HashMap<[i32; 3], FurnaceState>,
     pub chests: HashMap<[i32; 3], ChestState>,
 }
@@ -613,6 +618,7 @@ impl<'a> Reader<'a> {
 fn encode_world(data: &WorldSaveData<'_>) -> Vec<u8> {
     let mut buf = Vec::with_capacity(
         280 + data.modified_blocks.len() * MODIFIED_BLOCK_BYTES
+            + data.modified_states.len() * MODIFIED_BLOCK_BYTES
             + data.furnaces.len() * FURNACE_ENTRY_BYTES
             + data.chests.len() * CHEST_ENTRY_BYTES,
     );
@@ -679,6 +685,16 @@ fn encode_world(data: &WorldSaveData<'_>) -> Vec<u8> {
     // просто игнорируют этот хвост, а новые при отсутствии берут дефолт.
     buf.push(data.health.min(DEFAULT_MAX_HEALTH));
     buf.push(data.hunger.min(DEFAULT_MAX_HUNGER));
+
+    // RCRAFT08: состояния дверей и люков (координаты + байт состояния).
+    let state_count = data.modified_states.len() as u32;
+    buf.extend_from_slice(&state_count.to_le_bytes());
+    for (&[x, y, z], &state) in data.modified_states {
+        buf.extend_from_slice(&x.to_le_bytes());
+        buf.extend_from_slice(&y.to_le_bytes());
+        buf.extend_from_slice(&z.to_le_bytes());
+        buf.push(state);
+    }
     buf
 }
 
@@ -887,14 +903,15 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     }
 
     let magic = &data[0..8];
-    let is_v7 = magic == MAGIC_WORLD;
+    let is_v8 = magic == MAGIC_WORLD;
+    let is_v7 = magic == MAGIC_WORLD_V7;
     let is_v6 = magic == MAGIC_WORLD_V6;
     let is_v5 = magic == MAGIC_WORLD_V5;
     let is_v4 = magic == MAGIC_WORLD_V4;
     let is_v3 = magic == MAGIC_WORLD_V3;
     let is_v2 = magic == MAGIC_WORLD_V2;
     let is_v1 = magic == MAGIC_WORLD_V1;
-    if !is_v1 && !is_v2 && !is_v3 && !is_v4 && !is_v5 && !is_v6 && !is_v7 {
+    if !is_v1 && !is_v2 && !is_v3 && !is_v4 && !is_v5 && !is_v6 && !is_v7 && !is_v8 {
         return None;
     }
 
@@ -930,14 +947,14 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     let mut armor_slots = [None; 4];
     let mut lantern_slot = None;
 
-    if is_v7 || is_v6 || is_v5 || is_v4 || is_v3 {
+    if is_v8 || is_v7 || is_v6 || is_v5 || is_v4 || is_v3 {
         for slot in &mut slots {
             *slot = r.read_slot_v2()?;
         }
         for slot in &mut armor_slots {
             *slot = r.read_slot_v2()?;
         }
-        if is_v7 {
+        if is_v8 || is_v7 {
             lantern_slot = r.read_slot_v2()?;
         }
     } else if is_v2 {
@@ -983,7 +1000,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     modified_blocks.retain(|_, &mut block| !(block.is_water() && block != BlockType::Water));
 
     let mut furnaces = HashMap::new();
-    if is_v7 || is_v6 || is_v5 || is_v4 {
+    if is_v8 || is_v7 || is_v6 || is_v5 || is_v4 {
         let furnace_count = r.read_u32()? as usize;
         if furnace_count > r.remaining() / FURNACE_ENTRY_BYTES {
             return None;
@@ -1019,7 +1036,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     }
 
     let mut chests = HashMap::new();
-    if is_v7 || is_v6 || is_v5 {
+    if is_v8 || is_v7 || is_v6 || is_v5 {
         let chest_count = r.read_u32()? as usize;
         if chest_count > r.remaining() / CHEST_ENTRY_BYTES {
             return None;
@@ -1040,7 +1057,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         }
     }
 
-    let (health, hunger) = if is_v7 || is_v6 {
+    let (health, hunger) = if is_v8 || is_v7 || is_v6 {
         (
             r.read_u8()?.min(DEFAULT_MAX_HEALTH),
             r.read_u8()?.min(DEFAULT_MAX_HUNGER),
@@ -1048,6 +1065,30 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
     } else {
         (DEFAULT_MAX_HEALTH, DEFAULT_MAX_HUNGER)
     };
+
+    let mut modified_states = HashMap::new();
+    if is_v8 {
+        let state_count = r.read_u32()? as usize;
+        if state_count > r.remaining() / MODIFIED_BLOCK_BYTES {
+            return None;
+        }
+        modified_states.reserve(state_count.min(MAX_SECTION_INITIAL_CAPACITY));
+        for _ in 0..state_count {
+            let x = r.read_i32()?;
+            let y = r.read_i32()?;
+            let z = r.read_i32()?;
+            let state = r.read_u8()?;
+            if state == 0 || !y_in_range(y) {
+                continue;
+            }
+            let valid = modified_blocks
+                .get(&[x, y, z])
+                .is_some_and(|b| b.is_door() || b.is_trapdoor());
+            if valid {
+                modified_states.insert([x, y, z], state);
+            }
+        }
+    }
 
     for (&coord, block) in modified_blocks.iter_mut() {
         if block.is_furnace_lit() {
@@ -1074,6 +1115,7 @@ fn parse_world(data: &[u8]) -> Option<SavedWorld> {
         health,
         hunger,
         modified_blocks,
+        modified_states,
         furnaces,
         chests,
     })
@@ -1224,6 +1266,7 @@ mod tests {
     fn empty_world_data<'a>(
         hotbar: &'a Hotbar,
         modified_blocks: &'a HashMap<[i32; 3], BlockType>,
+        modified_states: &'a HashMap<[i32; 3], u8>,
         furnaces: &'a HashMap<[i32; 3], FurnaceState>,
         chests: &'a HashMap<[i32; 3], ChestState>,
     ) -> WorldSaveData<'a> {
@@ -1237,6 +1280,7 @@ mod tests {
             health: 13,
             hunger: 7,
             modified_blocks,
+            modified_states,
             furnaces,
             chests,
         }
@@ -1262,7 +1306,13 @@ mod tests {
         let hotbar = Hotbar::default();
         let modified = HashMap::new();
         let furnaces = HashMap::new();
-        save_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        save_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
 
         let loaded = load_world().expect("сохранённый мир должен читаться");
         let loaded_chest = loaded.chests.get(&[4, 5, 6]).expect("сундук потерян");
@@ -1288,7 +1338,8 @@ mod tests {
         let modified = HashMap::from([([1, 2, 3], BlockType::Torch)]);
         let furnaces = HashMap::new();
         let chests = HashMap::new();
-        let mut data = empty_world_data(&hotbar, &modified, &furnaces, &chests);
+        let no_states = HashMap::new();
+        let mut data = empty_world_data(&hotbar, &modified, &no_states, &furnaces, &chests);
         data.health = 4;
         data.hunger = 1;
         let mut bytes = encode_world(&data);
@@ -1312,12 +1363,45 @@ mod tests {
     }
 
     #[test]
+    fn door_and_trapdoor_states_roundtrip() {
+        let hotbar = Hotbar::default();
+        let mut modified = HashMap::new();
+        modified.insert([1, 64, 2], BlockType::OakDoorBottomOpen);
+        modified.insert([3, 64, 4], BlockType::BirchTrapdoor);
+        modified.insert([5, 64, 6], BlockType::Stone);
+        let mut states = HashMap::new();
+        states.insert(
+            [1, 64, 2],
+            crate::block::door_state(crate::block::HorizontalFacing::West, true),
+        );
+        states.insert(
+            [3, 64, 4],
+            crate::block::trapdoor_state(crate::block::HorizontalFacing::South, true),
+        );
+        // Состояние у блока, не являющегося дверью/люком, не сохраняется.
+        states.insert([5, 64, 6], 7);
+        let furnaces = HashMap::new();
+        let chests = HashMap::new();
+        let data = empty_world_data(&hotbar, &modified, &states, &furnaces, &chests);
+        let loaded = parse_world(&encode_world(&data)).expect("сохранение должно читаться");
+        assert_eq!(loaded.modified_states.get(&[1, 64, 2]), Some(&7));
+        assert_eq!(loaded.modified_states.get(&[3, 64, 4]), Some(&6));
+        assert_eq!(loaded.modified_states.get(&[5, 64, 6]), None);
+    }
+
+    #[test]
     fn corrupted_or_truncated_world_is_rejected() {
         let hotbar = Hotbar::default();
         let modified = HashMap::new();
         let furnaces = HashMap::new();
         let chests = HashMap::new();
-        let mut bytes = encode_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        let mut bytes = encode_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
         assert!(parse_world(&bytes).is_some());
 
         let truncated = bytes[..bytes.len() - 3].to_vec();
@@ -1332,7 +1416,13 @@ mod tests {
         assert!(parse_world(&bytes).is_none());
 
         // NaN в позиции игрока — битый файл.
-        let mut nan_pos = encode_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        let mut nan_pos = encode_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
         nan_pos[8..12].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(parse_world(&nan_pos).is_none());
     }
@@ -1461,7 +1551,8 @@ mod tests {
         let modified = HashMap::new();
         let furnaces = HashMap::new();
         let chests = HashMap::new();
-        let mut data = empty_world_data(&hotbar, &modified, &furnaces, &chests);
+        let no_states = HashMap::new();
+        let mut data = empty_world_data(&hotbar, &modified, &no_states, &furnaces, &chests);
         data.health = 250;
         data.hunger = 250;
         let mut bytes = encode_world(&data);
@@ -1477,10 +1568,22 @@ mod tests {
         assert!(parsed.slots[0].is_none());
 
         // Отрицательные/NaN углы и время — битый файл.
-        let mut bad_yaw = encode_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        let mut bad_yaw = encode_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
         bad_yaw[20..24].copy_from_slice(&f32::INFINITY.to_le_bytes());
         assert!(parse_world(&bad_yaw).is_none());
-        let mut bad_time = encode_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        let mut bad_time = encode_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
         bad_time[28..32].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(parse_world(&bad_time).is_none());
     }
@@ -1492,7 +1595,13 @@ mod tests {
         let modified = HashMap::new();
         let furnaces = HashMap::new();
         let chests = HashMap::new();
-        let bytes = encode_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        let bytes = encode_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
 
         // Обрезаем посреди слота инструмента (не хватает байта прочности).
         for cut in 1..=4 {
@@ -1523,7 +1632,13 @@ mod tests {
         let modified = HashMap::new();
         let furnaces = HashMap::new();
         let chests = HashMap::new();
-        let valid = encode_world(&empty_world_data(&hotbar, &modified, &furnaces, &chests));
+        let valid = encode_world(&empty_world_data(
+            &hotbar,
+            &modified,
+            &HashMap::new(),
+            &furnaces,
+            &chests,
+        ));
         let mut corrupt = valid.clone();
         corrupt[0] = b'X';
         let loaded = load_world_from(Some(corrupt.clone()), Some(valid.clone()))
@@ -1572,7 +1687,8 @@ mod tests {
         furnaces.insert([10, CHUNK_HEIGHT as i32 + 1, 10], FurnaceState::default());
         let mut chests = HashMap::new();
         chests.insert([9, CHUNK_HEIGHT as i32 + 2, 9], ChestState::default());
-        let mut data = empty_world_data(&hotbar, &modified, &furnaces, &chests);
+        let no_states = HashMap::new();
+        let mut data = empty_world_data(&hotbar, &modified, &no_states, &furnaces, &chests);
         data.player_pos = Vec3::new(f32::MAX, -f32::MAX, 123_456_789.0);
 
         let bytes = encode_world(&data);
@@ -1688,6 +1804,7 @@ mod world_list_tests {
             health: 20,
             hunger: 20,
             modified_blocks: &modified,
+            modified_states: &HashMap::new(),
             furnaces: &furnaces,
             chests: &chests,
         };

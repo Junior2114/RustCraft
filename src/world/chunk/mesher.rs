@@ -148,8 +148,13 @@ impl Chunk {
     where
         F: Fn(i32, i32, i32) -> bool,
     {
-        let mut meshes =
-            self.build_meshes(chunk_x, chunk_z, is_world_solid, |_, _, _| BlockType::Air);
+        let mut meshes = self.build_meshes(
+            chunk_x,
+            chunk_z,
+            is_world_solid,
+            |_, _, _| BlockType::Air,
+            |_, _, _| 0,
+        );
         let base = meshes.vertices.len() as u32;
         meshes.vertices.extend_from_slice(&meshes.water_vertices);
         meshes
@@ -158,16 +163,18 @@ impl Chunk {
         (meshes.vertices, meshes.indices)
     }
 
-    pub fn build_meshes<F, B>(
+    pub fn build_meshes<F, B, S>(
         &self,
         chunk_x: i32,
         chunk_z: i32,
         is_world_opaque: F,
         world_block: B,
+        _world_state: S,
     ) -> ChunkMeshes
     where
         F: Fn(i32, i32, i32) -> bool,
         B: Fn(i32, i32, i32) -> BlockType,
+        S: Fn(i32, i32, i32) -> u8,
     {
         if self.solid_count == 0 {
             return ChunkMeshes::default();
@@ -581,36 +588,37 @@ impl Chunk {
             Self::emit_cauldron(&mut vertices, &mut indices, base_wx + x, y, base_wz + z);
         }
 
-        // 6c. ДВЕРИ: тонкая панель (1 px) высотой в 1 блок, стоящая в
-        // центре клетки. В открытом состоянии поворачивается к правой стене
-        // (или к левой, если стены справа нет).
+        // 6c. ДВЕРИ: полотно 3 px в 16-пиксельной сетке, как в Minecraft.
+        // Ориентация, петли и половина хранятся в состоянии клетки.
         for (x, y, z) in door_blocks {
             let block = self.get_block(x as usize, y, z as usize);
-            // Стена справа — если хотя бы один из двух блоков двери (нижний
-            // и верхний) имеет твёрдого соседа справа.
-            let right_wall = neighbor_block(x + 1, y, z).is_collision_solid()
-                || neighbor_block(x + 1, y + 1, z).is_collision_solid();
-            Self::emit_door(
+            let state = self.get_state(x as usize, y, z as usize);
+            let layer = block.icon_texture().layer();
+            Self::emit_panel_box(
                 &mut vertices,
                 &mut indices,
                 base_wx + x,
                 y,
                 base_wz + z,
-                block,
-                right_wall,
+                layer,
+                crate::block::door_box(block.is_door_open(), state),
             );
         }
 
-        // 6d. ЛЮКИ: тонкая горизонтальная панель (1 px).
+        // 6d. ЛЮКИ: панель 3 px, как в Minecraft; открытый люк — вертикальная
+        // панель у грани, противоположной направлению люка.
         for (x, y, z) in trapdoor_blocks {
             let block = self.get_block(x as usize, y, z as usize);
-            Self::emit_trapdoor(
+            let state = self.get_state(x as usize, y, z as usize);
+            let layer = block.icon_texture().layer();
+            Self::emit_panel_box(
                 &mut vertices,
                 &mut indices,
                 base_wx + x,
                 y,
                 base_wz + z,
-                block,
+                layer,
+                crate::block::trapdoor_box(block.is_trapdoor_open(), state),
             );
         }
 
@@ -964,160 +972,79 @@ impl Chunk {
         );
     }
 
-    /// Дверь: тонкая вертикальная панель (1/16 блока) на всю высоту блока.
-    /// Закрыта — стоит в центре клетки; открыта — повёрнута на 90° к
-    /// правой стене (или к левой, если стены справа нет).
-    fn emit_door(
+    /// Панель-параллелепипед (дверь или люк) толщиной 3 px, как в
+    /// Minecraft. Широкие грани показывают всю текстуру блока, торцы
+    /// толщины — её первые 3 пикселя (столбцы 0..3 из 16).
+    fn emit_panel_box(
         vertices: &mut Vec<Vertex>,
         indices: &mut Vec<u32>,
         wx: i32,
         wy: i32,
         wz: i32,
-        block: BlockType,
-        right_wall: bool,
+        layer: u32,
+        b: crate::block::BlockBox,
     ) {
-        // Текстура двери: нижняя/верхняя половина.
-        let layer = block.icon_texture().layer();
-        // UV берём целиком.
-        let uv_rect = [0.001, 0.001, 0.999, 0.999];
-        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-        let t = 1.0 / 16.0;
-        let z0 = wz as f32;
-        let z1 = z0 + 1.0;
-        let y0 = wy as f32;
-        let y1 = y0 + 1.0;
+        // Полные UV для широких граней (как раньше) и вкладка по осям для
+        // торцов: U — вдоль толщины, V — вдоль длинной стороны.
+        const SIDE_UVS: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+        const CAP_UVS: [[f32; 2]; 4] = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
+        const FACE_AXIS: [usize; 6] = [1, 1, 2, 2, 0, 0];
 
-        // Панель: вертикальный прямоугольник. Закрыта — в плоскости X=0.5
-        // (толщина t вдоль X). Открыта — у правой/левой границы клетки,
-        // плоскость вдоль Z.
-        let open = block.is_door_open();
-        let mut panels: Vec<([[f32; 3]; 4], u32)> = Vec::new();
-        if !open {
-            let cx = wx as f32 + 0.5;
-            let hx0 = cx - t * 0.5;
-            let hx1 = cx + t * 0.5;
-            // плоскость X=const, видна с обеих сторон
-            panels.push((
-                [[hx0, y0, z0], [hx1, y0, z0], [hx1, y1, z0], [hx0, y1, z0]],
-                3,
-            ));
-            panels.push((
-                [[hx1, y0, z1], [hx0, y0, z1], [hx0, y1, z1], [hx1, y1, z1]],
-                2,
-            ));
-        } else if right_wall {
-            // открытая к правой стене: панель у X=1, плоскость Z
-            let px = wx as f32 + 1.0 - t * 0.5;
-            let px0 = px - t * 0.5;
-            let px1 = px + t * 0.5;
-            panels.push((
-                [[px0, y0, z0], [px0, y0, z1], [px0, y1, z1], [px0, y1, z0]],
-                5,
-            ));
-            panels.push((
-                [[px1, y0, z1], [px1, y0, z0], [px1, y1, z0], [px1, y1, z1]],
-                4,
-            ));
-        } else {
-            // открытая к левой стене: панель у X=0
-            let px = wx as f32 + t * 0.5;
-            let px0 = px - t * 0.5;
-            let px1 = px + t * 0.5;
-            panels.push((
-                [[px0, y0, z0], [px0, y0, z1], [px0, y1, z1], [px0, y1, z0]],
-                5,
-            ));
-            panels.push((
-                [[px1, y0, z1], [px1, y0, z0], [px1, y1, z0], [px1, y1, z1]],
-                4,
-            ));
-        }
+        let thickness_axis = b.thickness_axis();
+        let x0 = wx as f32 + b.min[0];
+        let x1 = wx as f32 + b.max[0];
+        let y0 = wy as f32 + b.min[1];
+        let y1 = wy as f32 + b.max[1];
+        let z0 = wz as f32 + b.min[2];
+        let z1 = wz as f32 + b.max[2];
 
-        for (corners, face_id) in panels {
+        type Quad = [[f32; 3]; 4];
+        let faces: [(Quad, usize); 6] = [
+            // Верх (+Y).
+            ([[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]], 0),
+            // Низ (-Y).
+            ([[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]], 1),
+            // Перед (+Z).
+            ([[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], 2),
+            // Зад (-Z).
+            ([[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], 3),
+            // Право (+X).
+            ([[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], 4),
+            // Лево (-X).
+            ([[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0]], 5),
+        ];
+
+        for (corners, face_id) in faces {
+            let face_axis = FACE_AXIS[face_id];
+            let uv_rect = crate::block::panel_face_uv(face_axis, thickness_axis);
+            let uvs: [[f32; 2]; 4] = if face_axis == thickness_axis {
+                // Широкая грань — прежняя развёртка.
+                if face_id < 2 {
+                    CAP_UVS
+                } else {
+                    SIDE_UVS
+                }
+            } else {
+                // Грань толщины: U идёт по 3-пиксельной толщине (в неё
+                // уложатся первые 3 пикселя текстуры), V — по длинной стороне.
+                let long_axis = 3 - face_axis - thickness_axis;
+                let thickness = (b.max[thickness_axis] - b.min[thickness_axis]).max(f32::EPSILON);
+                let length = (b.max[long_axis] - b.min[long_axis]).max(f32::EPSILON);
+                let local = |[x, y, z]: [f32; 3]| -> [f32; 3] {
+                    [x - wx as f32, y - wy as f32, z - wz as f32]
+                };
+                std::array::from_fn(|i| {
+                    let p = local(corners[i]);
+                    let t = (p[thickness_axis] - b.min[thickness_axis]) / thickness;
+                    let l = (p[long_axis] - b.min[long_axis]) / length;
+                    // Вертикальная длинная сторона: V вверх по текстуре.
+                    let v = if long_axis == 1 { 1.0 - l } else { l };
+                    [t, v]
+                })
+            };
             let base = vertices.len() as u32;
-            MeshBuilder::push_quad_raw(vertices, corners, uvs, face_id, layer, uv_rect);
+            MeshBuilder::push_quad_raw(vertices, corners, uvs, face_id as u32, layer, uv_rect);
             indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
-            // обратная сторона
-            let base2 = vertices.len() as u32;
-            MeshBuilder::push_quad_raw(
-                vertices,
-                [corners[1], corners[0], corners[3], corners[2]],
-                [uvs[1], uvs[0], uvs[3], uvs[2]],
-                face_id,
-                layer,
-                uv_rect,
-            );
-            indices.extend_from_slice(&[base2, base2 + 1, base2 + 2, base2 + 2, base2 + 3, base2]);
-        }
-    }
-
-    /// Люк: тонкая горизонтальная панель (1/16 блока).
-    fn emit_trapdoor(
-        vertices: &mut Vec<Vertex>,
-        indices: &mut Vec<u32>,
-        wx: i32,
-        wy: i32,
-        wz: i32,
-        block: BlockType,
-    ) {
-        let layer = block.icon_texture().layer();
-        let uv_rect = [0.001, 0.001, 0.999, 0.999];
-        let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
-        let t = 1.0 / 16.0;
-        let x0 = wx as f32;
-        let x1 = x0 + 1.0;
-        let z0 = wz as f32;
-        let z1 = z0 + 1.0;
-        let y0 = wy as f32;
-        let y1 = y0 + 1.0;
-
-        let open = block.is_trapdoor_open();
-        // Закрытый люк — горизонтальная панель в центре блока.
-        // Открытый — вертикальная панель у южной границы (упрощение).
-        let panels: Vec<([[f32; 3]; 4], u32)> = if !open {
-            let cy = wy as f32 + 0.5;
-            let ly0 = cy - t * 0.5;
-            let ly1 = cy + t * 0.5;
-            vec![
-                (
-                    [[x0, ly0, z0], [x1, ly0, z0], [x1, ly1, z0], [x0, ly1, z0]],
-                    3,
-                ),
-                (
-                    [[x1, ly0, z1], [x0, ly0, z1], [x0, ly1, z1], [x1, ly1, z1]],
-                    2,
-                ),
-            ]
-        } else {
-            let pz = wz as f32 + 1.0 - t * 0.5;
-            let pz0 = pz - t * 0.5;
-            let pz1 = pz + t * 0.5;
-            vec![
-                (
-                    [[x0, y0, pz0], [x1, y0, pz0], [x1, y1, pz0], [x0, y1, pz0]],
-                    3,
-                ),
-                (
-                    [[x1, y0, pz1], [x0, y0, pz1], [x0, y1, pz1], [x1, y1, pz1]],
-                    2,
-                ),
-            ]
-        };
-
-        for (corners, face_id) in panels {
-            let base = vertices.len() as u32;
-            MeshBuilder::push_quad_raw(vertices, corners, uvs, face_id, layer, uv_rect);
-            indices.extend_from_slice(&[base, base + 1, base + 2, base + 2, base + 3, base]);
-            let base2 = vertices.len() as u32;
-            MeshBuilder::push_quad_raw(
-                vertices,
-                [corners[1], corners[0], corners[3], corners[2]],
-                [uvs[1], uvs[0], uvs[3], uvs[2]],
-                face_id,
-                layer,
-                uv_rect,
-            );
-            indices.extend_from_slice(&[base2, base2 + 1, base2 + 2, base2 + 2, base2 + 3, base2]);
         }
     }
 
@@ -1357,7 +1284,13 @@ mod tests {
             }
         }
         let (cx, cz, chunk) = found.expect("в сгенерированных чанках должна быть вода");
-        let meshes = chunk.build_meshes(cx, cz, |_, _, _| false, |_, _, _| BlockType::Air);
+        let meshes = chunk.build_meshes(
+            cx,
+            cz,
+            |_, _, _| false,
+            |_, _, _| BlockType::Air,
+            |_, _, _| 0,
+        );
         assert!(!meshes.water_vertices.is_empty());
         assert_eq!(meshes.water_vertices.len() % 4, 0);
         assert_eq!(meshes.water_indices.len() % 6, 0);
@@ -1372,6 +1305,7 @@ mod tests {
         use crate::world::chunk::{CHUNK_SIZE, CHUNK_VOLUME};
         let mut chunk = Chunk {
             blocks: vec![BlockType::Air; CHUNK_VOLUME],
+            states: vec![0; CHUNK_VOLUME],
             min_surface_y: CHUNK_HEIGHT,
             max_surface_y: 0,
             solid_count: 0,
@@ -1385,7 +1319,8 @@ mod tests {
         chunk.set_block(4, 10, 5, BlockType::Water);
         chunk.set_block(5, 10, 5, BlockType::Water1);
         chunk.set_block(6, 10, 5, BlockType::Water2);
-        let meshes = chunk.build_meshes(0, 0, |_, _, _| false, |_, _, _| BlockType::Air);
+        let meshes =
+            chunk.build_meshes(0, 0, |_, _, _| false, |_, _, _| BlockType::Air, |_, _, _| 0);
         let water = &meshes.water_vertices;
 
         // Верхние грани — это квады из 4 вершин; ищем нужную клетку по
@@ -1495,7 +1430,13 @@ mod tests {
             if !is_grass_surface {
                 return None;
             }
-            let meshes = chunk.build_meshes(cx, cz, |_, _, _| false, |_, _, _| BlockType::Air);
+            let meshes = chunk.build_meshes(
+                cx,
+                cz,
+                |_, _, _| false,
+                |_, _, _| BlockType::Air,
+                |_, _, _| 0,
+            );
             let layer = TextureId::GrassTop.layer();
             let mut sum = [0.0f32; 3];
             let mut count = 0.0f32;
@@ -1554,7 +1495,13 @@ mod tests {
         // Каждая верхняя грань травы в тайге получает холодный оттенок, а
         // на боках есть тонированный оверлей травы.
         let chunk = Chunk::generate(tx, tz);
-        let meshes = chunk.build_meshes(tx, tz, |_, _, _| false, |_, _, _| BlockType::Air);
+        let meshes = chunk.build_meshes(
+            tx,
+            tz,
+            |_, _, _| false,
+            |_, _, _| BlockType::Air,
+            |_, _, _| 0,
+        );
         let layer = TextureId::GrassTop.layer();
         let overlay = TextureId::GrassOverlay.layer();
         let mut checked = 0;

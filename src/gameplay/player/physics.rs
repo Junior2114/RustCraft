@@ -8,23 +8,17 @@ use glam::Vec3;
 impl Player {
     fn collides_with_world(pos: Vec3, world: &World) -> bool {
         let eps = 0.001;
-        let min_x = (pos.x - PLAYER_HALF_WIDTH + eps).floor() as i32;
-        let max_x = (pos.x + PLAYER_HALF_WIDTH - eps).floor() as i32;
-        let min_y = (pos.y + eps).floor() as i32;
-        let max_y = (pos.y + PLAYER_HEIGHT - eps).floor() as i32;
-        let min_z = (pos.z - PLAYER_HALF_WIDTH + eps).floor() as i32;
-        let max_z = (pos.z + PLAYER_HALF_WIDTH - eps).floor() as i32;
-
-        for bx in min_x..=max_x {
-            for by in min_y..=max_y {
-                for bz in min_z..=max_z {
-                    if world.is_solid(bx, by, bz) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
+        let min = Vec3::new(
+            pos.x - PLAYER_HALF_WIDTH + eps,
+            pos.y + eps,
+            pos.z - PLAYER_HALF_WIDTH + eps,
+        );
+        let max = Vec3::new(
+            pos.x + PLAYER_HALF_WIDTH - eps,
+            pos.y + PLAYER_HEIGHT - eps,
+            pos.z + PLAYER_HALF_WIDTH - eps,
+        );
+        world.collides_box(min, max)
     }
 
     /// Блок лестницы, в который упирается игрок (с запасом ниже ног,
@@ -51,23 +45,21 @@ impl Player {
         None
     }
 
-    // Проверка опоры под ногами (защита от падения с края на Shift)
+    // Проверка опоры под ногами (защита от падения с края на Shift).
+    // Точные габариты дверей и люков учитываются через `collides_box`.
     fn has_ground_support(pos: Vec3, world: &World) -> bool {
         let eps = 0.001;
-        let check_y = (pos.y - 0.05).floor() as i32;
-        let min_x = (pos.x - PLAYER_HALF_WIDTH + eps).floor() as i32;
-        let max_x = (pos.x + PLAYER_HALF_WIDTH - eps).floor() as i32;
-        let min_z = (pos.z - PLAYER_HALF_WIDTH + eps).floor() as i32;
-        let max_z = (pos.z + PLAYER_HALF_WIDTH - eps).floor() as i32;
-
-        for bx in min_x..=max_x {
-            for bz in min_z..=max_z {
-                if world.is_solid(bx, check_y, bz) {
-                    return true;
-                }
-            }
-        }
-        false
+        let min = Vec3::new(
+            pos.x - PLAYER_HALF_WIDTH + eps,
+            pos.y - 0.08,
+            pos.z - PLAYER_HALF_WIDTH + eps,
+        );
+        let max = Vec3::new(
+            pos.x + PLAYER_HALF_WIDTH - eps,
+            pos.y - 0.01,
+            pos.z + PLAYER_HALF_WIDTH - eps,
+        );
+        world.collides_box(min, max)
     }
 
     /// Находится ли объём игрока в воде (хотя бы одна клетка в воде).

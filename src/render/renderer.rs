@@ -1123,6 +1123,24 @@ fn target_outline_bounds(game: &GameState) -> Option<(Vec3, Vec3)> {
             None => chest_half_bounds([bx, by, bz], block, None),
         };
         Some(bounds)
+    } else if block.is_door() || block.is_trapdoor() {
+        let state = game.world.get_state(bx, by, bz);
+        let b = if block.is_door() {
+            crate::block::door_box(block.is_door_open(), state)
+        } else {
+            crate::block::trapdoor_box(block.is_trapdoor_open(), state)
+        };
+        let min = Vec3::new(
+            bx as f32 + b.min[0],
+            by as f32 + b.min[1],
+            bz as f32 + b.min[2],
+        );
+        let max = Vec3::new(
+            bx as f32 + b.max[0],
+            by as f32 + b.max[1],
+            bz as f32 + b.max[2],
+        );
+        Some((min, max))
     } else if block.is_ladder() {
         Some(ladder_outline_bounds([bx, by, bz], block))
     } else if block.is_cross_plant() {

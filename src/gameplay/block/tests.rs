@@ -332,3 +332,35 @@ fn bedrock_is_unbreakable_in_survival_and_available_in_creative() {
     assert_eq!(BlockType::from_u8(120), Some(BlockType::Bedrock));
     assert_eq!(BlockType::Bedrock.name_only(), "Бедрок");
 }
+
+#[test]
+fn held_doors_and_trapdoors_use_their_item_textures() {
+    use crate::assets::TextureId;
+    assert_eq!(
+        BlockType::OakDoorBottom.held_item_texture(),
+        Some(TextureId::OakDoorItem)
+    );
+    assert_eq!(
+        BlockType::OakDoorTopOpen.held_item_texture(),
+        Some(TextureId::OakDoorItem)
+    );
+    assert_eq!(
+        BlockType::BirchDoorBottom.held_item_texture(),
+        Some(TextureId::BirchDoorItem)
+    );
+    assert_eq!(
+        BlockType::AcaciaDoorTop.held_item_texture(),
+        Some(TextureId::AcaciaDoorItem)
+    );
+    // Отдельного спрайта еловой двери в textures/blocks нет.
+    assert_eq!(BlockType::SpruceDoorBottom.held_item_texture(), None);
+    assert_eq!(
+        BlockType::OakTrapdoor.held_item_texture(),
+        Some(TextureId::OakTrapdoor)
+    );
+    assert_eq!(
+        BlockType::AcaciaTrapdoorOpen.held_item_texture(),
+        Some(TextureId::AcaciaTrapdoor)
+    );
+    assert_eq!(BlockType::Stone.held_item_texture(), None);
+}

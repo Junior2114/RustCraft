@@ -223,6 +223,10 @@ pub enum TextureId {
     IronSword = 153,
     GoldSword = 154,
     DiamondSword = 155,
+    /// Спрайты дверей для показа в руке (`*_door.png`, 16×16).
+    OakDoorItem = 156,
+    BirchDoorItem = 157,
+    AcaciaDoorItem = 158,
 }
 
 /// Как слой должен светиться в шейдере. Режимы передаются в `CameraUniform`,
@@ -247,7 +251,7 @@ impl TextureId {
         }
     }
 
-    pub const ALL: [TextureId; 156] = [
+    pub const ALL: [TextureId; 159] = [
         Self::Grass,
         Self::Dirt,
         Self::Stone,
@@ -404,6 +408,9 @@ impl TextureId {
         Self::IronSword,
         Self::GoldSword,
         Self::DiamondSword,
+        Self::OakDoorItem,
+        Self::BirchDoorItem,
+        Self::AcaciaDoorItem,
     ];
 
     #[inline]
@@ -1677,6 +1684,15 @@ impl Assets {
             TextureId::AcaciaTrapdoor => {
                 Self::load_clean_sprite(include_bytes!("../../textures/blocks/acacia_trapdoor.png"))
             }
+            TextureId::OakDoorItem => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/oak_door.png"))
+            }
+            TextureId::BirchDoorItem => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/birch_door.png"))
+            }
+            TextureId::AcaciaDoorItem => {
+                Self::load_clean_sprite(include_bytes!("../../textures/blocks/acacia_door.png"))
+            }
             TextureId::WoodenSword => {
                 Self::load_clean_sprite(include_bytes!("../../textures/items/wooden_sword.png"))
             }
@@ -2275,6 +2291,27 @@ mod tests {
         assert_eq!(layers[1][2], 1.0, "Torch должен использовать Flame-режим");
         assert_eq!(layers[2][0], 49.0);
         assert_eq!(layers[3][0], 122.0, "Lantern должен светиться");
+    }
+
+    #[test]
+    fn door_item_icons_keep_transparent_background() {
+        for id in [
+            TextureId::OakDoorItem,
+            TextureId::BirchDoorItem,
+            TextureId::AcaciaDoorItem,
+        ] {
+            let icon = Assets::build_small_icon(id);
+            assert_eq!(icon.dimensions(), (32, 32));
+            assert_eq!(
+                icon.get_pixel(0, 0)[3],
+                0,
+                "{id:?}: фон должен быть прозрачным"
+            );
+            assert!(
+                icon.pixels().any(|p| p[3] > 128),
+                "{id:?}: спрайт двери пуст"
+            );
+        }
     }
 
     #[test]

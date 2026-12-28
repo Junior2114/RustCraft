@@ -133,6 +133,9 @@ pub struct ChunkMeshes {
 #[derive(Clone)]
 pub struct Chunk {
     pub(super) blocks: Vec<BlockType>,
+    /// Дополнительное состояние клетки (ориентация дверей и люков).
+    /// Индекс тот же, что и у `blocks`; `0` — состояние по умолчанию.
+    pub(super) states: Vec<u8>,
     /// Минимальная высота занятого блока (индекс в массиве блоков).
     pub(super) min_surface_y: usize,
     /// Верхняя граница занятых блоков: индекс + 1 в массиве блоков.
@@ -174,7 +177,43 @@ impl Chunk {
         self.blocks[Self::index(x, y_index(y), z)]
     }
 
+    /// Дополнительное состояние блока (ориентация двери/люка).
+    #[inline(always)]
+    pub fn get_state(&self, x: usize, y: i32, z: usize) -> u8 {
+        if x >= CHUNK_SIZE || z >= CHUNK_SIZE || !y_in_range(y) {
+            return 0;
+        }
+        self.states[Self::index(x, y_index(y), z)]
+    }
+
+    /// Меняет дополнительное состояние клетки. Возвращает `true`, если оно
+    /// действительно изменилось.
+    pub fn set_state(&mut self, x: usize, y: i32, z: usize, state: u8) -> bool {
+        if x >= CHUNK_SIZE || z >= CHUNK_SIZE || !y_in_range(y) {
+            return false;
+        }
+        let idx = Self::index(x, y_index(y), z);
+        if self.states[idx] == state {
+            return false;
+        }
+        self.states[idx] = state;
+        true
+    }
+
+    /// Оставляет состояние клетки для двери/люка, иначе сбрасывает его.
+    #[inline]
+    fn state_after_block_change(old: BlockType, new: BlockType, state: u8) -> u8 {
+        let keep = (old.is_door() && new.is_door()) || (old.is_trapdoor() && new.is_trapdoor());
+        if keep {
+            state
+        } else {
+            0
+        }
+    }
+
     /// Ставит блок по локальным X/Z и мировой высоте `y`.
+    /// Состояние двери/люка сохраняется при смене варианта того же блока
+    /// (например, при открытии) и сбрасывается для остальных блоков.
     pub fn set_block(&mut self, x: usize, y: i32, z: usize, block: BlockType) -> bool {
         if x >= CHUNK_SIZE || z >= CHUNK_SIZE || !y_in_range(y) {
             return false;
@@ -187,6 +226,7 @@ impl Chunk {
         }
 
         self.blocks[idx] = block;
+        self.states[idx] = Self::state_after_block_change(old, block, self.states[idx]);
 
         if old == BlockType::Air && block != BlockType::Air {
             self.solid_count += 1;

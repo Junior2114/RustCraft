@@ -347,6 +347,9 @@ mod registry;
 
 mod defs;
 
+pub mod state;
+pub use state::*;
+
 /// Поворот горизонтального направления на 90° по часовой стрелке (вид сверху).
 pub const fn rotate_cw(dir: (i32, i32)) -> (i32, i32) {
     (-dir.1, dir.0)
@@ -511,6 +514,110 @@ impl BlockType {
                 | Self::SpruceTrapdoorOpen
                 | Self::AcaciaTrapdoorOpen
         )
+    }
+
+    /// Верхняя половина двери (в Minecraft — свойство `half = upper`).
+    #[inline]
+    pub const fn is_door_upper(self) -> bool {
+        matches!(
+            self,
+            Self::OakDoorTop
+                | Self::OakDoorTopOpen
+                | Self::BirchDoorTop
+                | Self::BirchDoorTopOpen
+                | Self::SpruceDoorTop
+                | Self::SpruceDoorTopOpen
+                | Self::AcaciaDoorTop
+                | Self::AcaciaDoorTopOpen
+        )
+    }
+
+    /// Та же дверь с заданным состоянием открытости.
+    pub const fn door_with_open(self, open: bool) -> Self {
+        match (self, open) {
+            (Self::OakDoorBottom, true) => Self::OakDoorBottomOpen,
+            (Self::OakDoorBottomOpen, false) => Self::OakDoorBottom,
+            (Self::OakDoorTop, true) => Self::OakDoorTopOpen,
+            (Self::OakDoorTopOpen, false) => Self::OakDoorTop,
+            (Self::BirchDoorBottom, true) => Self::BirchDoorBottomOpen,
+            (Self::BirchDoorBottomOpen, false) => Self::BirchDoorBottom,
+            (Self::BirchDoorTop, true) => Self::BirchDoorTopOpen,
+            (Self::BirchDoorTopOpen, false) => Self::BirchDoorTop,
+            (Self::SpruceDoorBottom, true) => Self::SpruceDoorBottomOpen,
+            (Self::SpruceDoorBottomOpen, false) => Self::SpruceDoorBottom,
+            (Self::SpruceDoorTop, true) => Self::SpruceDoorTopOpen,
+            (Self::SpruceDoorTopOpen, false) => Self::SpruceDoorTop,
+            (Self::AcaciaDoorBottom, true) => Self::AcaciaDoorBottomOpen,
+            (Self::AcaciaDoorBottomOpen, false) => Self::AcaciaDoorBottom,
+            (Self::AcaciaDoorTop, true) => Self::AcaciaDoorTopOpen,
+            (Self::AcaciaDoorTopOpen, false) => Self::AcaciaDoorTop,
+            (other, _) => other,
+        }
+    }
+
+    /// Тот же люк с заданным состоянием открытости.
+    pub const fn trapdoor_with_open(self, open: bool) -> Self {
+        match (self, open) {
+            (Self::OakTrapdoor, true) => Self::OakTrapdoorOpen,
+            (Self::OakTrapdoorOpen, false) => Self::OakTrapdoor,
+            (Self::BirchTrapdoor, true) => Self::BirchTrapdoorOpen,
+            (Self::BirchTrapdoorOpen, false) => Self::BirchTrapdoor,
+            (Self::SpruceTrapdoor, true) => Self::SpruceTrapdoorOpen,
+            (Self::SpruceTrapdoorOpen, false) => Self::SpruceTrapdoor,
+            (Self::AcaciaTrapdoor, true) => Self::AcaciaTrapdoorOpen,
+            (Self::AcaciaTrapdoorOpen, false) => Self::AcaciaTrapdoor,
+            (other, _) => other,
+        }
+    }
+
+    /// Верхняя половина двери того же вида дерева.
+    pub const fn door_upper(self) -> Self {
+        match self.canonical_item() {
+            Self::OakDoorBottom => Self::OakDoorTop,
+            Self::BirchDoorBottom => Self::BirchDoorTop,
+            Self::SpruceDoorBottom => Self::SpruceDoorTop,
+            _ => Self::AcaciaDoorTop,
+        }
+    }
+
+    /// Нижняя половина двери того же вида дерева.
+    pub const fn door_lower(self) -> Self {
+        match self.canonical_item() {
+            Self::OakDoorBottom => Self::OakDoorBottom,
+            Self::BirchDoorBottom => Self::BirchDoorBottom,
+            Self::SpruceDoorBottom => Self::SpruceDoorBottom,
+            _ => Self::AcaciaDoorBottom,
+        }
+    }
+
+    /// Спрайт предмета «дверь» для показа в руке (`*_door.png`).
+    /// Для еловой двери отдельной текстуры предмета нет — `None`.
+    pub const fn door_item_texture(self) -> Option<TextureId> {
+        match self.canonical_item() {
+            Self::OakDoorBottom => Some(TextureId::OakDoorItem),
+            Self::BirchDoorBottom => Some(TextureId::BirchDoorItem),
+            Self::AcaciaDoorBottom => Some(TextureId::AcaciaDoorItem),
+            _ => None,
+        }
+    }
+
+    /// Текстура плоского спрайта для руки: у дверей — специальная
+    /// `*_door.png`, у люков — текстура люка. У остальных блоков `None`.
+    pub const fn held_item_texture(self) -> Option<TextureId> {
+        if self.is_door() {
+            self.door_item_texture()
+        } else if self.is_trapdoor() {
+            Some(self.icon_texture())
+        } else {
+            None
+        }
+    }
+
+    /// Полный куб (используется для выбора петель двери, как
+    /// `isCollisionShapeFullBlock` в Minecraft).
+    #[inline]
+    pub const fn is_full_cube(self) -> bool {
+        self.is_collision_solid() && !self.is_door() && !self.is_trapdoor()
     }
 
     #[inline]
@@ -1091,6 +1198,14 @@ impl BlockType {
         }
         if self.is_cauldron() {
             return TextureId::CauldronSide;
+        }
+        if self.is_door() && self.is_door_upper() {
+            return match self.canonical_item() {
+                Self::OakDoorBottom => TextureId::OakDoorTop,
+                Self::BirchDoorBottom => TextureId::BirchDoorTop,
+                Self::SpruceDoorBottom => TextureId::SpruceDoorTop,
+                _ => TextureId::AcaciaDoorTop,
+            };
         }
         match self.def().visual {
             BlockVisual::Empty => TextureId::GrassSide,

@@ -226,16 +226,29 @@ impl FirstPersonHand {
                         * Mat4::from_translation(Vec3::new(0.0, -5.0 / 16.0, 0.0)),
                 );
             }
-            // Плоские предметы (инструменты, палка, слитки, лестница, трава, яблоки) —
-            // 3D-экструзия спрайта по непрозрачным пикселям, толщиной 1 пиксель.
-            Some(block) if block.is_flat_item() || block.is_cross_plant() || block.is_ladder() => {
-                let (tex_layer, uv_rect) = block.face_texture(2);
+            // Плоские предметы (инструменты, палка, слитки, лестница, трава, яблоки)
+            // и двери/люки — 3D-экструзия спрайта по непрозрачным пикселям,
+            // толщиной 1 пиксель. Дверь берёт свой спрайт `*_door.png`,
+            // люк — текстуру люка.
+            Some(block)
+                if block.is_flat_item()
+                    || block.is_cross_plant()
+                    || block.is_ladder()
+                    || block.held_item_texture().is_some() =>
+            {
+                let (tex_layer, uv_rect, icon) = match block.held_item_texture() {
+                    Some(tex) => (tex.layer(), [0.001, 0.001, 0.999, 0.999], tex),
+                    None => {
+                        let (layer, rect) = block.face_texture(2);
+                        (layer, rect, block.icon_texture())
+                    }
+                };
                 MeshBuilder::push_extruded_item(
                     &mut vertices,
                     view_basis * item_base,
                     tex_layer,
                     uv_rect,
-                    assets.icon(block.icon_texture()),
+                    assets.icon(icon),
                     0.44,
                 );
             }

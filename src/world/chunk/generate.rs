@@ -444,6 +444,7 @@ impl Chunk {
         let _ = (cx, cz);
         let mut chunk = Self {
             blocks: vec![BlockType::Air; CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE],
+            states: vec![0; CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE],
             solid_count: 0,
             min_surface_y: CHUNK_HEIGHT,
             max_surface_y: 0,
@@ -465,6 +466,7 @@ impl Chunk {
         }
         let mut chunk = Self {
             blocks: vec![BlockType::Air; CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE],
+            states: vec![0; CHUNK_SIZE * CHUNK_HEIGHT * CHUNK_SIZE],
             solid_count: 0,
             min_surface_y: CHUNK_HEIGHT,
             max_surface_y: 0,

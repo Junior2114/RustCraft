@@ -7,6 +7,45 @@ pub struct RaycastHit {
     pub normal: [i32; 3],
     /// Расстояние от начала луча до точки входа в блок.
     pub dist: f32,
+    /// Точка попадания в мировых координатах (нужна для петель двери
+    /// и половины люка при установке).
+    pub point: Vec3,
+}
+
+/// Пересечение луча с параллелепипедом. Возвращает расстояние до входа
+/// и нормаль грани, через которую луч вошёл.
+fn ray_box(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f32, [i32; 3])> {
+    let mut t_near = 0.0_f32;
+    let mut t_far = f32::INFINITY;
+    let mut normal = [0_i32; 3];
+    for axis in 0..3 {
+        if dir[axis].abs() < 1e-8 {
+            if origin[axis] < min[axis] || origin[axis] > max[axis] {
+                return None;
+            }
+            continue;
+        }
+        let inv = 1.0 / dir[axis];
+        let mut t1 = (min[axis] - origin[axis]) * inv;
+        let mut t2 = (max[axis] - origin[axis]) * inv;
+        let mut sign = -1_i32;
+        if t1 > t2 {
+            std::mem::swap(&mut t1, &mut t2);
+            sign = 1;
+        }
+        if t1 > t_near {
+            t_near = t1;
+            normal = [0; 3];
+            normal[axis] = sign;
+        }
+        if t2 < t_far {
+            t_far = t2;
+        }
+        if t_near > t_far {
+            return None;
+        }
+    }
+    Some((t_near, normal))
 }
 
 impl World {
@@ -110,11 +149,41 @@ impl World {
 
         while dist <= max_dist {
             let block = self.get_block(x, y, z);
-            if block.is_selectable() || (stop_on_water && block.is_water()) {
+            if block.is_door() || block.is_trapdoor() {
+                // Дверь и люк — тонкие панели: луч должен попадать в само
+                // полотно, а не в пустую часть клетки (как в Minecraft).
+                let state = self.get_state(x, y, z);
+                let b = if block.is_door() {
+                    crate::block::door_box(block.is_door_open(), state)
+                } else {
+                    crate::block::trapdoor_box(block.is_trapdoor_open(), state)
+                };
+                let min = Vec3::new(
+                    x as f32 + b.min[0],
+                    y as f32 + b.min[1],
+                    z as f32 + b.min[2],
+                );
+                let max = Vec3::new(
+                    x as f32 + b.max[0],
+                    y as f32 + b.max[1],
+                    z as f32 + b.max[2],
+                );
+                if let Some((t, hit_normal)) = ray_box(origin, dir, min, max) {
+                    if t <= max_dist {
+                        return Some(RaycastHit {
+                            block: [x, y, z],
+                            normal: hit_normal,
+                            dist: t,
+                            point: origin + dir * t,
+                        });
+                    }
+                }
+            } else if block.is_selectable() || (stop_on_water && block.is_water()) {
                 return Some(RaycastHit {
                     block: [x, y, z],
                     normal,
                     dist,
+                    point: origin + dir * dist,
                 });
             }
 

@@ -1,7 +1,7 @@
 use super::GameState;
 use crate::{
     audio::{Material, SoundEvent},
-    block::BlockType,
+    block::{BlockType, HorizontalFacing},
     chunk::{y_in_range, CHUNK_MAX_Y},
     items::ItemStack,
     mobs::MobKind,
@@ -87,6 +87,20 @@ impl GameState {
     fn on_block_removed(&mut self, coord: [i32; 3], seed: u32) {
         // Сам разрушенный блок выпадает через `drop_item_with_tool`; здесь
         // обрабатываем только зависимые блоки, иначе лестница выпадала дважды.
+        // Вторая половина двери исчезает вместе с разрушенной.
+        let removed = self.world.get_block(coord[0], coord[1], coord[2]);
+        if removed.is_door() {
+            let other_y = if removed.is_door_upper() {
+                coord[1] - 1
+            } else {
+                coord[1] + 1
+            };
+            let other = self.world.get_block(coord[0], other_y, coord[2]);
+            if other.is_door() {
+                self.world
+                    .set_block(coord[0], other_y, coord[2], BlockType::Air);
+            }
+        }
         // Факел или трава на разрушенном блоке опоры выпадают предметом.
         let above = [coord[0], coord[1] + 1, coord[2]];
         let above_block = self.world.get_block(above[0], above[1], above[2]);
@@ -94,6 +108,18 @@ impl GameState {
             self.world
                 .set_block(above[0], above[1], above[2], BlockType::Air);
             self.dropped_items.spawn(above_block, above, seed);
+        }
+        // Дверь без твёрдой опоры снизу выпадает предметом (как в Minecraft).
+        if above_block.is_door() && !above_block.is_door_upper() {
+            let top = [above[0], above[1] + 1, above[2]];
+            let top_block = self.world.get_block(top[0], top[1], top[2]);
+            self.world
+                .set_block(above[0], above[1], above[2], BlockType::Air);
+            if top_block.is_door() {
+                self.world.set_block(top[0], top[1], top[2], BlockType::Air);
+            }
+            self.dropped_items
+                .spawn(above_block.canonical_item(), above, seed);
         }
         // Лестницы, прикреплённые к разрушенному блоку, падают предметом.
         for normal in [[0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]] {
@@ -344,6 +370,51 @@ impl GameState {
         }
     }
 
+    /// Ванильный выбор стороны петель `DoorBlock.getHinge`: баланс
+    /// твёрдых блоков слева и справа на обеих половинах двери; при
+    /// равенстве — сторона, противоположная точке клика.
+    fn door_hinge_for_placement(
+        world: &crate::world::World,
+        pos: [i32; 3],
+        facing: HorizontalFacing,
+        click: Vec3,
+    ) -> bool {
+        let left = facing.counter_clockwise();
+        let right = facing.clockwise();
+        let (ldx, ldz) = left.dir();
+        let (rdx, rdz) = right.dir();
+        let full = |dx: i32, dy: i32, dz: i32| -> bool {
+            world
+                .get_block(pos[0] + dx, pos[1] + dy, pos[2] + dz)
+                .is_full_cube()
+        };
+        let balance = -(full(ldx, 0, ldz) as i32) - (full(ldx, 1, ldz) as i32)
+            + (full(rdx, 0, rdz) as i32)
+            + (full(rdx, 1, rdz) as i32);
+        let lower_door = |dx: i32, dz: i32| -> bool {
+            let b = world.get_block(pos[0] + dx, pos[1], pos[2] + dz);
+            b.is_door() && !b.is_door_upper()
+        };
+        let door_left = lower_door(ldx, ldz);
+        let door_right = lower_door(rdx, rdz);
+        if (!door_left || door_right) && balance <= 0 {
+            if (!door_right || door_left) && balance >= 0 {
+                let (sx, sz) = facing.dir();
+                let cx = click.x - pos[0] as f32;
+                let cz = click.z - pos[2] as f32;
+                let hinge_left = (sx >= 0 || cz >= 0.5)
+                    && (sx <= 0 || cz <= 0.5)
+                    && (sz >= 0 || cx <= 0.5)
+                    && (sz <= 0 || cx >= 0.5);
+                !hinge_left
+            } else {
+                false
+            }
+        } else {
+            true
+        }
+    }
+
     pub fn place_block(&mut self) -> InteractResult {
         if self.game_mode == GameMode::Spectator {
             return InteractResult::None;
@@ -412,85 +483,43 @@ impl GameState {
                     return InteractResult::OpenChest(hit.block);
                 }
                 // Двери и люки: ПКМ переключает состояние открыто/закрыто.
+                // Обе половины двери всегда синхронизированы, как в Minecraft.
                 if target_block.is_door() {
-                    let new_block = if target_block.is_door_open() {
-                        match target_block {
-                            BlockType::OakDoorBottomOpen => BlockType::OakDoorBottom,
-                            BlockType::OakDoorTopOpen => BlockType::OakDoorTop,
-                            BlockType::BirchDoorBottomOpen => BlockType::BirchDoorBottom,
-                            BlockType::BirchDoorTopOpen => BlockType::BirchDoorTop,
-                            BlockType::SpruceDoorBottomOpen => BlockType::SpruceDoorBottom,
-                            BlockType::SpruceDoorTopOpen => BlockType::SpruceDoorTop,
-                            BlockType::AcaciaDoorBottomOpen => BlockType::AcaciaDoorBottom,
-                            BlockType::AcaciaDoorTopOpen => BlockType::AcaciaDoorTop,
-                            _ => target_block,
-                        }
-                    } else {
-                        match target_block {
-                            BlockType::OakDoorBottom => BlockType::OakDoorBottomOpen,
-                            BlockType::OakDoorTop => BlockType::OakDoorTopOpen,
-                            BlockType::BirchDoorBottom => BlockType::BirchDoorBottomOpen,
-                            BlockType::BirchDoorTop => BlockType::BirchDoorTopOpen,
-                            BlockType::SpruceDoorBottom => BlockType::SpruceDoorBottomOpen,
-                            BlockType::SpruceDoorTop => BlockType::SpruceDoorTopOpen,
-                            BlockType::AcaciaDoorBottom => BlockType::AcaciaDoorBottomOpen,
-                            BlockType::AcaciaDoorTop => BlockType::AcaciaDoorTopOpen,
-                            _ => target_block,
-                        }
-                    };
+                    let open = target_block.is_door_open();
+                    let new_block = target_block.door_with_open(!open);
                     if new_block != target_block {
                         self.player.trigger_punch();
-                        self.audio.play(SoundEvent::DoorOpen);
+                        self.audio.play(if open {
+                            SoundEvent::DoorClose
+                        } else {
+                            SoundEvent::DoorOpen
+                        });
                         self.world
                             .set_block(hit.block[0], hit.block[1], hit.block[2], new_block);
-                        // Верхняя половина двери переключается вместе с нижней.
-                        let above = [hit.block[0], hit.block[1] + 1, hit.block[2]];
-                        let above_block = self.world.get_block(above[0], above[1], above[2]);
-                        if above_block.is_door() {
-                            let new_above = if target_block.is_door_open() {
-                                match above_block {
-                                    BlockType::OakDoorTopOpen => BlockType::OakDoorTop,
-                                    BlockType::BirchDoorTopOpen => BlockType::BirchDoorTop,
-                                    BlockType::SpruceDoorTopOpen => BlockType::SpruceDoorTop,
-                                    BlockType::AcaciaDoorTopOpen => BlockType::AcaciaDoorTop,
-                                    _ => above_block,
-                                }
-                            } else {
-                                match above_block {
-                                    BlockType::OakDoorTop => BlockType::OakDoorTopOpen,
-                                    BlockType::BirchDoorTop => BlockType::BirchDoorTopOpen,
-                                    BlockType::SpruceDoorTop => BlockType::SpruceDoorTopOpen,
-                                    BlockType::AcaciaDoorTop => BlockType::AcaciaDoorTopOpen,
-                                    _ => above_block,
-                                }
-                            };
+                        let other_y = if target_block.is_door_upper() {
+                            hit.block[1] - 1
+                        } else {
+                            hit.block[1] + 1
+                        };
+                        let other = self.world.get_block(hit.block[0], other_y, hit.block[2]);
+                        if other.is_door() {
+                            let new_other = other.door_with_open(!open);
                             self.world
-                                .set_block(above[0], above[1], above[2], new_above);
+                                .set_block(hit.block[0], other_y, hit.block[2], new_other);
                         }
                     }
                     return InteractResult::None;
                 }
                 if target_block.is_trapdoor() {
-                    let new_block = if target_block.is_trapdoor_open() {
-                        match target_block {
-                            BlockType::OakTrapdoorOpen => BlockType::OakTrapdoor,
-                            BlockType::BirchTrapdoorOpen => BlockType::BirchTrapdoor,
-                            BlockType::SpruceTrapdoorOpen => BlockType::SpruceTrapdoor,
-                            BlockType::AcaciaTrapdoorOpen => BlockType::AcaciaTrapdoor,
-                            _ => target_block,
-                        }
-                    } else {
-                        match target_block {
-                            BlockType::OakTrapdoor => BlockType::OakTrapdoorOpen,
-                            BlockType::BirchTrapdoor => BlockType::BirchTrapdoorOpen,
-                            BlockType::SpruceTrapdoor => BlockType::SpruceTrapdoorOpen,
-                            BlockType::AcaciaTrapdoor => BlockType::AcaciaTrapdoorOpen,
-                            _ => target_block,
-                        }
-                    };
+                    let open = target_block.is_trapdoor_open();
+                    let new_block = target_block.trapdoor_with_open(!open);
                     if new_block != target_block {
                         self.player.trigger_punch();
-                        self.audio.play(SoundEvent::DoorOpen);
+                        self.audio.play(if open {
+                            SoundEvent::DoorClose
+                        } else {
+                            SoundEvent::DoorOpen
+                        });
                         self.world
                             .set_block(hit.block[0], hit.block[1], hit.block[2], new_block);
                     }
@@ -672,6 +701,8 @@ impl GameState {
         }
 
         // Дверь ставится двумя блоками: нижняя и верхняя половины.
+        // Ориентация — по взгляду игрока, петли — по ванильному алгоритму
+        // `DoorBlock.getHinge` (стены слева/справа и точка клика).
         if selected_block.is_door() {
             let tx = hit.block[0] + hit.normal[0];
             let ty = hit.block[1] + hit.normal[1];
@@ -681,21 +712,54 @@ impl GameState {
                 && !self.world.is_solid(tx, ty + 1, tz)
             {
                 let support = self.world.get_block(tx, ty - 1, tz);
-                if support.is_collision_solid() {
+                if support.is_full_cube() {
+                    let facing = HorizontalFacing::from_look(look_flat.x, look_flat.z);
+                    let hinge_right = Self::door_hinge_for_placement(
+                        &self.world,
+                        [tx, ty, tz],
+                        facing,
+                        hit.point,
+                    );
+                    let state = crate::block::door_state(facing, hinge_right);
+                    let lower = selected_block.canonical_item().door_lower();
+                    let upper = lower.door_upper();
                     self.player.trigger_punch();
-                    self.audio.play(SoundEvent::BlockPlace(Material::of(
-                        BlockType::OakDoorBottom,
-                    )));
-                    let bottom = selected_block.canonical_item();
-                    let top = match bottom {
-                        BlockType::OakDoorBottom => BlockType::OakDoorTop,
-                        BlockType::BirchDoorBottom => BlockType::BirchDoorTop,
-                        BlockType::SpruceDoorBottom => BlockType::SpruceDoorTop,
-                        BlockType::AcaciaDoorBottom => BlockType::AcaciaDoorTop,
-                        _ => BlockType::OakDoorTop,
+                    self.audio.play(SoundEvent::BlockPlace(Material::of(lower)));
+                    self.world.set_block(tx, ty, tz, lower);
+                    self.world.set_state(tx, ty, tz, state);
+                    self.world.set_block(tx, ty + 1, tz, upper);
+                    self.world.set_state(tx, ty + 1, tz, state);
+                    self.hotbar.consume_selected(self.game_mode);
+                }
+            }
+            return InteractResult::None;
+        }
+
+        // Люк ставится так же, как в `TrapDoorBlock.getStateForPlacement`:
+        // на боковой грани — направлением грани и половиной по точке клика,
+        // на верхней/нижней грани — направлением, обратным взгляду игрока.
+        if selected_block.is_trapdoor() {
+            let tx = hit.block[0] + hit.normal[0];
+            let ty = hit.block[1] + hit.normal[1];
+            let tz = hit.block[2] + hit.normal[2];
+            if y_in_range(ty) {
+                let existing = self.world.get_block(tx, ty, tz);
+                let replaceable = matches!(existing, BlockType::Air | BlockType::ShortGrass);
+                if replaceable && !self.world.is_solid(tx, ty, tz) {
+                    let player_facing = HorizontalFacing::from_look(look_flat.x, look_flat.z);
+                    let (facing, top) = if let Some(side) =
+                        HorizontalFacing::from_dir(hit.normal[0], hit.normal[2])
+                    {
+                        (side, hit.point.y - ty as f32 > 0.5)
+                    } else {
+                        (player_facing.opposite(), hit.normal[1] < 0)
                     };
-                    self.world.set_block(tx, ty, tz, bottom);
-                    self.world.set_block(tx, ty + 1, tz, top);
+                    let state = crate::block::trapdoor_state(facing, top);
+                    let block = selected_block.canonical_item();
+                    self.player.trigger_punch();
+                    self.audio.play(SoundEvent::BlockPlace(Material::of(block)));
+                    self.world.set_block(tx, ty, tz, block);
+                    self.world.set_state(tx, ty, tz, state);
                     self.hotbar.consume_selected(self.game_mode);
                 }
             }
